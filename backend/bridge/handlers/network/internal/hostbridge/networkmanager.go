@@ -251,9 +251,16 @@ func validateNetworkManagerHandoffSettings(settings map[string]map[string]godbus
 	if _, ok := settings["802-1x"]; ok {
 		return ifconfig.Unsupportedf("802.1X NetworkManager profiles cannot be moved because their secrets are not available")
 	}
-	for setting := range settings {
+	for setting, values := range settings {
 		switch setting {
 		case "connection", "802-3-ethernet", "ipv4", "ipv6":
+		case "proxy":
+			// NetworkManager gives every profile with IP configuration a proxy
+			// setting, empty while it is the default (no proxy), which the new
+			// bridge profile gets too.
+			if len(values) > 0 {
+				return ifconfig.Unsupportedf("NetworkManager proxy settings cannot be copied safely")
+			}
 		default:
 			return ifconfig.Unsupportedf("NetworkManager setting %q cannot be copied safely", setting)
 		}

@@ -29,6 +29,7 @@
 #        install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start |
 #        ssh [COMMAND] | ip | password |
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
+#        nic-attach | nic-detach | nic-mac |
 #        stop | reset | update | destroy | existing | locks N...|all |
 #        lock N:FD... | pick WANT N:FD... | running |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
@@ -145,6 +146,8 @@ readonly VM_HOST_THREADS=2
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
 readonly POOL=default
+# The libvirt network of the VM's network cards.
+readonly NETWORK=default
 readonly BASE_VOL="${DOMAIN}-base.qcow2"
 readonly SYSTEM_VOL="${DOMAIN}-system.qcow2"
 readonly DATA_VOLS=("${DOMAIN}-data1.qcow2" "${DOMAIN}-data2.qcow2" "${DOMAIN}-data3.qcow2" "${DOMAIN}-data4.qcow2")
@@ -491,7 +494,7 @@ define_domain() {
   <on_crash>destroy</on_crash>
   <devices>
     ${disks}
-    <interface type='network'><source network='default'/><model type='virtio'/></interface>
+    <interface type='network'><source network='${NETWORK}'/><model type='virtio'/></interface>
     <serial type='pty'/>
     <console type='pty'/>
     <rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
@@ -1269,7 +1272,10 @@ suite_indexer() {
 	vm_ssh 'sudo env LINUXIO_SYSTEMD_SMOKE=1 LINUXIO_SYSTEMD_SMOKE_CONFIRM=disposable-linuxio-host LINUXIO_SMOKE_PACKAGE="$(echo ~/linuxio/packages/*)" bash linuxio/packaging/scripts/tests/systemd-indexer-smoke.sh' </dev/null
 }
 
-boot_id() { vm_ssh cat /proc/sys/kernel/random/boot_id </dev/null; }
+# Held to 10 s: right after a reboot the old boot can accept the connection as
+# it goes down and never close it, and ssh would wait out three server-alive
+# checks (45 s), long into the new boot.
+boot_id() { timeout 10 ssh "${SSH_OPTS[@]}" "${VM_USER}@${IP}" cat /proc/sys/kernel/random/boot_id </dev/null; }
 
 # Waits until the VM answers SSH from a boot other than $1.
 wait_for_boot() {
@@ -1342,6 +1348,40 @@ throttle() {
 	[[ $disk =~ ^vd[b-e]$ && $rate =~ ^[0-9]+$ ]] || die "usage: throttle vdb|vdc|vdd|vde BYTES_PER_SEC"
 	connect
 	v blkdeviotune "$DOMAIN" "$disk" --total-bytes-sec "$rate" --live --config >/dev/null
+}
+
+# A second network card, which a spec attaches and detaches while the VM runs
+# (nic-attach, nic-detach): virtio on the first card's network, with a MAC of
+# its own derived from SEED_PORT (one per VM of every release), so a Netplan
+# file or a NetworkManager profile matches it before it exists. It is attached
+# live only and never to the definition: a reboot keeps it (the QEMU process
+# stays), while a shutdown, a power-cut and a revert to clean (reset, which
+# stops the domain and brings back the snapshot's definition) leave the VM
+# without it. Both cards are on one network, so a guest that answers ARP for
+# its SSH address on either card (Linux's default) can have this host send
+# that traffic to the second card and lose the VM once the card goes; a spec
+# that attaches it sets arp_ignore=1 in the guest first.
+NIC_MAC="$(printf '52:54:00:e2:%02x:%02x' $((SEED_PORT >> 8)) $((SEED_PORT & 255)))"
+readonly NIC_MAC
+
+nic_attached() { v domiflist "$DOMAIN" | awk -v mac="$NIC_MAC" '$5 == mac { found = 1 } END { exit !found }'; }
+
+nic_attach() {
+	connect
+	! nic_attached || return 0
+	v attach-interface "$DOMAIN" --type network --source "$NETWORK" --model virtio --mac "$NIC_MAC" --live >/dev/null
+}
+
+# Nothing to do when the card is not attached or the domain is off. The guest
+# releases the card after virsh returns, so this waits until it has.
+nic_detach() {
+	[[ "$(domain_state)" == running ]] && nic_attached || return 0
+	v detach-interface "$DOMAIN" --type network --mac "$NIC_MAC" --live >/dev/null
+	local deadline=$((SECONDS + 30))
+	while nic_attached; do
+		((SECONDS < deadline)) || die "${DOMAIN} did not release its second network card within 30 seconds"
+		sleep 1
+	done
 }
 
 # Shut the domain down in order when it runs, keeping its disks as they are:
@@ -1802,6 +1842,9 @@ reboot) reboot_vm ;;
 power-cut) power_cut ;;
 off-for) off_for "${2:-}" ;;
 throttle) throttle "${2:-}" "${3:-}" ;;
+nic-attach) nic_attach ;;
+nic-detach) nic_detach ;;
+nic-mac) echo "$NIC_MAC" ;;
 stop) stop ;;
 reset) reset ;;
 update) update ;;
@@ -1830,5 +1873,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac

@@ -174,7 +174,10 @@ that bridge under a "Port of" row.
 
 1. Read the member's active profile with `GetSettings` and refuse non-Ethernet,
    already-enslaved, and 802.1X profiles. LinuxIO cannot safely copy 802.1X
-   secrets.
+   secrets. A setting other than `connection`, `802-3-ethernet`, `ipv4` and
+   `ipv6` is refused too, except `proxy` while it is empty: NetworkManager
+   gives every profile with IP configuration one, empty while it holds the
+   default (no proxy), and the new bridge profile gets the same.
 2. Create a 90-second checkpoint with flags `0x02|0x04`.
 3. Add a persistent bridge profile containing copies of the active `ipv4` and
    `ipv6` maps, connection policy including the firewall zone, and the pinned MAC.
@@ -336,9 +339,13 @@ connectivity):
   `systemctl cat docker.service` is unchanged, that the port answers without
   restarting Docker, and that after a reboot the container is up and
   `systemd-analyze blame` shows no 30 s wait on `docker.service`. Revert a
-  second handoff and check the same.
+  second handoff and check the same. The test VM runs the boot part of that
+  check (`docker-host-ip-wait.spec.ts`, [Bridge Configuration Storage](./config-storage.md#wait-for-published-host-ips)):
+  a handoff of a second card with a static address, confirmed, then a reboot.
 - [ ] Stock Fedora/NetworkManager host with `ipv6.method=auto` defaults: handoff
-  succeeds and the host keeps its IPv4 address.
+  succeeds and the host keeps its IPv4 address. In the test VM (Fedora 45,
+  NetworkManager 1.58) the start fails at `CheckpointCreate`, which refuses
+  `DISCONNECT_NEW_DEVICES` with a device list ([Backlog](./TODO/backlog.md#visible-bugs)).
 - [ ] ifupdown Debian host: both bridge flows show the recipe; a hand-made
   `br0` is attached and reachable.
 

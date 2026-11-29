@@ -630,7 +630,11 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   The specs reach the VM through `linuxio-vm.sh`: `ssh`, and for host events
   `reboot` (an orderly ACPI reboot), `power-cut` (`virsh destroy`, then
   `start`) and `off-for SECONDS` (an orderly shutdown, the domain off for
-  that long, then a boot), each of which waits for the next boot. `reboot`
+  that long, then a boot), each of which waits for the next boot, and
+  `nic-attach` and `nic-detach` (a second network card, below). Each look
+  for the next boot gives up after 10 s, so a connection the old boot
+  accepted as it went down no longer holds `reboot` until 45 s into the new
+  boot (three missed server-alive checks); it returns about 10 s in. `reboot`
   first waits until the boot is 40 s old, and `power-cut` and `off-for` keep
   the domain off for what is missing: libvirt's DHCP server offers an address without
   its 3 s ping when it pinged it in the last 30 s, which is fast enough for
@@ -650,14 +654,26 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   `docker-host-ip-wait.spec.ts` is the boot test of Docker's wait for
   published host IPs
   ([Bridge Configuration Storage](./config-storage.md#wait-for-published-host-ips)).
-  Two units of its own stand in for the hosts the setting is for: `e2e-early`
-  puts an address on a bridge before the network is up, and `e2e-late` adds
-  one on a dummy interface 10 s after everything Docker's unit is ordered
-  after. A busybox container publishes a port on each, and the VM reboots
-  twice, without the setting and with it. The spec removes its units, links
-  and container and leaves the setting off; a run that stops between its
-  save and its last test leaves it on, with addresses the VM no longer has,
-  and the next run switches it off first.
+  It gives the VM a second network card with the rig's `nic-attach` and
+  takes it away with `nic-detach` (`nic-mac` prints its MAC): virtio, on the
+  first card's `default` network, with a MAC derived from the VM's seed port
+  so that a configuration can name it before it exists. The card is attached
+  to the running domain only, never to its definition, so a reboot keeps it
+  and a shutdown, a power-cut or a revert to `clean` removes it;
+  `nic-detach` waits until the guest has let it go and does nothing when no
+  card is attached. A Netplan file on Ubuntu (`/etc/netplan/60-e2e-lan.yaml`),
+  and on Fedora a NetworkManager profile with a `.link` file, match the card
+  by its MAC, name it `e2e-lan` and give it the static address `192.0.2.10`;
+  `arp_ignore=1` in the guest keeps this host from reaching the VM's SSH
+  address through the second card. A busybox container publishes a port on
+  that address, and the VM reboots four times: without the setting, with it
+  while the card comes during Docker's `ExecStartPre`, with it and no card,
+  and with the card there after LinuxIO's bridge handoff moved the address
+  to `e2e-br` (on Fedora without the handoff, which fails there). The spec
+  detaches the card and removes its files, the handoff's bridge and
+  profiles, the container and the ARP setting, and leaves the setting off; a
+  run that stops between its save and its last test leaves it on, and the
+  next run switches it off first.
   `docker-shutdown.spec.ts` is the reboot test of stopping containers before
   shutdown ([Docker Shutdown](./docker-shutdown.md)). It turns live restore
   and the setting on from the page, runs three busybox containers (an

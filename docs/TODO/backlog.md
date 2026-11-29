@@ -82,6 +82,22 @@ after a change that issues ioctls).
   a check per cgroup that names the containers and units at risk, shown as a
   warning in the confirm. **checked**
 
+- The NetworkManager bridge handoff
+  ([VM Bridge Networking](../vm-bridge-networking.md#networkmanager)) has
+  never completed on a real NetworkManager. In the test VM (Fedora 45,
+  NetworkManager 1.58) its start fails at `CheckpointCreate`: "the
+  DISCONNECT_NEW_DEVICES flag can only be used with an empty device list",
+  and the handoff asks for flags `0x02|0x04` on the member alone. Creating
+  a bridge on an unused card makes the same call
+  (`addNetworkManagerProfiles`) and was not run. Open, for
+  the owner: a checkpoint of every device, which a rollback would apply to
+  the management card and Docker's links too, or the member alone without
+  `0x04`, leaving the new bridge to go with its deleted profile; either
+  needs a revert run on a real host. It also refuses a profile that
+  cloud-init wrote, whose origin `GetSettings` returns in a `user` setting
+  (Fedora's cloud image, `cloud-init enp1s0`). `docker-host-ip-wait.spec.ts`
+  leaves the handoff out on Fedora until this is fixed. **checked**
+
 ## Tests that are missing
 
 ## Needs the owner
@@ -103,15 +119,6 @@ after a change that issues ioctls).
   pulled and reseated on a real machine (its WWN as udev reads it, `sd`
   naming while the pool holds the dead disk, a hot-plug that resets the link
   rather than removing the disk) is not run.
-
-- Docker's wait for published host IPs
-  ([Bridge Configuration Storage](../config-storage.md#wait-for-published-host-ips))
-  has its boot test in the test VM, where a unit adds the late address and a
-  plain bridge holds the other. Not run on a real machine: a Netplan host
-  whose card appears late (turn the setting on, reboot, and confirm the
-  container that publishes on the address starts), and a host whose address
-  a bridge handoff by LinuxIO moved to a bridge (`systemd-analyze blame`
-  must not show `docker.service` waiting 30 s).
 
 - The monitoring daemon's NVIDIA paths, inherited from Beszel: the library is
   called under the GPU manager's lock (whether a slow call holds readers up),

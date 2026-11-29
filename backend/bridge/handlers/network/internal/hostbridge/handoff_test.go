@@ -334,6 +334,25 @@ func TestNetworkManagerHandoffRefusesUnsupportedSettingsBeforeMutation(t *testin
 	}
 }
 
+// GetSettings returns an empty proxy setting for every profile with IP
+// configuration (NetworkManager 1.58 on Fedora 45).
+func TestNetworkManagerHandoffAcceptsOnlyTheDefaultProxy(t *testing.T) {
+	source := map[string]map[string]godbus.Variant{
+		"connection":     {"type": godbus.MakeVariant("802-3-ethernet")},
+		"802-3-ethernet": {},
+		"ipv4":           {"method": godbus.MakeVariant("manual")},
+		"ipv6":           {"method": godbus.MakeVariant("disabled")},
+		"proxy":          {},
+	}
+	if err := validateNetworkManagerHandoffSettings(source); err != nil {
+		t.Fatalf("default proxy: %v", err)
+	}
+	source["proxy"] = map[string]godbus.Variant{"method": godbus.MakeVariant(int32(1)), "pac-url": godbus.MakeVariant("http://wpad.example/wpad.dat")}
+	if err := validateNetworkManagerHandoffSettings(source); err == nil || !strings.Contains(err.Error(), "proxy") {
+		t.Fatalf("automatic proxy error = %v", err)
+	}
+}
+
 func TestNetworkManagerHandoffRefusesUnpreservableIPv4Identity(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		connection map[string]godbus.Variant
