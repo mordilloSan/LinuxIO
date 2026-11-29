@@ -245,10 +245,22 @@ export function useXtermStreamTerminal({
     });
     resizeObserver.observe(containerRef.current);
 
+    // The page is inert while the app starts (`#root` in index.html), and a
+    // focus asked for then is dropped without a word: a terminal that is
+    // ready first, as after a quick reload, asks again when the page is let
+    // go.
+    let inertObserver: MutationObserver | undefined;
     const focusTerminal = () => {
-      if (!disposed) {
-        terminalRef.current?.focus();
-      }
+      if (disposed) return;
+      terminal.focus();
+      const inert = terminal.element?.closest("[inert]");
+      if (!inert) return;
+      inertObserver = new MutationObserver(() => {
+        if (inert.hasAttribute("inert")) return;
+        inertObserver?.disconnect();
+        terminal.focus();
+      });
+      inertObserver.observe(inert, { attributeFilter: ["inert"] });
     };
 
     const runReady = () => {
@@ -295,6 +307,7 @@ export function useXtermStreamTerminal({
       resizeDisposable.dispose();
       readyCleanup?.();
       resizeObserver.disconnect();
+      inertObserver?.disconnect();
       if (park) {
         terminal.element?.remove();
         holder.current = { fitAddon, searchAddon, terminal };

@@ -12,10 +12,16 @@ import (
 var Routes = routeBindings(runtime.Runtime{}).Routes()
 
 func routeBindings(rt runtime.Runtime) apischema.BindingSet {
+	// The shells this sign-in's Terminal pages have named, which outlive
+	// their streams. One bridge serves one sign-in, so they are one user's.
+	kept := newShells()
 	return apischema.Bindings(
 		apischema.Call[apischema.ContainerIDRequest, []string]("terminal.list_shells", apischema.Privileged()).Handle(handleListShells),
 		apischema.DuplexRoute[apischema.TerminalOpenRequest, apischema.NoResponse]("terminal.open", apischema.NoEndpoint()).Duplex(
 			func(ctx context.Context, stream net.Conn, req apischema.TerminalOpenRequest) error {
+				if req.ID != "" {
+					return kept.open(ctx, rt, stream, req)
+				}
 				return HandleTerminalSession(ctx, rt, stream, req)
 			},
 		),

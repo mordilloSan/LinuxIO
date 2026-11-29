@@ -40,9 +40,61 @@ non-administrator's bridge already runs as the user.
 need. `HISTFILE` is left to the shell: a preset one would send zsh's history
 into bash's file.
 
-**Lifetime.** The PTY lives as long as its stream. When the stream ends the
-bridge sends `SIGHUP` to the shell's process group and closes the PTY. A reload
-of the browser tab closes the WebSocket and with it the shell.
+**Lifetime.** The Terminal page names its shell (`id` in the request), and a
+named shell outlives its stream: the bridge keeps it (`shells`,
+`backend/bridge/handlers/terminal/shells.go`), one set per sign-in. A reload
+of the browser tab, or a connection that drops, leaves the shell running with
+whatever it runs, and the next open with the same name gets it back. It ends
+when:
+
+- it exits;
+- the page closes the stream on purpose with a close or abort frame, which is
+  what Reset terminal does. A stream that just goes away is not that;
+- no page has come back for it in an hour, the span of a sign-in nobody uses;
+- the bridge ends, at sign-out or when the sign-in expires.
+
+Ending it is `SIGHUP` to its process group and the close of its PTY. A sign-in
+holds at most 16 named shells. A seventeenth takes the place of the one no
+page has had for the longest, a closed tab's as a rule, which is ended; with a
+page on every one, the open is refused with 409 and the page says why. A shell
+with no name (the agent sign-in) ends with its stream, as before.
+
+**The name.** The page makes one up and keeps it in session storage
+(`linuxio-terminal-shell`), which a reload keeps and another tab does not
+share: each tab has its own shell. Reset terminal takes a new name, since the
+shell it ended may not be gone yet. The name is no secret: only the sign-in's
+own bridge knows it, and whoever holds that sign-in can open a shell anyway.
+
+**Getting a shell back.** One page has a shell at a time, and the newest one
+wins: the stream that had it is closed, and only the page that has a shell
+can end it with a close frame. That is what lets a reloaded page take its
+shell before the bridge has seen the old connection close; a duplicated tab,
+which copies the name, takes the shell from its original the same way, and the
+original is told so in a progress frame, `{"notice":"..."}`, whose text it
+prints in place of "The shell has ended".
+The page that comes back is a new terminal, so the bridge shows it what it
+missed, between two progress frames, `{"replay":true}` and
+`{"replay":false}`:
+
+- the terminal modes the shell is in that the recorded output does not set,
+  having been set before it (`modes.go`): the alternate screen, application
+  cursor keys and keypad, cursor visibility, mouse reporting and its
+  encodings, focus reports, bracketed paste. They go first, so the output is
+  drawn on the screen it was printed on;
+- then the last 256 KiB the shell printed, from the start of a line (or of a
+  carriage return or sequence) when the beginning was cut off, since the cut
+  can fall inside a character or an escape sequence. It ends where the output
+  did, so what the shell prints next follows on, even in mid-sequence.
+
+Between the two frames the page's terminal sends nothing (`disableStdin`): a
+question in old output, such as where the cursor is, was answered when it was
+asked, and a second answer would be typed into the shell. After the replay the
+bridge sets the size the page asked for and sends `SIGWINCH` to the terminal's
+foreground process group, when that group is of the shell's own session,
+because recorded output cannot rebuild the screen of
+a full-screen program, which paints over what it drew, and the kernel sends no
+signal for a size that did not change. While no page has the shell its output
+is only recorded, so a job never waits for a reader.
 
 **Leaving the page.** The page keeps the shell's stream and its xterm terminal
 when it is left for another page (`keptShell`, `keep` in
@@ -52,8 +104,8 @@ page: the screen, the scrollback and the modes (bracketed paste, a full-screen
 program) are as the shell left them. Nothing is replayed, which would cut
 characters and escape sequences at an arbitrary byte and make the terminal
 answer a program's old queries again. A terminal whose shell ends while it is
-kept, or whose connection goes, is disposed of at once, and the next visit
-starts a new shell in a new one. An agent sign-in runs in a terminal of its
+kept, or whose connection goes, is disposed of at once; the next visit opens a
+new terminal, on a new shell or on the one the bridge kept. An agent sign-in runs in a terminal of its
 own beside the kept one.
 
 ## The page
@@ -65,6 +117,10 @@ own beside the kept one.
   shell that asked for bracketed paste inserts the lines and does not run them.
   The item is off where the page has no clipboard to read (no TLS).
 - A resize reaches the shell only when the grid of columns and rows changed.
+- The terminal takes the keyboard focus when it is set up. The app's page is
+  inert while the app starts (`#root` in `index.html`), where a focus asked
+  for is dropped, so a terminal that is ready first, as after a quick reload,
+  asks again when the page is let go.
 - When the shell ends the terminal says so; Reset terminal starts a new one,
   which ends whatever the old one was running.
 - A URL in the output opens in a new tab on a click of the left button that
@@ -96,9 +152,14 @@ dialog again: `exit`, then Escape, is the way out with the keyboard alone.
   outside `/etc/passwd`.
 - An account that is not in `/etc/passwd` (LDAP, SSSD) gets bash, not its own
   shell.
-- A reload of the browser tab ends the shell; `tmux` or `screen` keep work
-  across one.
-- The kept terminal lives in the page's memory: a reload, or a second browser
-  tab, starts a new shell.
+- A shell is kept for an hour without a page and no longer than the sign-in;
+  `tmux` or `screen` keep work past that. The tab that had it is the only one
+  that can get it back, and closing that tab leaves it running until then.
+- What a returning page is shown is the last 256 KiB, not the whole
+  scrollback, and a full-screen program is redrawn by the program itself. A
+  mode outside the tracked ones, or one a soft reset (`CSI ! p`) changed, is
+  not restored.
+- The kept terminal lives in the page's memory: after a reload the page gets
+  its shell back from the bridge, in a new terminal.
 - A shell that prints without pause is parsed by its kept terminal on whatever
   page is open; nothing is drawn, but the work is the browser tab's.

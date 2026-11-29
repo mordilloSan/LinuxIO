@@ -151,8 +151,16 @@ export function getStatus(): "connecting" | "open" | "closed" | "error" | null {
 // Stream Openers
 // ============================================================================
 
-export function openTerminalStream(cols: number, rows: number): Stream | null {
-  return openChannel("terminal.open", { cols, rows });
+/**
+ * The shell named `id`, which the bridge keeps when the stream goes away and
+ * gives back, with its latest output, to the next open with the same id.
+ */
+export function openTerminalStream(
+  cols: number,
+  rows: number,
+  id: string,
+): Stream | null {
+  return openChannel("terminal.open", { cols, rows, id });
 }
 
 /** An agent login PTY: never cached, so it runs beside the user's shell. */

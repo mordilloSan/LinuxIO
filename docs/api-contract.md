@@ -511,6 +511,9 @@ func routeBindings(rt runtime.Runtime) apischema.BindingSet {
             "terminal.open",
             apischema.NoEndpoint(),
         ).Duplex(func(ctx context.Context, stream net.Conn, req apischema.TerminalOpenRequest) error {
+            if req.ID != "" {
+                return kept.open(ctx, rt, stream, req)
+            }
             return HandleTerminalSession(ctx, rt, stream, req)
         }),
     )

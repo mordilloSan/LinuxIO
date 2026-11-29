@@ -3598,6 +3598,7 @@ export interface TerminalOpenRequest {
   rows: number;
   agent?: string;
   args?: string[];
+  id?: string;
 }
 
 export interface TerminateSessionRequest {

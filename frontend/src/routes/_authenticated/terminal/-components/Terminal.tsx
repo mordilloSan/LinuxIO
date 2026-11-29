@@ -83,8 +83,37 @@ function hadTimeForPrompt(stream: object) {
   return Date.now() - startedAt >= PROMPT_WAIT_MS;
 }
 
-function startShell(cols: number, rows: number) {
-  const stream = openTerminalStream(cols, rows);
+// The name of this browser tab's shell. The bridge keeps a named shell when
+// its stream goes away, so after a reload, or a connection that dropped, the
+// tab asks for the same name and gets its shell back. Session storage is what
+// a reload keeps and another tab does not share.
+const SHELL_ID_KEY = "linuxio-terminal-shell";
+// Where the browser gives the page no session storage: until a reload.
+let unstoredShellId: string | null = null;
+
+const newShellId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+function shellId(renew: boolean) {
+  try {
+    const stored = renew ? null : sessionStorage.getItem(SHELL_ID_KEY);
+    if (stored) return stored;
+    const id = newShellId();
+    sessionStorage.setItem(SHELL_ID_KEY, id);
+    return id;
+  } catch {
+    if (renew || unstoredShellId === null) unstoredShellId = newShellId();
+    return unstoredShellId;
+  }
+}
+
+/**
+ * This tab's shell: the one the bridge still has under the tab's name, or a
+ * new one. `renew` asks for a shell under a new name, after the old one was
+ * ended on purpose and may not be gone yet.
+ */
+function startShell(cols: number, rows: number, renew = false) {
+  const stream = openTerminalStream(cols, rows, shellId(renew));
   if (stream) shellStartedAt.set(stream, Date.now());
   return stream;
 }
@@ -189,6 +218,7 @@ const TerminalXTerm = () => {
   const shellHandlers = useRef<{
     onClose: () => void;
     onData: (data: Uint8Array) => void;
+    onProgress: (mark: unknown) => void;
   } | null>(null);
   // The shell PTY persists server-side across page visits: never close it on
   // unmount, only forget it (a return finds it again via getStream). A login
@@ -262,6 +292,8 @@ const TerminalXTerm = () => {
           pasteModeSet,
         ),
       ];
+      // Between the bridge's two replay marks (see onProgress below).
+      let replaying = false;
       // A command from another tab arrives with nobody looking at this one.
       // Typed into a program in the foreground it would be that program's
       // keystrokes, so where the shell shows when it is at its prompt, the
@@ -280,7 +312,9 @@ const TerminalXTerm = () => {
       // `settled` is for the shell that never does.
       const typePending = (settled = atPrompt()) => {
         const pending = pendingCommand.current;
-        if (pending === null) return;
+        // During a replay the terminal sends nothing: the command would be
+        // taken as typed and never reach the shell.
+        if (pending === null || replaying) return;
         const takesPastes = terminal.modes.bracketedPasteMode;
         const stream = streamRef.current;
         const waitsForPrompt =
@@ -295,6 +329,8 @@ const TerminalXTerm = () => {
       };
 
       let disposed = false;
+      // What the bridge gave as its reason for closing the stream.
+      let closedBecause: string | null = null;
       const handlers = {
         // Straight to this terminal, not to whichever the page shows: the
         // shell's handlers stay bound while the page is away.
@@ -304,6 +340,32 @@ const TerminalXTerm = () => {
           // turns bracketed paste on.
           if (pendingCommand.current !== null)
             terminal.write("", () => typePending());
+        },
+        // The bridge found this tab's shell again and shows its earlier
+        // output between two marks. Until the second the terminal sends
+        // nothing: a question in that output (where is the cursor, what are
+        // the colours) was answered when it was asked, and a second answer
+        // would be typed into the shell.
+        // It also says why it closes a stream whose shell has not ended:
+        // another tab took the shell, or the sign-in has no room for one.
+        onProgress: (mark: unknown) => {
+          const { replay, notice } = (mark ?? {}) as {
+            notice?: unknown;
+            replay?: unknown;
+          };
+          if (typeof notice === "string") closedBecause = notice;
+          if (replay === true) {
+            replaying = true;
+            terminal.reset();
+            terminal.options.disableStdin = true;
+          } else if (replay === false) {
+            // Once xterm has parsed the output before the mark.
+            terminal.write("", () => {
+              terminal.options.disableStdin = false;
+              replaying = false;
+              typePending();
+            });
+          }
         },
         onClose: () => {
           // A stream can report its end twice (a close frame and the end of
@@ -320,8 +382,9 @@ const TerminalXTerm = () => {
           terminal.write(
             login
               ? "\r\n[login command finished — go back to the Assistant page]\r\n"
-              : "\r\n[The shell has ended. Reset terminal starts a new one.]\r\n",
+              : `\r\n[${closedBecause ?? "The shell has ended. Reset terminal starts a new one."}]\r\n`,
           );
+          closedBecause = null;
         },
       };
       shellHandlers.current = login ? null : handlers;
@@ -419,12 +482,14 @@ const TerminalXTerm = () => {
     // Clear xterm display, and the search with what it looked through
     terminal.clear();
     terminal.reset();
+    // The shell that was ended may have been in the middle of a replay.
+    shellHandlers.current?.onProgress({ replay: false });
     setSearch("");
     setNoMatch(false);
 
     // Open fresh stream (creates new PTY)
     openStream({
-      open: () => startShell(terminal.cols, terminal.rows),
+      open: () => startShell(terminal.cols, terminal.rows, true),
       onData: writeData,
       ...shellHandlers.current,
     });
