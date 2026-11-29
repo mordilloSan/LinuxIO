@@ -1,14 +1,19 @@
 package btrfs
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/alerts"
 	"github.com/mordilloSan/LinuxIO/backend/common/scheduledrun"
@@ -25,7 +30,9 @@ import (
 // replaces the member onto the pool's hot spare; and, when the returned disk
 // dies again during the rebuild, keeps the record, fails loudly, and lets
 // LinuxIO's own mount erase the disk the kernel would otherwise "resume"
-// past every extent, after which a person's replace makes the pool whole.
+// past every extent, after which a person's replace makes the pool whole;
+// the same when the replace is followed by a later run rather than watched
+// by the run that started it.
 func TestBtrfsAutoRebuildIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_BTRFS_INTEGRATION") != "1" {
 		t.Skip("set LINUXIO_RUN_BTRFS_INTEGRATION=1 and run as root")
@@ -44,7 +51,27 @@ func TestBtrfsAutoRebuildIntegration(t *testing.T) {
 	a.missingState()
 	a.refusesWhatIsNotTheMember()
 	a.ontoTheSpare()
-	a.targetDiesMidRebuild()
+	a.targetDiesMidRebuild(watchedByItsRun)
+	a.targetDiesMidRebuild(followedAsItGoes)
+	a.targetDiesMidRebuild(goneWhenFollowed)
+}
+
+// rebuildWatch is who sees the disk of a rebuild go mid-copy.
+type rebuildWatch int
+
+const (
+	// watchedByItsRun: the run that started the replace.
+	watchedByItsRun rebuildWatch = iota
+	// followedAsItGoes: a later run that follows the replace, the disk
+	// going while it does (followRebuild).
+	followedAsItGoes
+	// goneWhenFollowed: a later run that starts following the replace
+	// once the disk is gone already.
+	goneWhenFollowed
+)
+
+func (w rebuildWatch) String() string {
+	return [...]string{"dies again", "dies again while followed", "dies again before the follow"}[w]
 }
 
 // autoRig is the proof's rig driving the automatic rebuild.
@@ -368,10 +395,13 @@ func (a *autoRig) ontoTheSpare() {
 // raises an error. LinuxIO's mount, degraded, then erases the disk, back
 // with the replace target's superblock, which the kernel would otherwise
 // refuse the mount over. No rebuild is tried onto that disk again; a
-// person's replace makes the pool whole, and clears the record.
-func (a *autoRig) targetDiesMidRebuild() {
+// person's replace makes the pool whole, and clears the record. A later run
+// that follows the replace rather than the run that started it
+// (rebuildCanceledForItsDisk) ends everything the same way, whether the
+// disk goes while it follows or is gone when it starts.
+func (a *autoRig) targetDiesMidRebuild(watch rebuildWatch) {
 	vdd := a.disks["vdd"]
-	returned, miscounted := a.rebuildCanceledForItsDisk()
+	returned, miscounted := a.rebuildCanceledForItsDisk(watch)
 
 	a.unmount()
 	if miscounted {
@@ -382,19 +412,19 @@ func (a *autoRig) targetDiesMidRebuild() {
 	}
 	again := vdd.plug()
 	id, err := readIdentity(again)
-	a.t.Logf("dies again: %s is back as %s: %+v, %v", returned, again, id, err)
+	a.t.Logf("%s: %s is back as %s: %+v, %v", watch, returned, again, id, err)
 	a.mountErasesTheTarget(again)
 
 	// A person replaces the device onto the erased disk.
 	err = Replace(a.ctx, a.uuid, 2, again, func(float64) {})
-	a.kernelLog("dies again: a person's replace")
+	a.kernelLog(watch.String() + ": a person's replace")
 	a.must("a person's replace", err)
 	_, err = ReplaceResult(a.ctx, a.uuid, 2, again)
 	a.must("a person's replace, checked", err)
 	if st := a.poolState(); st.Rebuild != nil {
 		a.t.Fatalf("record after a person's replace = %+v, want it cleared", st.Rebuild)
 	}
-	a.resyncWhole("dies again", []int{1, 2}, raid1)
+	a.resyncWhole(watch.String(), []int{1, 2}, raid1)
 }
 
 // rebuildCanceledForItsDisk starts a rebuild of member 2 onto its returned
@@ -402,22 +432,44 @@ func (a *autoRig) targetDiesMidRebuild() {
 // fails with its record kept. It returns the disk's path as it was and
 // whether the failure asks for a restart, as it does where the kernel
 // marked the target missing and now miscounts the pool's disks.
-func (a *autoRig) rebuildCanceledForItsDisk() (returned string, miscounted bool) {
+//
+// When a later run follows the replace, the run that started it stops
+// watching it at its first progress, as a run that died leaves the kernel
+// copying, and the second run follows the replace in the boot it started in
+// (followRebuild), from before the pull or from just after it: that one
+// sees the disk gone, and cancels and fails as the first would have.
+func (a *autoRig) rebuildCanceledForItsDisk(watch rebuildWatch) (returned string, miscounted bool) {
 	vdc, vdd := a.disks["vdc"], a.disks["vdd"]
+	label := watch.String()
 	a.fresh()
 	a.createPool("raid1", vdc, vdd)
 	a.write("before", 4, 32<<20)
 	a.writeNocow("nocow.bin", 64<<20)
 	a.health("whole")
-	_, returned = a.dropout(vdd, 2, "dies again")
-	a.rebuildStarts("dies again")
+	_, returned = a.dropout(vdd, 2, label)
+	a.rebuildStarts(label)
 	speed := filepath.Join(sysFSBtrfs, a.uuid, "devinfo", "2", "scrub_speed_max")
 	a.must("throttle the replace", sysWrite(speed, strconv.Itoa(16<<20)))
 	done := make(chan error, 1)
-	go func() { done <- Rebuild(a.ctx, a.uuid, func(float64) {}) }()
-	a.waitCopied(2, 96<<20, done)
-	a.t.Logf("dies again: pulling %s mid-rebuild", returned)
-	vdd.pull()
+	letGo := func() {}
+	pull := func() {
+		a.waitCopied(2, 96<<20, done)
+		a.t.Logf("%s: pulling %s mid-rebuild", label, returned)
+		vdd.pull()
+	}
+	switch watch {
+	case watchedByItsRun:
+		go func() { done <- Rebuild(a.ctx, a.uuid, func(float64) {}) }()
+		pull()
+	case followedAsItGoes:
+		letGo = a.stopWatchingReplace(label)
+		a.followReplace(label, done)
+		pull()
+	case goneWhenFollowed:
+		letGo = a.stopWatchingReplace(label)
+		pull()
+		a.followReplace(label, done)
+	}
 	// Still paced, so the copy has not ended when the rebuild looks again.
 	var err error
 	select {
@@ -425,16 +477,21 @@ func (a *autoRig) rebuildCanceledForItsDisk() (returned string, miscounted bool)
 	case <-time.After(10 * time.Minute):
 		a.t.Fatal("the rebuild did not end after its target was pulled")
 	}
+	letGo()
 	_ = sysWrite(speed, "0")
-	a.kernelLog("dies again: target pulled")
-	a.t.Logf("dies again: Rebuild = %v", err)
+	a.kernelLog(label + ": target pulled")
+	a.t.Logf("%s: Rebuild = %v", label, err)
+	// The cancel removed the kernel's entry for the target, whose mark of it
+	// missing would otherwise cancel every later replace at its first poll
+	// (cancelIfGone).
+	if _, statErr := os.Stat(filepath.Join(sysFSBtrfs, a.uuid, "devinfo", "0")); !errors.Is(statErr, os.ErrNotExist) {
+		a.t.Fatalf("%s: the kernel's devinfo/0 after the cancel: %v, want it gone", label, statErr)
+	}
 	if !scheduledrun.AllReported(err) {
 		a.t.Fatalf("Rebuild with its target pulled = %v, want a reported failure", err)
 	}
 	st := a.poolState()
-	if st.Rebuild == nil || !strings.Contains(st.Rebuild.Failed, ErrReplaceTargetGone.Error()) {
-		a.t.Fatalf("record = %+v, want it kept as failed on the disk that went away", st.Rebuild)
-	}
+	a.canceledForItsDisk(watch, st.Rebuild, returned)
 	// Canceled before the kernel could install the dead target. 7.0 still
 	// forces the pool read-only: the dead target fails the cancel's commit.
 	// A kernel that marked the target missing (7.1) keeps the pool writable
@@ -444,9 +501,18 @@ func (a *autoRig) rebuildCanceledForItsDisk() (returned string, miscounted bool)
 	readOnly, roErr := poolReadOnly(a.mnt)
 	a.must("statfs", roErr)
 	state, _, _, statusErr := replaceStatusOf(a.mnt)
-	a.t.Logf("dies again: after the cancel the pool is read-only %v, replace state %d (%v), a restart asked %v", readOnly, state, statusErr, miscounted)
+	a.t.Logf("%s: after the cancel the pool is read-only %v, replace state %d (%v), a restart asked %v", label, readOnly, state, statusErr, miscounted)
 	if statusErr != nil || state != replaceStateCanceled || miscounted && readOnly {
 		a.t.Fatalf("after the target was pulled: pool read-only %v, replace state %d (%v); want the replace canceled, and a writable pool where the kernel marked the target missing", readOnly, state, statusErr)
+	}
+	if readOnly {
+		// The kernel refuses a cancel on a read-only pool with -EROFS in the
+		// ioctl's result, the ioctl itself succeeding (cancelReplace).
+		_, cancelErr := cancelReplace(a.mnt)
+		a.t.Logf("%s: a cancel on the read-only pool: %v", label, cancelErr)
+		if !errors.Is(cancelErr, unix.EROFS) {
+			a.t.Fatalf("%s: a cancel on the read-only pool = %v, want EROFS", label, cancelErr)
+		}
 	}
 	if obs, ok := a.alert("rebuild-" + a.uuid); !ok || obs.Severity != alerts.SeverityError {
 		a.t.Fatalf("rebuild alert = %+v, %v; want an error", obs, ok)
@@ -455,6 +521,88 @@ func (a *autoRig) rebuildCanceledForItsDisk() (returned string, miscounted bool)
 		a.t.Fatal("the health run started a resync after the failed rebuild")
 	}
 	return returned, miscounted
+}
+
+// canceledForItsDisk checks the record rec of a rebuild onto returned that
+// failed because the disk went: kept, and failed as the run that started the
+// replace fails it. A follow that starts once the kernel marked the disk
+// missing (7.1) has no path for it, and says so.
+func (a *autoRig) canceledForItsDisk(watch rebuildWatch, rec *rebuildRecord, returned string) {
+	a.t.Helper()
+	if rec == nil {
+		a.t.Fatalf("%s: no record, want it kept as failed on the disk that went away", watch)
+	}
+	onto := " onto " + returned
+	if watch == goneWhenFollowed && strings.Contains(rec.Failed, "restart the server") {
+		onto = ""
+	}
+	if want := fmt.Sprintf("the replace of device 2 onto %s failed: replace of device 2%s canceled: %s", returned, onto, ErrReplaceTargetGone); !strings.HasPrefix(rec.Failed, want) {
+		a.t.Fatalf("%s: record = %+v, want it kept as failed on the disk that went away (%s)", watch, rec, want)
+	}
+}
+
+// followReplace runs the rebuild again while its replace runs, as the next
+// run after one that died does, and waits until it follows the replace,
+// which it reports on its first progress; done gets its end.
+func (a *autoRig) followReplace(label string, done chan<- error) {
+	a.t.Helper()
+	reported, ended := make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	go func() {
+		err := Rebuild(a.ctx, a.uuid, func(float64) { once.Do(func() { close(reported) }) })
+		ended <- err
+		done <- err
+	}()
+	select {
+	case <-reported:
+	case err := <-ended:
+		select {
+		case <-reported: // it followed, and ended already
+		default:
+			a.t.Fatalf("%s: the second run ended without following the replace: %v", label, err)
+		}
+	case <-time.After(time.Minute):
+		a.t.Fatalf("%s: the second run did not follow the replace within a minute", label)
+	}
+}
+
+// stopWatchingReplace runs the rebuild the health run started, which writes
+// its record, erases the disk and starts the replace, and holds it at its
+// first progress, from where its own watch of the disk no longer runs: the
+// kernel copies on as after a run that died. letGo lets the run go on with
+// its context ended, as a stopped one, which leaves a failure on record as
+// it is, and waits for it to end; the test's cleanup does so too.
+func (a *autoRig) stopWatchingReplace(label string) (letGo func()) {
+	ctx, stop := context.WithCancel(a.ctx)
+	held, release := make(chan struct{}), make(chan struct{})
+	var holdOnce, letGoOnce sync.Once
+	ended := make(chan error, 1)
+	go func() {
+		ended <- Rebuild(ctx, a.uuid, func(float64) {
+			holdOnce.Do(func() {
+				close(held)
+				<-release
+			})
+		})
+	}()
+	letGo = func() {
+		letGoOnce.Do(func() {
+			stop()
+			close(release)
+			a.t.Logf("%s: the run that started the replace ended: %v", label, <-ended)
+		})
+	}
+	a.t.Cleanup(letGo)
+	select {
+	case <-held:
+	case err := <-ended:
+		ended <- err // for letGo
+		a.t.Fatalf("%s: the rebuild ended before its replace copied: %v", label, err)
+	case <-time.After(time.Minute):
+		a.t.Fatalf("%s: the rebuild's replace did not start within a minute", label)
+	}
+	a.t.Logf("%s: the run that started the replace no longer watches it", label)
+	return letGo
 }
 
 // mountErasesTheTarget mounts the pool as LinuxIO does with a failed rebuild

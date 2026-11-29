@@ -963,6 +963,97 @@ func TestRebuildFollowsTheReplaceItStarted(t *testing.T) {
 	}
 }
 
+// A rebuild whose disk goes away mid-copy cancels its replace and fails, its
+// record kept and the disk refused, whether the run that started the replace
+// sees the disk go or a later run follows the replace in the boot it started
+// in (followRebuild): both leave the same record.
+func TestRebuildCanceledForItsGoneDiskFollowedOrNot(t *testing.T) {
+	fresh, followed := rebuildCanceledForGoneDisk(t, false), rebuildCanceledForGoneDisk(t, true)
+	if fresh.Rebuild == nil || followed.Rebuild == nil {
+		t.Fatalf("records = %+v and %+v, want both kept", fresh.Rebuild, followed.Rebuild)
+	}
+	if want := "the replace of device 2 onto /dev/sdc failed: replace of device 2 onto /dev/sdc canceled: " + ErrReplaceTargetGone.Error(); fresh.Rebuild.Failed != want || followed.Rebuild.Failed != want {
+		t.Fatalf("failures = %q and %q, want both %q", fresh.Rebuild.Failed, followed.Rebuild.Failed, want)
+	}
+	if fresh.Rebuild.Restart || followed.Rebuild.Restart || !slices.Equal(fresh.Refused, followed.Refused) || len(fresh.Refused) != 1 || fresh.Refused[0].Disk.Serial != "SB" {
+		t.Fatalf("records = %+v refused %+v and %+v refused %+v, want the same failure and the disk refused", fresh.Rebuild, fresh.Refused, followed.Rebuild, followed.Refused)
+	}
+}
+
+// rebuildCanceledForGoneDisk rebuilds member 2 onto its returned disk sdc,
+// pulled at the replace's first progress, and returns the pool's state
+// after the failure. With followed, the replace is one the kernel runs
+// after the runner that started it died, which the rebuild follows.
+func rebuildCanceledForGoneDisk(t *testing.T, followed bool) poolState {
+	t.Helper()
+	h := newRebuildHost(t)
+	h.health()
+	h.dropOut()
+	back := h.returnAs("sdc")
+	h.health()
+	if a := h.health(); !rebuilds(a) {
+		t.Fatalf("followed %v: the rebuild did not start", followed)
+	}
+	// The kernel links the replace's target under the pool's devices.
+	disk := filepath.Join(t.TempDir(), "sdc")
+	if err := os.WriteFile(disk, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk, filepath.Join(sysFSBtrfs, dataUUID, "devices", "sdc")); err != nil {
+		t.Fatal(err)
+	}
+	h.k.replaceCancel = func() uint64 {
+		h.replace.Store(replaceStateCanceled)
+		return 0
+	}
+	want := []string{"REPLACE_START 2 " + back, "REPLACE_CANCEL"}
+	if followed {
+		// The runner wrote its record, erased the disk, started the replace
+		// and died; the kernel copies on.
+		if err := writeRebuildRecord(context.Background(), dataUUID, &rebuildRecord{ID: 2, UUID: devUUID(2), Disk: BtrfsSpareDisk{Serial: "SB", SizeBytes: rebuildDiskBytes}, Device: back, Started: time.Now().Add(-time.Minute).Unix(), Boot: "boot-1"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.setSuper(back, Superblock{})
+		h.k.trees.items = []treeItem{replaceItem(2)}
+		h.k.devices[0] = &fakeDevice{path: back}
+		h.replace.Store(replaceStateStarted)
+		want = want[1:]
+	} else {
+		h.onReplace = func(string) error {
+			h.replace.Store(replaceStateStarted)
+			select {
+			case <-h.k.cancelled:
+				return unix.ECANCELED
+			case <-time.After(10 * time.Second):
+				return errors.New("the replace was not canceled")
+			}
+		}
+	}
+	var once sync.Once
+	reports := 0
+	err := Rebuild(context.Background(), dataUUID, func(float64) {
+		once.Do(func() {
+			if err := os.Remove(disk); err != nil {
+				t.Error(err)
+			}
+		})
+		// Left alone, the kernel finishes the replace onto the gone disk.
+		if reports++; reports > 100 {
+			h.replace.Store(replaceStateFinished)
+		}
+	})
+	if err == nil || !scheduledrun.AllReported(err) || !strings.Contains(err.Error(), ErrReplaceTargetGone.Error()) {
+		t.Fatalf("followed %v: Rebuild = %v, want a reported failure for the disk gone", followed, err)
+	}
+	if calls := h.k.Calls(); !slices.Equal(calls, want) {
+		t.Fatalf("followed %v: calls = %v, want %v", followed, calls, want)
+	}
+	if a, ok := h.alert("rebuild-" + dataUUID); !ok || a.Severity != alerts.SeverityError {
+		t.Fatalf("followed %v: alert = %+v, %v; want the failure", followed, a, ok)
+	}
+	return h.state()
+}
+
 // Rule 7: a replace the kernel finished after a reboot, at a mount LinuxIO
 // did not make, is not trusted: the pool is not called whole, the alert says
 // what to do, and a ready spare replaces the member at once.

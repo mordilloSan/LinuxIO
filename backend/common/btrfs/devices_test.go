@@ -1256,6 +1256,275 @@ func TestResumeReplaceDoesNotCancelOnContextEnd(t *testing.T) {
 	}
 }
 
+// followedKernel is a raid1 pool whose kernel runs a replace of device 2
+// onto devid 0 at target that no call of the test started: STATUS says it
+// runs until a cancel reaches it, canceled from then on, and finished after
+// finishAfter reads with no cancel. The kernel links the target under the
+// pool's devices to the file it returns, which the test removes for the disk
+// to go.
+func followedKernel(t *testing.T, target string, finishAfter int) (*fakeKernel, string) {
+	t.Helper()
+	k := raid1Kernel()
+	k.trees.items = []treeItem{replaceItem(2)}
+	var mu sync.Mutex
+	state, reads := uint64(replaceStateStarted), 0
+	k.replaceStatus = func() (uint64, uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if reads++; state == replaceStateStarted && reads > finishAfter {
+			state = replaceStateFinished
+		}
+		return state, 250
+	}
+	k.replaceCancel = func() uint64 {
+		mu.Lock()
+		defer mu.Unlock()
+		state = replaceStateCanceled
+		return 0
+	}
+	stubKernel(t, k)
+	// After stubKernel, which would make it a member's folder in sysfs.
+	k.devices[0] = &fakeDevice{path: target}
+	disk := filepath.Join(t.TempDir(), "sdd")
+	if err := os.WriteFile(disk, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk, filepath.Join(sysFSBtrfs, dataUUID, "devices", "sdd")); err != nil {
+		t.Fatal(err)
+	}
+	return k, disk
+}
+
+// A replace that is followed rather than started is canceled when its new
+// disk goes away, as one Replace started is, and fails saying so; a target
+// that stays is followed to the finish and checked as before.
+func TestResumeReplaceCancelsWhenItsTargetDropsOut(t *testing.T) {
+	k, disk := followedKernel(t, "/dev/sdd", 1000)
+	first := true
+	err := ResumeReplace(context.Background(), dataUUID, 2, time.Time{}, func(float64) {
+		if first {
+			first = false
+			if err := os.Remove(disk); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if !errors.Is(err, ErrReplaceTargetGone) || err.Error() != "replace of device 2 onto /dev/sdd canceled: "+ErrReplaceTargetGone.Error() {
+		t.Fatalf("err = %v, want the new disk gone and no restart asked", err)
+	}
+	if calls := k.Calls(); !reflect.DeepEqual(calls, []string{"REPLACE_CANCEL"}) {
+		t.Fatalf("calls = %v, want the followed replace canceled", calls)
+	}
+
+	k, _ = followedKernel(t, "/dev/sdd", 3)
+	if err := ResumeReplace(context.Background(), dataUUID, 2, time.Time{}, func(float64) {}); err != nil {
+		t.Fatalf("a target that stays: %v", err)
+	}
+	if calls := k.Calls(); len(calls) != 0 {
+		t.Fatalf("a target that stays: calls = %v, want none", calls)
+	}
+}
+
+// A target already gone when the follow starts is canceled at once: the
+// kernel would finish the replace onto it all the same. 7.1 and later mark
+// it missing and name it "<missing disk>"; 7.0 keeps its path, whose link
+// reaches nothing and whose node names nothing the pool holds. A link that
+// reaches nothing while the target's path is a device something holds is
+// one a member left under that name, and the replace runs on.
+func TestResumeReplaceCancelsATargetGoneBeforeTheFollow(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		target   string
+		marked   bool  // the kernel marked devid 0 missing
+		node     error // what an exclusive open of /dev/sdd fails with
+		want     string
+		canceled bool
+	}{
+		{"marked missing (7.1)", missingDiskName, true, unix.EBUSY, "replace of device 2 canceled: " + ErrReplaceTargetGone.Error() + "; restart the server soon", true},
+		{"its node gone (7.0)", "/dev/sdd", false, os.ErrNotExist, "replace of device 2 onto /dev/sdd canceled: " + ErrReplaceTargetGone.Error(), true},
+		{"its name another disk's", "/dev/sdd", false, nil, "replace of device 2 onto /dev/sdd canceled: " + ErrReplaceTargetGone.Error(), true},
+		{"a link a member left", "/dev/sdd", false, unix.EBUSY, "", false},
+	} {
+		k := goneBeforeTheFollow(t, c.target, c.marked, c.node)
+		err := ResumeReplace(context.Background(), dataUUID, 2, time.Time{}, func(float64) {})
+		switch {
+		case !c.canceled && err != nil:
+			t.Fatalf("%s: err = %v, want the replace followed to its finish", c.name, err)
+		case c.canceled && (!errors.Is(err, ErrReplaceTargetGone) || !strings.HasPrefix(err.Error(), c.want) || c.marked != strings.Contains(err.Error(), "restart")):
+			t.Fatalf("%s: err = %v, want %q, a restart asked only where the kernel marked the target missing", c.name, err, c.want)
+		}
+		want := []string(nil)
+		if c.canceled {
+			want = []string{"REPLACE_CANCEL"}
+		}
+		if calls := k.Calls(); !reflect.DeepEqual(calls, want) {
+			t.Fatalf("%s: calls = %v, want %v", c.name, calls, want)
+		}
+	}
+}
+
+// goneBeforeTheFollow is followedKernel with the target's link reaching
+// nothing before the follow starts, devid 0 marked missing when marked, and
+// an exclusive open of /dev/sdd failing with node (nil: it works).
+func goneBeforeTheFollow(t *testing.T, target string, marked bool, node error) *fakeKernel {
+	t.Helper()
+	k, disk := followedKernel(t, target, 3)
+	if err := os.Remove(disk); err != nil {
+		t.Fatal(err)
+	}
+	if marked {
+		info := filepath.Join(sysFSBtrfs, dataUUID, "devinfo", "0")
+		if err := os.MkdirAll(info, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(info, "missing"), []byte("1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := deviceNotBusy
+	deviceNotBusy = func(device string) error {
+		switch {
+		case device != "/dev/sdd":
+			return held(device)
+		case node == nil:
+			return nil
+		}
+		return fmt.Errorf("open %s: %w", device, node)
+	}
+	t.Cleanup(func() { deviceNotBusy = held })
+	return k
+}
+
+// The kernel's mark of the target missing (7.1) cancels a replace Replace
+// started too, also when no link of the target is watched.
+func TestReplaceCancelsWhenTheKernelMarksItsTargetMissing(t *testing.T) {
+	k := raid1Kernel()
+	k.replaceStart = func(*devReplaceArgs) error {
+		select {
+		case <-k.cancelled:
+			return unix.ECANCELED
+		case <-time.After(10 * time.Second):
+			return errors.New("the replace was not canceled")
+		}
+	}
+	k.replaceStatus = func() (uint64, uint64) { return replaceStateStarted, 100 }
+	stubKernel(t, k)
+	info := filepath.Join(sysFSBtrfs, dataUUID, "devinfo", "0")
+	if err := os.MkdirAll(info, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := true
+	err := Replace(context.Background(), dataUUID, 1, "/dev/sdd", func(float64) {
+		if first {
+			first = false
+			if err := os.WriteFile(filepath.Join(info, "missing"), []byte("1\n"), 0o644); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if !errors.Is(err, ErrReplaceTargetGone) || !strings.Contains(err.Error(), "restart the server") {
+		t.Fatalf("err = %v, want the new disk gone and a restart asked", err)
+	}
+	if calls := k.Calls(); !reflect.DeepEqual(calls, []string{"REPLACE_START 1 /dev/sdd", "REPLACE_CANCEL"}) {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
+// cancelRefusal is what the kernel stores in a cancel's Result when it
+// refuses it: btrfs_dev_replace_cancel's negative errno.
+func cancelRefusal(errno unix.Errno) uint64 {
+	e := int64(errno)
+	return uint64(-e)
+}
+
+// The kernel answers a cancel it refuses with a negative errno in Result and
+// no error from the ioctl: that is the errno, not a cancel taken.
+func TestCancelReplaceReturnsTheKernelsRefusal(t *testing.T) {
+	for _, c := range []struct {
+		result   uint64
+		canceled bool
+		err      error
+	}{
+		{0, true, nil},
+		{replaceResultNotStarted, false, nil},
+		{cancelRefusal(unix.EROFS), false, unix.EROFS},
+		{cancelRefusal(unix.EINVAL), false, unix.EINVAL},
+	} {
+		k := raid1Kernel()
+		k.replaceCancel = func() uint64 { return c.result }
+		stubKernel(t, k)
+		canceled, err := cancelReplace("/data")
+		if canceled != c.canceled || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
+			t.Fatalf("result %#x: canceled %v, err %v; want %v, %v", c.result, canceled, err, c.canceled, c.err)
+		}
+	}
+	k := raid1Kernel()
+	k.replaceCancel = func() uint64 { return cancelRefusal(unix.EROFS) }
+	stubKernel(t, k)
+	if err := CancelReplace(context.Background(), dataUUID, 2); !errors.Is(err, unix.EROFS) {
+		t.Fatalf("CancelReplace on a read-only pool = %v, want EROFS", err)
+	}
+}
+
+// A read-only pool refuses the cancel of a replace whose new disk went away,
+// and may never end the replace: the follow ends at once with the failure
+// and the kernel's refusal, sending the cancel once.
+func TestResumeReplaceEndsWhenAReadOnlyPoolRefusesTheCancel(t *testing.T) {
+	k, disk := followedKernel(t, "/dev/sdd", 1<<30)
+	k.replaceCancel = func() uint64 { return cancelRefusal(unix.EROFS) }
+	if err := os.Remove(disk); err != nil {
+		t.Fatal(err)
+	}
+	held := deviceNotBusy
+	deviceNotBusy = func(device string) error { return fmt.Errorf("open %s: %w", device, os.ErrNotExist) }
+	t.Cleanup(func() { deviceNotBusy = held })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := ResumeReplace(ctx, dataUUID, 2, time.Time{}, func(float64) {})
+	if !errors.Is(err, ErrReplaceTargetGone) || !errors.Is(err, unix.EROFS) || !strings.HasPrefix(err.Error(), "replace of device 2 onto /dev/sdd not canceled: ") {
+		t.Fatalf("err = %v, want the new disk gone and the cancel refused", err)
+	}
+	if calls := k.Calls(); !reflect.DeepEqual(calls, []string{"REPLACE_CANCEL"}) {
+		t.Fatalf("calls = %v, want one cancel", calls)
+	}
+}
+
+// A replace Replace started whose cancel a read-only pool refuses is not
+// sent the cancel again, and fails saying the disk went and the cancel was
+// refused, with how the kernel ended it.
+func TestReplaceDoesNotResendACancelAReadOnlyPoolRefused(t *testing.T) {
+	k := raid1Kernel()
+	ended := make(chan struct{})
+	var once sync.Once
+	reads := 0
+	k.replaceStart = func(*devReplaceArgs) error {
+		select {
+		case <-ended:
+			return unix.EIO
+		case <-time.After(10 * time.Second):
+			return errors.New("the replace never ended")
+		}
+	}
+	k.replaceStatus = func() (uint64, uint64) {
+		if reads++; reads > 20 {
+			once.Do(func() { close(ended) })
+		}
+		return replaceStateStarted, 100
+	}
+	k.replaceCancel = func() uint64 { return cancelRefusal(unix.EROFS) }
+	stubKernel(t, k)
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), filepath.Join(sysFSBtrfs, dataUUID, "devices", "sdd")); err != nil {
+		t.Fatal(err)
+	}
+	err := replaceWatched(t, k)
+	if !errors.Is(err, ErrReplaceTargetGone) || !errors.Is(err, unix.EROFS) || !errors.Is(err, unix.EIO) || !strings.Contains(err.Error(), "not canceled") {
+		t.Fatalf("err = %v, want the new disk gone, the cancel refused and the kernel's end", err)
+	}
+	if calls := k.Calls(); !reflect.DeepEqual(calls, []string{"REPLACE_START 1 /dev/sdd", "REPLACE_CANCEL"}) {
+		t.Fatalf("calls = %v, want one cancel", calls)
+	}
+}
+
 func TestResumeReplaceReportsSuspended(t *testing.T) {
 	k := raid1Kernel()
 	replaceStates(k, replaceStateSuspended)

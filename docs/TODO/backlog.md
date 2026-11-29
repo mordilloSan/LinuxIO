@@ -83,8 +83,7 @@ after a change that issues ioctls).
   in). Open: neither bug is
   reported upstream (the steps are `btrfs replace start`, the target
   removed from its bus mid-copy, `umount`, the disk back and scanned,
-  `mount`), and a replace the kernel continued at a mount is watched
-  without the cancel. **checked**
+  `mount`). **checked**
 
 ## Visible bugs
 

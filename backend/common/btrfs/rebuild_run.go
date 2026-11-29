@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -633,7 +632,9 @@ func resumeRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, m
 }
 
 // followRebuild follows the replace of the rebuild rec that the kernel runs
-// in the boot it started in, and verifies it once it ends.
+// in the boot it started in, and verifies it once it ends. A replace the
+// follow cancels because its disk went away fails the rebuild as it does
+// for the run that started it (rebuildOnto).
 func followRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, report func(float64)) error {
 	if err := checkReplaceSource(fs.Mountpoints[0].Mountpoint, fs.UUID, int(rec.ID)); err != nil {
 		return err
@@ -644,6 +645,8 @@ func followRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, r
 		return finishRebuild(ctx, fs, rec)
 	case ctx.Err() == nil && errors.Is(err, ErrReplaceUnverified):
 		return failRebuild(ctx, fs, rec, err.Error())
+	case ctx.Err() == nil && errors.Is(err, ErrReplaceTargetGone):
+		return failRebuild(ctx, fs, rec, fmt.Sprintf("the replace of device %d onto %s failed: %v", rec.ID, rec.Device, err))
 	}
 	return err
 }
@@ -674,15 +677,9 @@ func cancelRecordedReplace(mnt, uuid string, rec rebuildRecord) error {
 // replace (DEV_INFO of devid 0), and whether the kernel has one: a replace
 // suspended for its missing target has none.
 func replaceTargetDisk(mnt string) (BtrfsSpareDisk, bool, error) {
-	info := devInfoArgs{DevID: replaceTargetDevID}
-	if err := fsIoctl(mnt, iocDevInfo, unsafe.Pointer(&info)); errors.Is(err, unix.ENODEV) {
-		return BtrfsSpareDisk{}, false, nil
-	} else if err != nil {
-		return BtrfsSpareDisk{}, false, fmt.Errorf("device info of the replace target: %w", err)
-	}
-	path := cstring(info.Path[:])
-	if path == "" || path == missingDiskName {
-		return BtrfsSpareDisk{}, false, nil
+	path, ok, err := replaceTargetPath(mnt)
+	if err != nil || !ok {
+		return BtrfsSpareDisk{}, false, err
 	}
 	disks, err := wholeDisks()
 	if err != nil {

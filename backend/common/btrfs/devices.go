@@ -409,7 +409,7 @@ func replaceDevice(ctx context.Context, fs BtrfsFilesystem, id int, newDevice st
 	}, report)
 	if err != nil {
 		switch {
-		case target.canceled:
+		case target.canceled, target.refused != nil:
 			return target.failure(err)
 		case errors.Is(err, unix.ECANCELED):
 			return fmt.Errorf("replace of device %d canceled", id)
@@ -421,12 +421,14 @@ func replaceDevice(ctx context.Context, fs BtrfsFilesystem, id int, newDevice st
 }
 
 // replaceTarget watches the new disk of a running replace, to cancel the
-// replace when that disk goes away. Left alone the kernel copies on and then
-// installs the dead target: 7.0 aborts the commit and forces the pool
-// read-only, and 7.1 and later finish the replace onto the missing disk,
-// take a source still present out of the pool and erase its superblocks,
-// and corrupt kernel memory from then on (docs/btrfs.md, Missing disks). A
-// cancel has the kernel destroy the target and keep the source.
+// replace when that disk goes away, whether LinuxIO started the replace
+// (replaceDevice) or follows one it did not start (resumeReplace). Left
+// alone the kernel copies on and then installs the dead target: 7.0 aborts
+// the commit and forces the pool read-only, and 7.1 and later finish the
+// replace onto the missing disk, take a source still present out of the pool
+// and erase its superblocks, and corrupt kernel memory from then on
+// (docs/btrfs.md, Missing disks). A cancel has the kernel destroy the target
+// and keep the source.
 //
 // A kernel that marks a gone disk missing (7.1) also takes the target off
 // its count of writable disks, where a target was never counted (super.c
@@ -435,54 +437,143 @@ func replaceDevice(ctx context.Context, fs BtrfsFilesystem, id int, newDevice st
 // mount of the pool is refused (EACCES). Only a restart puts that right, so
 // the failure says so.
 type replaceTarget struct {
-	uuid, mnt, device string
-	id                int
+	uuid, mnt string
+	// device is the target's path, "" when the kernel names none.
+	device string
+	id     int
 	// link is where the kernel links the target's block device while it
 	// copies, under the pool's devices (sysfs.c btrfs_sysfs_add_device); ""
-	// when the target is not watched.
+	// when the link is not watched.
 	link                 string
 	canceled, miscounted bool
+	// gone is set once the target was seen gone, and warned once that a
+	// cancel failed; later polls log at Debug.
+	gone, warned bool
+	// refused is the kernel's refusal of the cancel on a read-only pool
+	// (EROFS), which no later cancel gets past until the pool is mounted
+	// again: nothing is sent after it.
+	refused error
 }
 
 // watchReplaceTarget prepares the watch of a replace of device id of the
 // pool mounted at mnt onto device, which must still be there: the link's
 // name is the device's own, which a path through links resolves to only
-// while the disk exists. A device outside /dev is not watched, and neither
-// is one whose name a link that reaches nothing bears already, such as the
-// one a member that dropped out left: it would read as the target gone.
+// while the disk exists. A device outside /dev is not watched by its link,
+// and neither is one whose name a link that reaches nothing bears already,
+// such as the one a member that dropped out left: it would read as the
+// target gone.
 func watchReplaceTarget(uuid, mnt string, id int, device string) *replaceTarget {
-	t := &replaceTarget{uuid: uuid, mnt: mnt, id: id, device: device}
-	if name := sysfsName(canonicalPath(device)); name != "" {
-		t.link = filepath.Join(sysFSBtrfs, uuid, "devices", name)
-	}
+	t := &replaceTarget{uuid: uuid, mnt: mnt, id: id, device: device, link: targetLink(uuid, device)}
 	if linkDangles(t.link) {
-		slog.Warn("btrfs replace target not watched, a link of its name reaches nothing already", "uuid", uuid, "device", id, "target", device)
-		t.link = ""
+		t.unwatchLink()
 	}
 	return t
 }
 
+// watchFollowedTarget prepares the watch of the running replace of device
+// id of the pool mounted at mnt that LinuxIO follows rather than started:
+// one the kernel continued at a mount, or the automatic rebuild's in the
+// boot it started in. Its target is the kernel's own, devid 0, never a path
+// from a request, which a reboot may have given to another disk.
+//
+// A target already gone when the follow starts is canceled at the first
+// poll, as one that goes during the copy is: the kernel would finish the
+// replace onto it all the same. Since 7.1 the kernel marks such a target
+// missing and names it "<missing disk>", which cancelIfGone reads. 7.0 does
+// not, and keeps naming it by its path, whose link then reaches nothing. A
+// fresh replace does not trust a link that dangles before it starts, since
+// it can be the one a member that dropped out left under the name its new
+// disk now has. Here such a link counts as the target gone unless the
+// target's path is a device something holds, as the kernel holds a
+// replace's target until the replace ends: an exclusive open of it is then
+// refused with EBUSY, and only the link is left unwatched. Any other
+// failure of that open counts as the target gone too, where linkGone and
+// verifyReplaced call such a failure a check that could not be made: a
+// cancel taken in error costs the copy made so far, while a gone target
+// left to the kernel costs, since 7.1, a source still present and the
+// kernel's memory.
+func watchFollowedTarget(uuid, mnt string, id int) *replaceTarget {
+	t := &replaceTarget{uuid: uuid, mnt: mnt, id: id}
+	path, ok, err := replaceTargetPath(mnt)
+	if err != nil {
+		slog.Warn("btrfs replace target not watched by its link, its path could not be read", "uuid", uuid, "device", id, "error", err)
+	}
+	if !ok {
+		return t
+	}
+	t.device, t.link = path, targetLink(uuid, path)
+	if linkDangles(t.link) && errors.Is(deviceNotBusy(path), unix.EBUSY) {
+		t.unwatchLink()
+	}
+	return t
+}
+
+// targetLink is where the kernel links the block device at device under
+// pool uuid's devices, "" for a device outside /dev.
+func targetLink(uuid, device string) string {
+	if name := sysfsName(canonicalPath(device)); name != "" {
+		return filepath.Join(sysFSBtrfs, uuid, "devices", name)
+	}
+	return ""
+}
+
+// unwatchLink stops watching a link that reached nothing before the watch
+// began. The kernel's mark of the target missing is still read where the
+// kernel has an entry for the target (devinfo/0), which it may lack when its
+// own link to the target could not be made under a name already taken.
+func (t *replaceTarget) unwatchLink() {
+	slog.Warn("btrfs replace target not watched by its link, a link of its name reaches nothing already", "uuid", t.uuid, "device", t.id, "target", t.device)
+	t.link = ""
+}
+
 // cancelIfGone cancels the replace when the target's block device went
-// away, and is called at every poll while the replace runs: a cancel the
-// kernel did not take, or that failed, is sent again at the next.
+// away, as its link reaching nothing or the kernel marking the target
+// missing (7.1) says, and is called at every poll while the replace runs: a
+// cancel the kernel did not take, or that failed, is sent again at the next,
+// save one the kernel refused because the pool is read-only (refused).
 func (t *replaceTarget) cancelIfGone() {
-	if t.canceled || !linkDangles(t.link) {
+	if t.canceled || t.refused != nil {
 		return
 	}
-	t.miscounted = t.miscounted || replaceTargetMarkedMissing(t.uuid)
-	slog.Warn("btrfs replace target went away, canceling the replace", "uuid", t.uuid, "device", t.id, "target", t.device)
+	marked := replaceTargetMarkedMissing(t.uuid)
+	if !marked && !linkDangles(t.link) {
+		return
+	}
+	t.miscounted = t.miscounted || marked
+	if !t.gone {
+		t.gone = true
+		slog.Warn("btrfs replace target went away, canceling the replace", "uuid", t.uuid, "device", t.id, "target", t.device)
+	}
 	canceled, err := cancelReplace(t.mnt)
-	if err != nil {
+	switch {
+	case errors.Is(err, unix.EROFS):
+		t.refused = err
+		slog.Warn("btrfs replace not canceled, the pool is read-only", "uuid", t.uuid, "device", t.id, "error", err)
+	case err != nil && !t.warned:
+		t.warned = true
 		slog.Warn("btrfs replace not canceled", "uuid", t.uuid, "device", t.id, "error", err)
+	case err != nil:
+		slog.Debug("btrfs replace not canceled again", "uuid", t.uuid, "device", t.id, "error", err)
 	}
 	t.canceled = canceled
 }
 
-// failure words the end of a replace canceled for its gone target, which
-// the kernel reports as canceled (err).
+// failure words the end of a replace whose target went away: canceled, as
+// the kernel reports it (err, ECANCELED when as asked), or not, when the
+// kernel refused the cancel; err is nil when the kernel reported no end.
 func (t *replaceTarget) failure(err error) error {
-	failure := fmt.Errorf("replace of device %d onto %s canceled: %w", t.id, t.device, ErrReplaceTargetGone)
-	if !errors.Is(err, unix.ECANCELED) {
+	onto, ended := "", "canceled"
+	if t.device != "" {
+		onto = " onto " + t.device
+	}
+	if t.refused != nil {
+		ended = "not canceled"
+	}
+	failure := fmt.Errorf("replace of device %d%s %s: %w", t.id, onto, ended, ErrReplaceTargetGone)
+	if t.refused != nil {
+		failure = fmt.Errorf("%w (the kernel refused the cancel: %w)", failure, t.refused)
+	}
+	if err != nil && !errors.Is(err, unix.ECANCELED) {
 		failure = fmt.Errorf("%w (the kernel ended it with: %w)", failure, err)
 	}
 	if t.miscounted {
@@ -492,10 +583,30 @@ func (t *replaceTarget) failure(err error) error {
 }
 
 // replaceTargetMarkedMissing reports whether the kernel marked the target of
-// pool uuid's running replace, device ID 0, missing.
+// pool uuid's running replace, device ID 0, missing. A cancel removes the
+// kernel's entry for device ID 0 (seen in the test VM on 7.0 and 7.3.4), so
+// the mark of a target an earlier replace lost is not read for a later one.
 func replaceTargetMarkedMissing(uuid string) bool {
 	data, err := os.ReadFile(filepath.Join(sysFSBtrfs, uuid, "devinfo", "0", "missing"))
 	return err == nil && strings.TrimSpace(string(data)) == "1"
+}
+
+// replaceTargetPath returns the path the kernel names the target of the
+// pool's replace by (DEV_INFO of devid 0), and whether it names one: a
+// replace suspended for its missing target has none, and since 7.1 a target
+// whose disk went away is "<missing disk>" (volumes.h btrfs_dev_name).
+func replaceTargetPath(mnt string) (string, bool, error) {
+	info := devInfoArgs{DevID: replaceTargetDevID}
+	if err := fsIoctl(mnt, iocDevInfo, unsafe.Pointer(&info)); errors.Is(err, unix.ENODEV) {
+		return "", false, nil
+	} else if err != nil {
+		return "", false, fmt.Errorf("device info of the replace target: %w", err)
+	}
+	path := cstring(info.Path[:])
+	if path == "" || path == missingDiskName {
+		return "", false, nil
+	}
+	return path, true, nil
 }
 
 // linkDangles reports whether link is there and reaches nothing, as the
@@ -643,11 +754,19 @@ func replaceStatusOf(mnt string) (state uint64, pct float64, started time.Time, 
 // cancelReplace cancels the pool's replace. The ioctl succeeds when there
 // is none to cancel, such as one that has not claimed the pool yet, and says
 // so in Result (dev-replace.c btrfs_dev_replace_cancel): canceled is then
-// false.
+// false. It succeeds too when the kernel refuses the cancel: ioctl.c
+// btrfs_ioctl_dev_replace stores what btrfs_dev_replace_cancel returns in
+// Result, a negative errno for a refusal (-EROFS on a read-only pool, seen
+// in the test VM on 7.0 after the commit of a cancel aborted; the
+// transaction's error for a suspended replace), which is returned as that
+// errno, not as a cancel taken.
 func cancelReplace(mnt string) (canceled bool, err error) {
 	args := devReplaceArgs{Cmd: replaceCmdCancel}
 	if err = fsIoctl(mnt, iocDevReplace, unsafe.Pointer(&args)); err != nil {
 		return false, err
+	}
+	if refusal := int64(args.Result); refusal < 0 {
+		return false, unix.Errno(-refusal)
 	}
 	return args.Result != replaceResultNotStarted, nil
 }
@@ -689,8 +808,14 @@ func checkReplaceSource(mnt, uuid string, id int) error {
 // another disk. A running replace the kernel says copies from another device
 // is refused. A replace already FINISHED counts only when it started no
 // earlier than since, the job's start: the state persists, so it may be an
-// earlier replace's. When ctx ends it returns ctx.Err() and leaves the
-// replace running; the caller decides whether to cancel it.
+// earlier replace's. While it follows, it cancels the replace when the new
+// disk goes away, or is gone already, as Replace does, and returns
+// ErrReplaceTargetGone (watchFollowedTarget); on a read-only pool, which
+// refuses the cancel, it returns that at once, with the refusal. When ctx
+// ends it returns ctx.Err() and sends no cancel of its own: the replace runs
+// on, and the caller decides whether to cancel it, unless the follow had
+// sent its cancel for a gone disk in the poll before, which the kernel then
+// carries out all the same.
 func ResumeReplace(ctx context.Context, uuid string, id int, since time.Time, report func(float64)) error {
 	return resumeReplace(ctx, uuid, id, since, report, true)
 }
@@ -706,14 +831,22 @@ func resumeReplace(ctx context.Context, uuid string, id int, since time.Time, re
 	ticker := time.NewTicker(progressInterval)
 	defer ticker.Stop()
 	state, pct, started, err := replaceStatusOf(mnt)
+	var target *replaceTarget
 	if err == nil && state == replaceStateStarted {
 		if err = checkReplaceSource(mnt, uuid, id); err != nil {
 			return err
 		}
+		target = watchFollowedTarget(uuid, mnt, id)
 	}
 	ours := !since.IsZero() && !started.Before(since.Truncate(time.Second)) // the kernel keeps whole seconds
 	for err == nil && state == replaceStateStarted {
 		ours = true
+		target.cancelIfGone()
+		if target.refused != nil {
+			// A read-only pool takes no cancel, and may never end the
+			// replace either: the follow ends here.
+			return target.failure(nil)
+		}
 		report(pct)
 		select {
 		case <-ctx.Done():
@@ -725,9 +858,15 @@ func resumeReplace(ctx context.Context, uuid string, id int, since time.Time, re
 	switch {
 	case err != nil:
 		return err
+	case target != nil && target.canceled && state == replaceStateCanceled:
+		return target.failure(unix.ECANCELED)
+	case target != nil && target.canceled && state != replaceStateFinished:
+		return target.failure(fmt.Errorf("the replace %s", replaceStateName(state)))
 	case state == replaceStateFinished && ours:
 		// The request named the target by a path a reboot may have given to
 		// another disk, so the check takes the disk the pool has in the slot.
+		// A finish the cancel came too late for is checked the same way,
+		// which refuses one onto a missing disk, as after Replace.
 		fs, verifyErr := verifyReplaced(ctx, uuid, id, "")
 		if verifyErr != nil {
 			return verifyErr

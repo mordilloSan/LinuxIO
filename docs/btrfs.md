@@ -563,9 +563,33 @@ kernel memory from then on (see [Known limits](#known-limits)). LinuxIO
 therefore cancels a replace whose new disk goes away, the rebuild's and one
 from the pool details alike (`replaceDevice`): every two seconds while the
 kernel copies it looks at the kernel's link to the new disk under the
-pool's devices, and when that reaches nothing it sends the cancel, on which
+pool's devices, and when that reaches nothing, or the kernel has marked the
+new disk missing (since 7.1), it sends the cancel, on which
 the kernel destroys the target and keeps the source, and the replace fails
-saying the new disk went away. On 7.0 the pool still goes read-only, since
+saying the new disk went away. A link of the new disk's name that already
+reaches nothing when the replace starts is not watched, since it may be one
+a member that dropped out left (it would read as the new disk gone); the
+kernel's mark is still read where the kernel has an entry for the new disk.
+On a read-only pool the kernel refuses the cancel (`EROFS`): it is not sent
+again, and the replace fails saying the new disk went away and the cancel
+was refused. A replace LinuxIO follows rather than
+started is watched the same way (`watchFollowedTarget`): one the kernel
+continued at a mount, which the job of a replace from the pool details
+follows after a power loss (`ResumeReplace`), and the rebuild's, which a
+later run follows in the boot it started in. Its new disk is the one the
+kernel names as the replace's target (devid 0), never the path in the
+request, which a reboot may have given to another disk. A new disk already
+gone when the follow starts is canceled at once, since the kernel would
+finish the replace onto it all the same: the kernel has marked it missing
+(since 7.1), or its link reaches nothing while its path names no device
+something holds (7.0, which keeps the path; any failure of the exclusive
+open other than `EBUSY` counts as the disk gone, since a cancel in error
+costs only the copy). A link that reaches nothing while the path is a
+device something holds is left unwatched, as a dangling link is when
+LinuxIO starts a replace. The job and the rebuild then fail as when the
+replace they started is canceled; a follow on a read-only pool, which
+refuses the cancel and may never end the replace, ends at once with that
+failure. On 7.0 the pool still goes read-only, since
 the dead target, which that kernel does not mark missing, fails the commit
 of the cancel; LinuxIO's next mount cancels the replace the kernel then
 suspends, as before. On 7.1 and later the pool stays writable with the
@@ -667,7 +691,8 @@ does not erase it. With the switch off, a rebuild onto a returned disk
 already erased fails, saying to replace the device. A rebuild started
 again writes its record only over its own: one a person's replace cleared
 meanwhile stays cleared. A rebuild cut by a stop or a crash in the boot it
-started in is followed to its end and checked by the next run; what runs
+started in is followed to its end and checked by the next run, which
+cancels its replace and fails it, as above, when the disk goes; what runs
 on after a stop of the unit (the check and the record's writes) is
 bounded to a minute, below the 90 seconds systemd gives the unit to stop.
 When the pool was mounted with the target before LinuxIO could act (by
@@ -686,8 +711,13 @@ clone of the member on another disk refused by its identity and left as it
 was, two disks claiming the member refused, a replace onto the hot spare, and
 the returned disk pulled again mid-rebuild, after which the rebuild cancels
 its replace and fails with its record kept, LinuxIO's degraded mount erases
-the disk, and a replace from the pool details makes the pool whole;
-each ends whole by the same checks as the proof.
+the disk, and a replace from the pool details makes the pool whole, once
+with the replace watched by the run that started it and twice followed by a
+later run while the run that started it is held still, as one that died,
+the disk pulled once while the later run follows and once before it starts;
+each ends whole by the same checks as the proof. `TestBtrfsResumeIntegration`
+(`replacePowerCut`, on loop devices) checks that the kernel links the target
+of a replace it continued at a mount, which the follow watches.
 
 A disk whose writes fail while it stays attached, as when its cable comes
 loose, or under a device-mapper or md device that stays when the disk under
@@ -932,12 +962,28 @@ once it is fixed repairs what it missed.
   crashed. An upstream bug, as is the count of writable disks the cancel
   leaves one short (above): after either, only a restart of the server
   puts the kernel's view of the pool right. LinuxIO cancels the replace
-  when it sees the disk go, which keeps the kernel from finishing it; when
-  the copy ends
-  within two seconds of the disk going, or a replace the kernel continued
-  at a mount is only watched (`ResumeReplace`), the kernel finishes first,
-  LinuxIO's check refuses the result and its error says to restart the
-  server, until which the kernel may crash or corrupt data.
+  when it sees the disk go, one it follows as one it started, which keeps
+  the kernel from finishing it; when the copy ends within two seconds of
+  the disk going, the kernel finishes first, LinuxIO's check refuses the
+  result and its error says to restart the server, until which the kernel
+  may crash or corrupt data.
+- A replace's new disk is not watched by its link when a link that reaches
+  nothing already bears its name, whether LinuxIO started the replace or
+  follows it, nor when its path is outside `/dev` or, gone, cannot be
+  matched to a link (a path through a link such as `/dev/disk/by-id/...`,
+  which resolves only while the disk is there); on 7.0, which marks no
+  target missing, nothing then sees the disk go. Since 7.1 the kernel's mark
+  is read instead, unless the kernel made no entry for the disk, as it may
+  not when its own link failed on a name already taken. The kernel keeps a
+  dropped disk's name while the pool holds it, and in the test VM a pulled
+  disk always came back under a new name, so a dangling link under the new
+  disk's name was never seen.
+- A replace whose cancel a read-only pool refused is still the kernel's to
+  continue: LinuxIO's follow ends with the failure, and when the pool is
+  made writable again by hand (`mount -o remount,rw`) the kernel may take
+  the replace up onto the gone disk with nothing watching it. LinuxIO's own
+  next mount cancels a rebuild's replace on record; the health run that
+  finds such a replace on a pool still read-only fails each time until then.
 - A pool unmounted by hand while its rebuild copies fails that rebuild, and
   when the pool is then mounted by systemd at boot, where the kernel takes
   the copy up and ends it, the record still says failed: LinuxIO did not
@@ -1765,7 +1811,8 @@ as below.
   kernel would cancel the replace with it.
 - **Replace**: `DEV_REPLACE cancel`. The target is destroyed and the source
   kept. It is sent again while the kernel answers, in the ioctl's result, that
-  no replace runs yet. A cancel that reaches a replace followed after a reboot in its last
+  no replace runs yet. The kernel refuses it on a read-only pool, with
+  `EROFS` in the same result, which fails the cancel. A cancel that reaches a replace followed after a reboot in its last
   step is too late: the new disk is installed and the job ends completed. A
   replace the kernel says copies from another device is not this job's and is
   left running.
@@ -1789,7 +1836,7 @@ it again. There is no manual resume.
 |---|---|---|
 | Balance | Paused; the kernel keeps the item and continues it when the pool is mounted read-write | Follows the kernel's balance; resumes it if still paused; counts it finished if it is gone after a pause; runs it again (`soft` when converting) if it is gone and was never paused |
 | Scrub | Stopped, each device's position stored in the checkpoint; the scrub record keeps its progress too | Continues from the progress the job saved in the scrub record, after a power loss too (see [Scrub progress](#scrub-progress)); without the job's own record from each device's stored position, or from the start when none was read. The counters add up. Errors in the dev extent where each device stopped count twice |
-| Replace | Cancelled with the job's context; the source is kept | Follows the replace the kernel continued at mount, and refuses one the kernel says copies from another device. A finished replace counts only if it began after the job did and the new disk passes the check after a replace; otherwise start it again. A suspended one needs the pool remounted |
+| Replace | Cancelled with the job's context; the source is kept | Follows the replace the kernel continued at mount, and refuses one the kernel says copies from another device. Cancels it, and fails, when its new disk goes away or is gone already ([Missing disks](#missing-disks)). A finished replace counts only if it began after the job did and the new disk passes the check after a replace; otherwise start it again. A suspended one needs the pool remounted |
 | Remove | Cancelled as above; moved data stays moved | Issues the removal again, with its percentage counting what is left; refuses a degraded pool |
 
 A stop pauses a balance every time, so a paused balance holds the pool's
@@ -1800,7 +1847,8 @@ does not resume it. A SIGKILL of the host cancels a balance in the kernel, so
 a crash loses it.
 
 A replace the power loss cut is continued by the kernel when the pool is
-mounted, and the job follows it by device id, never by device path. See
+mounted, and the job follows it by device id, never by device path, and
+watches the new disk the kernel names as its target (devid 0). See
 [Missing disks](#missing-disks) for why such a pool is mounted at boot.
 
 ### Scrub progress
