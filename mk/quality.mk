@@ -12,6 +12,9 @@ check-actions: ## Validate GitHub Actions workflows
 check-docs: ## Verify the docs index, and that paths and links named in docs exist
 	@bash "$(scripts_dir)/check-doc-links.sh"
 
+check-make-vars: ## Check that every variable a command line in the repository passes to make is in command_line_vars
+	@MAKE="$(MAKE)" "$(scripts_dir)/check-make-vars.sh" "$(repo_root)" $(command_line_vars)
+
 check-systemd: ## Validate LinuxIO systemd units
 	@command -v systemd-analyze >/dev/null 2>&1 || { echo "❌ systemd-analyze is required" >&2; exit 1; }
 	@set -e; \
@@ -49,7 +52,7 @@ golint-only: ## Run backend formatting, modernization, vulnerability, and lint c
 
 ##@ Tests|green
 # See scripts/lanes.sh for the lane layout and why it is scheduled this way.
-test: setup dev-prep test-packaging-scripts check-docs check-actions check-systemd ## Run lint + tsc + frontend tests + golint + backend tests + deadcode scan + docs, workflow and unit checks
+test: setup dev-prep test-packaging-scripts check-docs check-make-vars check-actions check-systemd ## Run lint + tsc + frontend tests + golint + backend tests + deadcode scan + docs, workflow and unit checks
 	@MAKE="$(MAKE)" "$(scripts_dir)/lanes.sh" test "$(test_timer_start)"
 
 # Everything there is to run, on this machine and in the test VMs: make test,
@@ -62,47 +65,9 @@ test: setup dev-prep test-packaging-scripts check-docs check-actions check-syste
 # log is, is also kept in test_full_logs/recap.log, beside make test's output,
 # which make test does not keep itself; the other three keep their own.
 test_full_logs := $(cache_dir)/test-logs/test-full
-test_full_shown = $(patsubst $(repo_root)/%,%,$(1))
 test-full: ## Run make test, the browser tests, the assistant agent install test and test-vm-all in turn, and end with the result of each
 	@$(if $(filter command line environment,$(origin SUITES) $(origin PLAYWRIGHT_ARGS))$(strip $(DISTRO)),echo "❌ test-full takes no SUITES or PLAYWRIGHT_ARGS or DISTRO: run the target you want narrowed on its own" >&2; exit 1)
-	@set -o pipefail
-	@failed=0 stopped=0 recap=() started="$$(date '+%F %T')"
-	@if [[ -t 1 && -z $${NO_COLOR:-} ]]; then ok=$$'\e[32m✓\e[0m' bad=$$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
-	@trap 'stopped=1' INT
-	@rm -rf "$(test_full_logs)" && mkdir -p "$(test_full_logs)" || exit 1
-	@for target in test test-frontend-browser test-assistant-agent-integration test-vm-all; do
-	  name="$$(printf '%-33s' "$$target")"
-	  if ((stopped)); then
-	    recap+=("  – $$name not run")
-	    continue
-	  fi
-	  case $$target in
-	    test) log="$(call test_full_shown,$(test_full_logs))/test.log" ;;
-	    test-frontend-browser) log="$(call test_full_shown,$(frontend_browser_log))" ;;
-	    test-assistant-agent-integration) log="$(call test_full_shown,$(agent_integration_log))" ;;
-	    test-vm-all) log="$(vm_all_logs_shown)/" ;;
-	  esac
-	  begun=$$EPOCHSECONDS code=0
-	  if [[ $$target == test ]]; then
-	    $(MAKE) --no-print-directory test 2>&1 | tee "$(test_full_logs)/test.log" || code=$$?
-	  else
-	    $(MAKE) --no-print-directory "$$target" || code=$$?
-	  fi
-	  took=$$((EPOCHSECONDS - begun))
-	  line="$$name $$(printf '%3dm %02ds' $$((took / 60)) $$((took % 60)))  $$log"
-	  if ((code == 0)); then
-	    recap+=("  $$ok $$line")
-	  else
-	    failed=1
-	    recap+=("  $$bad $$line")
-	  fi
-	done
-	@printf '%s\n' "" "test-full" "$${recap[@]}"
-	@printf '%s\n' "test-full of $(GIT_VERSION) at $(GIT_COMMIT_SHORT), started $$started, ended $$(date '+%F %T')" "$${recap[@]}" \
-	  | sed 's/\x1b\[[0-9;]*m//g' >"$(test_full_logs)/recap.log"
-	@echo "recap kept in $(call test_full_shown,$(test_full_logs))/recap.log"
-	@((stopped == 0)) || exit 130
-	@exit "$$failed"
+	@MAKE="$(MAKE)" "$(scripts_dir)/test-full.sh" "$(repo_root)" "$(test_full_logs)" "$(frontend_browser_log)" "$(agent_integration_log)" "$(vm_all_logs)" "$(GIT_VERSION) at $(GIT_COMMIT_SHORT)"
 
 ##@ Quality checks|green
 check-frontend: ensure-node setup-frontend ## Run frontend lint + typecheck + unit tests

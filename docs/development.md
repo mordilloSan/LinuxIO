@@ -23,8 +23,8 @@ make test-quiet quiet_failure_lines=80
 
 `make test` is the whole check of the tree on this machine: lint, types, the
 frontend and backend unit tests, the C auth tests, deadcode, the packaging
-fixtures, and `check-docs`, `check-actions` (actionlint) and `check-systemd`
-(`systemd-analyze verify` of the units). It leaves out what needs a browser,
+fixtures, and `check-docs`, `check-make-vars`, `check-actions` (actionlint)
+and `check-systemd` (`systemd-analyze verify` of the units). It leaves out what needs a browser,
 the network or the test VMs. `make test-full` runs everything: `make test`,
 `test-frontend-browser`, `test-assistant-agent-integration` and
 `test-vm-all`, one after another. Like `test-vm-all`, a failure does not stop
@@ -289,8 +289,9 @@ its prerequisites (`build-nocheck`, `vm-update-build`, `ensure-go`,
 `setup-frontend`) and after make has asked the script how many VMs exist,
 but before it touches a VM, so a refused target may have built something but
 has reverted, booted or stopped nothing. The recipe's shell opens the lock
-files and the script takes the locks on those descriptors, so they stay with
-the shell for the whole recipe, and every step of the recipe (prepare,
+files (`packaging/vm/vm-lock.sh`, which the recipe sources) and the script
+takes the locks on those descriptors, so they stay with the shell for the
+whole recipe, and every step of the recipe (prepare,
 install, the specs, the release-update stage on its first VM, the trap that
 stops the VMs, each VM's row and log) acts on the VMs it locked. Targets on
 different VMs, of any distribution or release, run side by side, as many as
@@ -849,6 +850,20 @@ Override values on the command line (`make test GO_TEST_FLAGS=-count=1`) or in
 the environment. The lowercase names used internally are implementation
 details; the uppercase aliases below are kept for CI and existing scripts.
 
+A variable on the command line that LinuxIO does not read fails before any
+target runs (`unknown variable on the command line: PLAYWRIGHT_ARG`), so a
+misspelt name stops the run instead of the target running unnarrowed: the
+whole browser suite, for `PLAYWRIGHT_ARG=` in place of `PLAYWRIGHT_ARGS=`. `command_line_vars` in
+the `Makefile` lists the accepted names, and `make help-overrides` prints them;
+a new variable that a person, a script or a recipe sets on the command line is
+added there. Make's own variables (`.SHELLFLAGS`) pass, and so does
+`__BASH_MAKE_COMPLETION__`, which bash-completion sets when it asks make for
+the targets on Tab; the environment is not checked. `make check-make-vars`, part of `make test`, holds every make
+command line in the repository to the list (workflows, scripts, recipes that
+call `$(MAKE)`, docs and code comments, untracked files included) and checks
+that make refuses a name outside it; it cannot see a variable a tool adds by
+itself, such as the `CC` and `CXX` that scan-build passes in `analyze-auth`.
+
 ### Repository and artifact paths
 
 | Variable | Default | Purpose |
@@ -1128,7 +1143,8 @@ The full index groups the supported targets as follows:
   `vm-test-filebrowser-root`, `vm-test-relay-root`, `test-vm-backend`,
   `test-vm-browser-rerun`, `test-vm-all`
 - documentation: `help-overrides`, `check-docs` (the docs index in
-  `docs/README.md`, and the paths and links docs name)
+  `docs/README.md`, and the paths and links docs name), `check-make-vars`
+  (the variables make command lines set, against `command_line_vars`)
 
 `_build-binaries` is an internal implementation target. It remains callable
 for diagnostics but is not part of the normal user workflow.

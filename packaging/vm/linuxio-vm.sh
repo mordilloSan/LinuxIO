@@ -1459,10 +1459,11 @@ existing() {
 	echo "${found[*]:-1}"
 }
 
-# The locks of a target's VMs. mk/vm.mk opens the lock file of each VM it may
-# take, from `locks N...` (`locks all` for pick: VMs 1 to MOST_VMS), and passes N:FD for
-# each to lock or pick, which take the locks on those descriptors, so the
-# locks stay with make's shell for the whole recipe. Both take them without
+# The locks of a target's VMs. The recipe's shell (vm_lock in vm-lock.sh)
+# opens the lock file of each VM it may take, from `locks N...` (`locks all`
+# for pick: VMs 1 to MOST_VMS), and passes N:FD for each to lock or pick, which
+# take the locks on those descriptors, so the locks stay with make's shell for
+# the whole recipe. Both take them without
 # waiting and under the "taking" lock, so that no other target finds part of
 # a set held, and print the numbers they took.
 locks() {

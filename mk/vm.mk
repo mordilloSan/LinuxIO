@@ -48,53 +48,15 @@ vm_stop_all = $(if $(VM_KEEP),true,$(vm_all) stop)
 # The VM that vm-create, vm-destroy and vm-ssh act on, and a vm-test-* target
 # given VM.
 vm_one = $(if $(word 2,$(VM)),$(error VM='$(VM)' names several VMs; $@ acts on one),$(or $(VM),1))
-# A target locks the VMs it acts on, each by its domain's name, so targets on
-# different VMs, of any distribution or release, run side by side, and one on
-# a VM another target holds is refused: it would revert, reboot or stop the VM
-# under the first. $(call vm_lock,NUMBERS,lock) takes the VMs NUMBERS all or
-# none; $(call vm_lock,,pick WANT) picks free ones from 1 to MOST_VMS. The
-# shell opens the lock files and the script takes the locks on those
-# descriptors (locks, lock and pick in the script), so they stay with the
-# shell, which keeps the VMs it holds in vm_set, closes the descriptors of
-# the others and exports LINUXIO_VM_INDEX when it holds one. A lock file it cannot open refuses the target too. It is
-# the first line of a recipe, ahead of the trap that stops the VMs, so a
-# refused target stops nothing. Starting a VM has a memory check of its own in
-# the script (start_domain), and LINUXIO_VM_RUN, an ID for the target, is how
-# the script tells a VM this target started before.
-#
-# Checkouts and worktrees from before these locks take vm_lock_file
-# exclusively for every VM target. Every target here takes it shared, so an
-# old target and a new one refuse each other and new ones run together. It
-# can go once no checkout or worktree has the old mk/vm.mk.
-vm_lock_file := $(HOME)/.cache/linuxio-vm/lock
-define vm_lock
-mkdir -p "$(dir $(vm_lock_file))" || exit 1
-exec 9>"$(vm_lock_file)" || { echo "cannot open the lock $(vm_lock_file)" >&2; exit 1; }
-flock -n -s 9 || { echo "a VM target of a checkout without per-VM locks is running; wait for it to end" >&2; exit 1; }
-vm_files="$$("$(vm_script)" locks $(if $(filter pick%,$(2)),all,$(1)))" || exit 1
-vm_fds=""
-while read -r vm_n vm_file; do
-  exec {vm_fd}>"$$vm_file" || { echo "cannot open the lock $$vm_file" >&2; exit 1; }
-  vm_fds+=" $$vm_n:$$vm_fd"
-done <<<"$$vm_files"
-vm_set="$$("$(vm_script)" $(2) $$vm_fds)" || exit 1
-for vm_fd in $$vm_fds; do [[ " $$vm_set " == *" $${vm_fd%%:*} "* ]] || eval "exec $${vm_fd#*:}>&-"; done
-[[ $$vm_set == *" "* ]] || export LINUXIO_VM_INDEX=$$vm_set
-unset LINUXIO_VM_NO_START
-export LINUXIO_VM_RUN="$$$$-$$EPOCHREALTIME"
-endef
-# make vm-ssh VM_KEEP=1 stops nothing, so on a running VM it takes no lock and
-# may look into a VM another target holds; the script then refuses to start
-# the VM should it stop meanwhile (LINUXIO_VM_NO_START). A VM that is off it
-# starts, so then it takes the VM's lock like any target.
-define vm_keep_lock
-if "$(vm_script)" running; then
-  unset LINUXIO_VM_RUN
-  export LINUXIO_VM_NO_START=1
-else
-$(call vm_lock,$(vm_one),lock)
-fi
-endef
+# A target locks the VMs it acts on as the first line of its recipe, in the
+# recipe's own shell, which holds the locks until the recipe ends
+# (packaging/vm/vm-lock.sh says how). $(call vm_lock,NUMBERS,lock) takes the
+# VMs NUMBERS all or none; $(call vm_lock,,pick WANT) picks free ones from 1
+# to MOST_VMS. Both leave the VMs taken in vm_set. make vm-ssh VM_KEEP=1 takes
+# vm_keep_lock instead.
+vm_lock_lib := $(repo_root)/packaging/vm/vm-lock.sh
+vm_lock = source "$(vm_lock_lib)" && vm_lock "$(vm_script)" $(2) $(1) || exit 1
+vm_keep_lock = source "$(vm_lock_lib)" && vm_keep_lock "$(vm_script)" $(vm_one) || exit 1
 
 ##@ Test VM|yellow
 vm-create: ## Create the test VM (VM=2 for one more) from the Ubuntu 26.04 cloud image (DISTRO=fedora: Fedora 45, DISTRO=debian: Debian 13) and snapshot it as clean
@@ -348,37 +310,6 @@ test-vm-browser: build-nocheck vm-update-build ensure-node setup-frontend ## Pic
 # stops, and the rest are shown as not run. It takes no SUITES,
 # PLAYWRIGHT_ARGS or DISTRO: a narrowed run is a run of one of the four.
 vm_all_logs := $(cache_dir)/test-logs/test-vm-all
-vm_all_logs_shown := $(patsubst $(repo_root)/%,%,$(vm_all_logs))
 test-vm-all: ## Run the root suites and the browser specs in the test VMs on Ubuntu, then on Fedora what is written for it, and end with the result of each
 	@$(if $(filter command line environment,$(origin SUITES) $(origin PLAYWRIGHT_ARGS))$(strip $(DISTRO)),echo "❌ test-vm-all takes no SUITES or PLAYWRIGHT_ARGS or DISTRO: run test-vm-backend or test-vm-browser for a narrowed run" >&2; exit 1)
-	@failed=0 stopped=0 recap=()
-	@if [[ -t 1 && -z $${NO_COLOR:-} ]]; then ok=$$'\e[32m✓\e[0m' bad=$$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
-	@trap 'stopped=1' INT
-	@for run in "ubuntu backend root suites" "ubuntu browser browser specs" "fedora backend root suites" "fedora browser browser specs"; do
-	  read -r distro kind label <<<"$$run"
-	  name="$$(printf '%-7s %-14s' "$$distro" "$$label")"
-	  if ((stopped)); then
-	    recap+=("  – $$name not run")
-	    continue
-	  fi
-	  logs="$(vm_all_logs)/$$distro-$$kind"
-	  rm -rf "$$logs" && mkdir -p "$$logs" || exit 1
-	  begun=$$EPOCHSECONDS code=0
-	  LINUXIO_VM_RESULTS_DIR="$$logs/results" $(MAKE) --no-print-directory "test-vm-$$kind" DISTRO="$${distro#ubuntu}" LINUXIO_VM_LOG_DIR="$$logs" || code=$$?
-	  took=$$((EPOCHSECONDS - begun))
-	  line="$$name $$(printf '%3dm %02ds' $$((took / 60)) $$((took % 60)))"
-	  if ((code == 0)); then
-	    recap+=("  $$ok $$line")
-	  else
-	    failed=1
-	    recap+=("  $$bad $$line  $(vm_all_logs_shown)/$$distro-$$kind/")
-	  fi
-	  for log in "specs test-vm-browser" "release-update test-vm-browser-release-update"; do
-	    read -r part file <<<"$$log"
-	    total="$$(grep -E '^[0-9]+ passed, ' "$$logs/$$file.log" 2>/dev/null | tail -n 1)"
-	    [[ -z $$total ]] || recap+=("      $$(printf '%-15s' "$$part") $$total")
-	  done
-	done
-	@printf '%s\n' "" "test-vm-all, logs in $(vm_all_logs_shown)/" "$${recap[@]}"
-	@((stopped == 0)) || exit 130
-	@exit "$$failed"
+	@MAKE="$(MAKE)" "$(scripts_dir)/test-vm-all.sh" "$(repo_root)" "$(vm_all_logs)"
