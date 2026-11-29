@@ -552,14 +552,18 @@ kernel: `num_write_errors` is read in `scrub.c` but raised nowhere (6.8, 7.0,
 7.1), so the copy ran to the end, the commit that installed the dead target
 could write neither its superblock nor the dead source's, aborted, and forced
 the two-disk pool read-only, and the ioctl still returned success with the
-replace finished and `DEV_INFO` naming the dead target. Since 7.1 the kernel
-marks the pulled target missing (`btrfs_remove_bdev`), so the commit that
+replace finished and `DEV_INFO` naming the dead target. With the source
+present (7.0, one run on `scsi_debug` disks with `btrfs` and `mount` alone)
+the replace finished onto the dead target too, the source was taken out of
+the pool with its superblocks erased, and the pool stayed writable. Since 7.1
+the kernel marks the pulled target missing (`btrfs_remove_bdev`), so the
+commit that
 installs it skips it rather than failing (`write_all_supers` writes no
 superblock to a device that is not writeable), and the replace finishes "from
 `<missing disk>` (devid 2) to `<missing disk>`" with the pool writable and
 the member missing (test VM, Fedora's 7.3.4), takes a source disk that is
-still present out of the pool and erases its superblocks, and corrupts
-kernel memory from then on (see [Known limits](#known-limits)). LinuxIO
+still present out of the pool and erases its superblocks, as 7.0 does, and
+corrupts kernel memory from then on (see [Known limits](#known-limits)). LinuxIO
 therefore cancels a replace whose new disk goes away, the rebuild's and one
 from the pool details alike (`replaceDevice`): every two seconds while the
 kernel copies it looks at the kernel's link to the new disk under the
@@ -813,8 +817,9 @@ member other than the replaced one among the pool's devices, none older than
 the target, and the replaced member among them too, no older, or missing when
 the replace started. Otherwise the target may be all that is
 left of that member (a `single`, `raid0` or `dup` chunk had its other copy on
-the member, and since 7.1 a finish onto a target that went away takes a
-member still present out of the pool and erases its superblocks): they erase
+the member, and a finish onto a target that went away takes a member still
+present out of the pool and erases its superblocks, on 7.0 as on 7.3.4):
+they erase
 nothing and refuse the mount, saying that the disk may hold the last copy of
 the member and, when the member is what is missing or older, to disconnect it
 to mount the pool without it, the disk left for a person to decide on, or,
@@ -1105,12 +1110,16 @@ once it is fixed repairs what it missed.
   `btrfs_close_one_device`), and a scan of the returned disk under the same
   device number frees it while linked, so the next mount writes to freed
   memory. Shown in the test VM on Fedora's 7.3.4 booted with `slub_debug`,
-  the second with `btrfs` and `mount` alone, the first during LinuxIO's own
-  degraded mount after a rebuild whose disk dropped out again; without
-  `slub_debug` two of five runs of the root tests ended with the guest
-  crashed. An upstream bug, as is the count of writable disks the cancel
-  leaves one short (above): after either, only a restart of the server
-  puts the kernel's view of the pool right. LinuxIO cancels the replace
+  during LinuxIO's own degraded mount after a rebuild whose disk dropped out
+  again, and both with `btrfs` and `mount` alone on `scsi_debug` disks, on
+  7.3.4 and on 7.4-rc4; without `slub_debug` two of five runs of the root
+  tests ended with the guest crashed. An upstream bug, as is the count of
+  writable disks the cancel leaves one short (above). After the finish only
+  a restart of the server puts the kernel right. After the cancel the count
+  is right again once the kernel forgets the pool: a restart, or, with the
+  pool unmounted, `btrfs device scan --forget` (7.3.4 and 7.4-rc4; the file
+  written after the cancel read back intact), which LinuxIO does not do: it
+  says to restart. LinuxIO cancels the replace
   when it sees the disk go, one it follows as one it started, which keeps
   the kernel from finishing it; when the copy ends within two seconds of
   the disk going, the kernel finishes first, LinuxIO's check refuses the
