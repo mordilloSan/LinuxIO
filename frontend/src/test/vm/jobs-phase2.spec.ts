@@ -45,10 +45,7 @@ test("a reload mid package update picks the same job up and completes it", async
   await page.goto("/updates");
   // Opening the card shows it with its Update action beside the changelog.
   await page
-    .getByRole("button", {
-      name: "Open update linuxio-e2e-slow details",
-      exact: true,
-    })
+    .getByLabel("Open update linuxio-e2e-slow details", { exact: true })
     .click();
   // The card names the version on offer at its foot.
   const card = page
@@ -103,10 +100,7 @@ test("a package update whose job host is killed is picked up from PackageKit and
   await signIn(page);
   await page.goto("/updates");
   await page
-    .getByRole("button", {
-      name: "Open update linuxio-e2e-slow details",
-      exact: true,
-    })
+    .getByLabel("Open update linuxio-e2e-slow details", { exact: true })
     .click();
   const card = page
     .locator("div")

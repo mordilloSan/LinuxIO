@@ -433,7 +433,7 @@ test.describe
     // Opening the card shows it with its Update action beside the changelog,
     // and keeps the open update in the address.
     await page
-      .getByRole("button", { name: "Open update linuxio details", exact: true })
+      .getByLabel("Open update linuxio details", { exact: true })
       .click();
     await ui(page).toHaveURL(/\/updates\?package=/);
     const focusedUpdates = page.url();
