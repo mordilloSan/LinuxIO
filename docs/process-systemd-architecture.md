@@ -689,9 +689,9 @@ context and the `getty_t` read sit in an optional block, so a policy without
 `motd_var_run_t` loads the rest and only the banner keeps `var_run_t`; the
 `kmscon_t` read sits in one of its own.
 
-**Turned down, likely to be proposed again** (one line each under Rejected
-in the [backlog](./TODO/backlog.md#rejected)): dropping `pam_selinux.so open`
-from the PAM file works, but every session then runs as
+**Turned down, likely to be proposed again** (one line each in
+[Rejected](./TODO/rejected.md#sign-in-where-selinux-is-enforcing)):
+dropping `pam_selinux.so open` from the PAM file works, but every session then runs as
 `unconfined_service_t`, a confined user's too. `SELinuxContext=` on
 `linuxio-auth@.service` worked as a drop-in on a running system and fails as
 installed: systemd creates the listening socket in that context, and the
@@ -772,6 +772,8 @@ again, within 1–30 s while a bridge is connected, so stop
 `restart` (no args) cycles only the control-plane units — `linuxio-bridge-socket-user.service`, `linuxio-auth.socket`, `linuxio-webserver.service` — and deliberately leaves `linuxio-webserver.socket` alone, so the listening TCP fd on :8090 stays bound and browser connections aren't dropped (`restartTargets` in `backend/cli/services.go`). `--full` restarts the whole `linuxio.target` and waits for `linuxio-webserver.socket` to listen again (`awaitWebSocket`). The `After=linuxio-auth.socket` ordering keeps LinuxIO's own helper off the old listener, but a helper any other unit forks in that window, such as a user's job host socket at a login, can still hold it for a moment, and the bind then fails with "Address already in use". systemd ends that start with the socket's result `resources` (the errno reaches only the journal), so on that result the CLI starts the socket again, up to three times half a second apart, and reports the result if the last start fails too; any other result is reported at once. Starting the socket again also starts `linuxio-indexer.socket`, which it wants and whose start failed with it, and `linuxio-webserver.service` starts on the next connection, as at boot.
 
 Known limits: a listener held for longer than the retries (about two seconds in all), or another program listening on :8090, still fails `restart --full`; `linuxio start` binds the socket once the port is free. The result `resources` also covers the socket's other failures to open its listener, such as running out of file descriptors, and those get the same three retries.
+
+`linuxio logs` lists template units by a name no instance has, so their lines are found through the program's log identifier.
 
 Journald, panic and `SIGQUIT` tracebacks, profiling builds, and core-dump limits
 follow the [Production Diagnostic Data Policy](./production-diagnostics.md).

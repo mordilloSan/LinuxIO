@@ -1142,6 +1142,13 @@ Covered at one level only:
   finished.
 - A record whose error message alone exceeds 1 MiB still fails to be written
   when the job ends.
+- The job recorder writes progress files while it holds its mutex,
+  `Store.Finish` rewrites an already finished record unchanged, and store
+  reads `Lstat` and then open in two steps: no effect was seen, and the store
+  folders belong to root or to the uid itself.
+- A user's job host records the owner's username from the bridge's hello, and
+  a resend is compared byte for byte: both are the same user's own processes,
+  and the browser resends identical bytes.
 - On the root host a live snapshot's `owner.uid` is 0 while the record holds
   the admin's uid; clients read `owner.username`.
 - After an update, new jobs wait for the jobs the older host still runs, and
@@ -1166,6 +1173,9 @@ Covered at one level only:
   the run reads `failed`. A run neither hook could record goes unseen; one
   that `end` could not write is found by the root host's liveness check when
   `begin` wrote it.
+- A D-Bus error can lose one replication run's record when the last job is
+  disabled during a send: it needs both at once, and it loses a record, not
+  data.
 - A host killed after the Docker storage switch wrote its files but before it
   asked for the restart leaves Docker on its old settings; the job is marked
   interrupted and alerted, and applying again finishes the switch.

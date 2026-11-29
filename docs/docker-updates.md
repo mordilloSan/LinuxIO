@@ -503,7 +503,7 @@ check that finds no newer base, or a rebuild, clears it.
   `up` and a rollback's pull nothing.
 - The scheduled pass never builds an image: a built service is rebuilt only
   when an administrator asks from the Containers page and watches it (why is
-  under Rejected in the [backlog](./TODO/backlog.md)). The pass reports a
+  in [Rejected](./TODO/rejected.md#docker-updates)). The pass reports a
   base image with a newer version, and that is all.
 - A base image whose registry cannot be asked leaves its container `built`
   with no update and no failed-check warning, the reason naming the base:

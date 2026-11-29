@@ -501,7 +501,9 @@ advertises the matching capability.
     at the end of the list, in place of the oldest rows that no longer run,
     for as long as it runs, so the list agrees with the station still at
     work. Such calls take eight rows at most, and with more of them the
-    last says how many more still run, wherever they are (`+3`). Each row
+    last says how many more still run, wherever they are (`+3`), as in
+    lot-map: the list has no more rows to spend, and the picture shows each
+    station's own `×N`. Each row
     and the line above them are one line, cut at the card's edge, with the
     time in a column at the right, so a long label neither wraps nor moves
     the rows while the work goes on. A time is rounded before its unit is
@@ -558,7 +560,12 @@ advertises the matching capability.
     to `env -S` is not read, an array element whose index holds a space (`m[a b]=1`)
     is read as a command, and so are the patterns of a `case` whose `in`
     stands on a line of its own, while a `case` inside `$(…)` ends the
-    `$(…)` at the `)` of its first pattern unless that opens with `(`.
+    `$(…)` at the `)` of its first pattern unless that opens with `(`. A call
+    to a function defined as `f() { … }` is read as a command of its own, so
+    file work done through one lands on Shell, and `su` fed a here-document
+    or given `--command=…` is not followed; each is rare in what agents
+    write, getting them right needs a shell grammar rather than a reader,
+    and the cost is one row at the wrong station.
     A line of file commands that names `projects/*/memory/` of the
     [profile](#profile) or of `~/.claude` goes to
     Memory, as does a file under it; an MCP tool goes by its server
@@ -567,7 +574,9 @@ advertises the matching capability.
     and so does a call that lists or reads an MCP server's resources. A
     cloud session linked to the user's computer reaches the browser as
     `remote-devices` tools named `Claude_Browser__…`, which go to Browser;
-    its other tools go to Network. Claude Code's other tools go by what
+    its other tools go to Network. The Agents view names such a browser call
+    by its real server, `remote-devices`: the view shows what was called,
+    the map where it went. Claude Code's other tools go by what
     they are for: the plan, the task list, a notification and review
     findings to You; code intelligence (`LSP`) to Files; schedules,
     routines and the list of agents to Agents; an artifact's checks,

@@ -833,7 +833,7 @@ request:
 The check errs on the safe side: pages zswap holds for a swap file count as
 used on it, as `/proc/swaps` counts them, and free space in zram is not
 counted as room. It is host-wide, so the memory limit of a cgroup whose pages
-are on the file is not part of it (see [the backlog](./TODO/backlog.md)).
+are on the file is not part of it (see [the backlog](./TODO/backlog.md#visible-bugs)).
 
 `remove_swap_file` also needs a zram device swapping in that same fresh read.
 Zram was started earlier in the run, but if it has gone since, removing the
@@ -1864,5 +1864,12 @@ Each is by design or unlikely to be met, or is an open item in
 - On a kernel where zswap failed to start, the tmpfiles line that turns zswap
   off may fail at each boot and leave a line in the journal. Not checked on a
   host.
+- On btrfs, a snapshot (snapper, Timeshift) taken while a drain or resize has
+  a swap file off shares its blocks, and `swapon` refuses it, now and at boot,
+  until the snapshot is deleted, and while a balance or device operation runs
+  (`EBUSY`). Only a file outside its own subvolume is exposed, not LinuxIO's.
+- `undoZramEnable` reads `/proc/swaps` and then stops the service, so a zram
+  device that appears between the two is stopped without a room check. The
+  window is a few milliseconds and the device would hold almost nothing.
 - The overflow alert is not built
   ([Watched conditions](./TODO/watched-conditions.md)).

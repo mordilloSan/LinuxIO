@@ -147,8 +147,9 @@ not the Trash, and not in pickers or dialogs. The watch has no visible UI.
 ## Why one watch per shown folder, in the session's bridge
 
 The index has no watcher, and a filesystem watcher for the index was turned
-down ([backlog](./TODO/backlog.md), Rejected): it needs a root process that
-always runs, and fanotify with `CAP_SYS_ADMIN` on whole filesystems. This is
+down
+([Rejected](./TODO/rejected.md#indexer-decided-with-the-rework-of-2026-11-22)):
+it needs a root process that always runs, and fanotify with `CAP_SYS_ADMIN` on whole filesystems. This is
 not that and must not become it. It is one inotify watch on the one folder a
 page shows, for as long as it shows it, held by that session's own bridge:
 

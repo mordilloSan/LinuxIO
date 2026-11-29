@@ -420,8 +420,8 @@ ordinary 500 is a handler that ran and failed, so it is a failure, not unknown.
   webserver is not bounded. If neither a poll failed nor the connection closed,
   the overlay says the reboot could not be confirmed and offers to close, with
   no redirect. The client does not compare a boot identity (a boot id from the
-  host), which would need a backend route, so a reboot is confirmed only by the
-  webserver going away and coming back.
+  host), which would need a backend route open before sign-in, so a reboot is
+  confirmed only by the webserver going away and coming back.
 - **Power-off.** `control.power_off` starts as "requested". Only an answer from
   the route turns the overlay into "The system is shutting down". An unknown
   outcome, or 90 s without an answer (`POWER_OFF_ANSWER_TIMEOUT_MS`, for a host

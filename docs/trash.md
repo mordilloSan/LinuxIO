@@ -498,3 +498,6 @@ Open work on the Trash is in the [backlog](./TODO/backlog.md).
   and the size does not say it is partial.
 - Sizing a trashed tree of millions of hard-linked files keeps one entry per
   such file in memory for the length of the walk.
+- A trash record written for a disk whose device number changes when it is
+  mounted again no longer matches its item: the restore asks first, as for an
+  item another program trashed.
