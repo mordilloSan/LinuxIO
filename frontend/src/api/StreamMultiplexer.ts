@@ -65,7 +65,6 @@ export type MuxStatus = "connecting" | "open" | "closed" | "error";
 interface StreamMultiplexerConfig {
   defaultRequestTimeoutMs: number;
   detachedBufferBytes: number;
-  scrollbackBytes: number;
   uploadChunkSize: number;
   uploadWindowChunks: number;
 }
@@ -84,10 +83,6 @@ function normalizePositiveInt(value: number, fallback: number): number {
 }
 
 export const STREAM_MULTIPLEXER_CONFIG: StreamMultiplexerConfig = {
-  scrollbackBytes: readPositiveInt(
-    import.meta.env.VITE_STREAM_SCROLLBACK_BYTES,
-    64 * 1024,
-  ),
   detachedBufferBytes: readPositiveInt(
     import.meta.env.VITE_STREAM_DETACHED_BUFFER_BYTES,
     4 * 1024 * 1024,
@@ -109,12 +104,6 @@ export const STREAM_MULTIPLEXER_CONFIG: StreamMultiplexerConfig = {
 export function configureStreamMultiplexer(
   config: Partial<StreamMultiplexerConfig>,
 ): void {
-  if (config.scrollbackBytes !== undefined) {
-    STREAM_MULTIPLEXER_CONFIG.scrollbackBytes = normalizePositiveInt(
-      config.scrollbackBytes,
-      STREAM_MULTIPLEXER_CONFIG.scrollbackBytes,
-    );
-  }
   if (config.detachedBufferBytes !== undefined) {
     STREAM_MULTIPLEXER_CONFIG.detachedBufferBytes = normalizePositiveInt(
       config.detachedBufferBytes,
@@ -141,75 +130,6 @@ export function configureStreamMultiplexer(
   }
 }
 
-/**
- * Efficient circular buffer - pre-allocated, no reallocations on write.
- * Uses head pointer and length to track valid data.
- */
-class CircularBuffer {
-  private data: Uint8Array;
-  private head = 0; // Start of valid data
-  private len = 0; // Length of valid data
-
-  private capacity: number;
-
-  constructor(capacity: number) {
-    this.capacity = capacity;
-    this.data = new Uint8Array(capacity);
-  }
-
-  get length(): number {
-    return this.len;
-  }
-
-  /** Append data, overwriting oldest if full */
-  append(chunk: Uint8Array): void {
-    if (chunk.length >= this.capacity) {
-      // Chunk larger than buffer - just keep the end
-      this.data.set(chunk.subarray(chunk.length - this.capacity));
-      this.head = 0;
-      this.len = this.capacity;
-      return;
-    }
-
-    const writePos = (this.head + this.len) % this.capacity;
-    const spaceAtEnd = this.capacity - writePos;
-
-    if (chunk.length <= spaceAtEnd) {
-      // Fits without wrapping
-      this.data.set(chunk, writePos);
-    } else {
-      // Wrap around
-      this.data.set(chunk.subarray(0, spaceAtEnd), writePos);
-      this.data.set(chunk.subarray(spaceAtEnd), 0);
-    }
-
-    const newLen = this.len + chunk.length;
-    if (newLen > this.capacity) {
-      // Overflowed - advance head
-      const overflow = newLen - this.capacity;
-      this.head = (this.head + overflow) % this.capacity;
-      this.len = this.capacity;
-    } else {
-      this.len = newLen;
-    }
-  }
-
-  /** Read all data as contiguous array (only allocates on read) */
-  read(): Uint8Array {
-    if (this.len === 0) return new Uint8Array(0);
-
-    const result = new Uint8Array(this.len);
-    const firstPart = Math.min(this.len, this.capacity - this.head);
-
-    result.set(this.data.subarray(this.head, this.head + firstPart));
-    if (firstPart < this.len) {
-      result.set(this.data.subarray(0, this.len - firstPart), firstPart);
-    }
-
-    return result;
-  }
-}
-
 class StreamImpl implements Stream {
   private _onData: ((data: Uint8Array) => void) | null = null;
   public onClose: (() => void) | null = null;
@@ -222,8 +142,6 @@ class StreamImpl implements Stream {
   private recvStart = 0; // Read offset into recvBuf
   private recvEnd = 0; // Write offset into recvBuf
   private readonly detachedBufferBytes: number;
-  private readonly scrollbackBytes: number;
-  private scrollback: CircularBuffer | null = null;
 
   readonly id: number;
   readonly type: StreamType;
@@ -234,7 +152,6 @@ class StreamImpl implements Stream {
     this.type = type;
     this.mux = mux;
     this.detachedBufferBytes = STREAM_MULTIPLEXER_CONFIG.detachedBufferBytes;
-    this.scrollbackBytes = STREAM_MULTIPLEXER_CONFIG.scrollbackBytes;
   }
 
   get status(): StreamStatus {
@@ -245,23 +162,15 @@ class StreamImpl implements Stream {
     this._status = s;
   }
 
-  /** Set data handler - replays scrollback and flushes buffer when attaching */
+  /**
+   * Set data handler - flushes what arrived with no handler attached. Data a
+   * handler already took is never given again: a consumer that wants its past
+   * output keeps it (the Terminal page keeps its terminal).
+   */
   set onData(handler: ((data: Uint8Array) => void) | null) {
     this._onData = handler;
 
     if (handler) {
-      // Replay scrollback, excluding tail bytes that will be delivered from buffer.
-      // This avoids duplicate output after detach/reattach.
-      if (this.scrollback && this.scrollback.length > 0) {
-        const scrollback = this.scrollback.read();
-        const overlapBytes = Math.min(this.bufferedBytes, scrollback.length);
-        const replayLength = scrollback.length - overlapBytes;
-        if (replayLength > 0) {
-          handler(scrollback.slice(0, replayLength));
-        }
-      }
-
-      // Then flush any buffered data that arrived while detached
       if (this.buffer.length > 0) {
         for (const data of this.buffer) {
           handler(data);
@@ -335,10 +244,6 @@ class StreamImpl implements Stream {
   }
 
   handleData(data: Uint8Array): void {
-    // Always save to scrollback for replay on reconnect
-    this.scrollback ??= new CircularBuffer(this.scrollbackBytes);
-    this.scrollback.append(data);
-
     if (this._onData) {
       this._onData(data);
     } else {

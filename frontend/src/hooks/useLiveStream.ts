@@ -27,10 +27,11 @@ interface UseLiveStreamOptions {
 interface UseLiveStreamReturn {
   closeStream: () => void;
   /**
-   * Unbind handlers and forget the stream without closing it — for streams
-   * that persist server-side across consumer unmounts (the terminal PTY).
+   * Forget the stream and leave it open with its handlers bound — for a
+   * stream that outlives its consumer (the terminal's shell, which goes on
+   * writing to the terminal kept for the next visit).
    */
-  detachStream: () => void;
+  forgetStream: () => void;
   // Returns true when a stream is active (existing or newly opened), false when opening failed.
   openStream: <TProgress = unknown>(
     options: OpenLiveStreamOptions<TProgress>,
@@ -48,11 +49,8 @@ export function useLiveStream(
   const streamRef = useRef<Stream | null>(null);
   const unbindRef = useRef<(() => void) | null>(null);
 
-  const detachStream = useCallback(() => {
-    if (unbindRef.current) {
-      unbindRef.current();
-      unbindRef.current = null;
-    }
+  const forgetStream = useCallback(() => {
+    unbindRef.current = null;
     streamRef.current = null;
   }, []);
 
@@ -96,6 +94,9 @@ export function useLiveStream(
         onResult: options.onResult,
         onClose: () => {
           options.onClose?.();
+          // A forgotten stream that ends later must not take the stream
+          // opened after it out of the refs.
+          if (streamRef.current !== stream) return;
           unbindRef.current = null;
           streamRef.current = null;
         },
@@ -120,6 +121,6 @@ export function useLiveStream(
     streamRef,
     openStream,
     closeStream,
-    detachStream,
+    forgetStream,
   };
 }

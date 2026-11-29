@@ -15,11 +15,24 @@ type TerminalOptions = NonNullable<ConstructorParameters<typeof Terminal>[0]>;
 type ReadyCleanup = (() => void) | void;
 type ReadyMode = "animationFrame" | "timeout";
 
+/** A terminal out of the page, with the fit addon loaded into it. */
+export interface KeptTerminal {
+  fitAddon: FitAddon;
+  terminal: Terminal;
+}
+
 interface UseXtermStreamTerminalOptions {
   background: string;
   enabled: boolean;
   focusDelayMs?: number;
   foreground: string;
+  /**
+   * A holder that outlives the component. A terminal whose stream is still
+   * open is put there when the component goes, not disposed of, and taken
+   * from there by the next one, with its screen, scrollback and modes. The
+   * owner disposes of a terminal it finds there and no longer wants.
+   */
+  keep?: { current: KeptTerminal | null };
   onReady?: (terminal: Terminal) => ReadyCleanup;
   readyMode?: ReadyMode;
   sessionKey?: number | string;
@@ -48,6 +61,7 @@ export function useXtermStreamTerminal({
   enabled,
   focusDelayMs = 0,
   foreground,
+  keep,
   onReady,
   readyMode = "animationFrame",
   sessionKey,
@@ -101,6 +115,10 @@ export function useXtermStreamTerminal({
     onReady?.(terminal),
   );
 
+  const getKeep = useEffectEvent(() => keep);
+  // Asked at cleanup, for the stream as it is then.
+  const hasStream = useEffectEvent(() => streamRef.current !== null);
+
   useEffect(() => {
     const terminal = terminalRef.current;
     const fontSize = terminalOptions?.fontSize;
@@ -133,9 +151,13 @@ export function useXtermStreamTerminal({
 
     terminalRef.current?.dispose();
 
-    const terminal = new Terminal(getTerminalOptions());
-    const fitAddon = new FitAddon();
+    const holder = getKeep();
+    const kept = holder?.current ?? null;
+    if (holder) holder.current = null;
+    const terminal = kept?.terminal ?? new Terminal(getTerminalOptions());
+    const fitAddon = kept?.fitAddon ?? new FitAddon();
     let disposed = false;
+    let readyRan = false;
     let focusTimeoutId: number | null = null;
     let readyCleanup: (() => void) | undefined;
     let readyRafId: number | null = null;
@@ -143,8 +165,17 @@ export function useXtermStreamTerminal({
 
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
-    terminal.loadAddon(fitAddon);
-    terminal.open(containerRef.current);
+    if (kept) {
+      // open() is for a terminal's first place only: a kept one moves with
+      // its element, and takes what changed while it was away.
+      if (terminal.element) containerRef.current.appendChild(terminal.element);
+      const { fontSize, theme } = getTerminalOptions();
+      if (fontSize != null) terminal.options.fontSize = fontSize;
+      terminal.options.theme = theme;
+    } else {
+      terminal.loadAddon(fitAddon);
+      terminal.open(containerRef.current);
+    }
 
     const inputDisposable = terminal.onData((data) => {
       handleInput(data);
@@ -178,6 +209,7 @@ export function useXtermStreamTerminal({
 
       fitAddon.fit();
       const cleanup = handleReady(terminal);
+      readyRan = true;
       if (typeof cleanup === "function") {
         readyCleanup = cleanup;
       }
@@ -197,6 +229,11 @@ export function useXtermStreamTerminal({
 
     return () => {
       disposed = true;
+      // Read before the owner's cleanup, which forgets the stream. A kept
+      // terminal that goes again before it was ready (a page left within a
+      // frame, a development double mount) has not been given its stream
+      // back yet, and is kept as it came.
+      const park = holder != null && (readyRan ? hasStream() : kept !== null);
       if (readyRafId !== null) {
         cancelAnimationFrame(readyRafId);
       }
@@ -211,7 +248,12 @@ export function useXtermStreamTerminal({
       resizeDisposable.dispose();
       readyCleanup?.();
       resizeObserver.disconnect();
-      terminal.dispose();
+      if (park) {
+        terminal.element?.remove();
+        holder.current = { fitAddon, terminal };
+      } else {
+        terminal.dispose();
+      }
 
       if (terminalRef.current === terminal) {
         terminalRef.current = null;

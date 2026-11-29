@@ -13,7 +13,10 @@ import AppTypography from "@/components/ui/AppTypography";
 import { useConfigValue } from "@/hooks/useConfig";
 import { useLiveStream } from "@/hooks/useLiveStream";
 import { useTerminalContextMenu } from "@/hooks/useTerminalContextMenu";
-import { useXtermStreamTerminal } from "@/hooks/useXtermStreamTerminal";
+import {
+  type KeptTerminal,
+  useXtermStreamTerminal,
+} from "@/hooks/useXtermStreamTerminal";
 import { useAppTheme } from "@/theme";
 import { alpha } from "@/theme/colorUtils";
 import { cardBorderRadius, shadowSm } from "@/theme/constants";
@@ -57,10 +60,10 @@ function terminalLoginFromState(value: unknown): TerminalLogin | null {
 const MIN_FONT = 10;
 const MAX_FONT = 28;
 
-// Whether the shell had bracketed paste on when the page was last left. A
-// reattached shell sits at its prompt and prints nothing, so the new xterm
-// cannot learn it from the output.
-let shellTakesPastes = false;
+// The shell's terminal while the page is away: the shell goes on writing to
+// it, so a return finds the screen, the scrollback and the modes (bracketed
+// paste, a full-screen program) as they are, not a replay of the last output.
+const keptShell: { current: KeptTerminal | null } = { current: null };
 
 // How long a shell gets to show its prompt before a command is typed anyway.
 const PROMPT_WAIT_MS = 1500;
@@ -187,9 +190,9 @@ const TerminalXTerm = () => {
     onData: (data: Uint8Array) => void;
   } | null>(null);
   // The shell PTY persists server-side across page visits: never close it on
-  // unmount, only detach the handlers (reattach happens via getStream). A login
+  // unmount, only forget it (a return finds it again via getStream). A login
   // PTY is separate and ends when the user leaves the page.
-  const { streamRef, openStream, closeStream, detachStream } = useLiveStream({
+  const { streamRef, openStream, closeStream, forgetStream } = useLiveStream({
     closeOnUnmount: Boolean(login),
   });
   const [fontSize, setConfigFontSize] = useConfigValue("terminalFontSize");
@@ -228,18 +231,18 @@ const TerminalXTerm = () => {
     background: theme.palette.background.default,
     enabled: fontsReady,
     foreground: theme.palette.text.primary,
+    // A login runs in a terminal of its own, beside the kept shell's.
+    keep: login ? undefined : keptShell,
     onReady: (terminal) => {
       if (!isOpen) return;
 
       const existing = login ? null : getStream("terminal.open");
-      // What a reattached shell was last seen to do, until it says otherwise:
-      // from then on the terminal's own reading of the output is the truth.
-      let pasteKnown = existing !== null && shellTakesPastes;
+      // The kept terminal read the shell's paste mode while the page was away.
+      if (existing && terminal.modes.bracketedPasteMode)
+        shellsWithPasteMode.add(existing);
       const pasteModeSet = (params: (number | number[])[]) => {
-        if (params.includes(2004)) {
-          pasteKnown = false;
-          if (streamRef.current) shellsWithPasteMode.add(streamRef.current);
-        }
+        if (params.includes(2004) && streamRef.current)
+          shellsWithPasteMode.add(streamRef.current);
         return false;
       };
       const pasteModeHooks = [
@@ -252,11 +255,6 @@ const TerminalXTerm = () => {
           pasteModeSet,
         ),
       ];
-      // What was known is known of the shell that was found again, not of
-      // one Reset started after it.
-      const takesPastesNow = () =>
-        (pasteKnown && streamRef.current === existing) ||
-        terminal.modes.bracketedPasteMode;
       // A command from another tab arrives with nobody looking at this one.
       // Typed into a program in the foreground it would be that program's
       // keystrokes, so where the shell shows when it is at its prompt, the
@@ -276,7 +274,7 @@ const TerminalXTerm = () => {
       const typePending = (settled = atPrompt()) => {
         const pending = pendingCommand.current;
         if (pending === null) return;
-        const takesPastes = takesPastesNow();
+        const takesPastes = terminal.modes.bracketedPasteMode;
         const stream = streamRef.current;
         const waitsForPrompt =
           fromOtherTab && stream !== null && shellsWithPasteMode.has(stream);
@@ -289,22 +287,40 @@ const TerminalXTerm = () => {
         terminal.focus();
       };
 
+      let disposed = false;
       const handlers = {
+        // Straight to this terminal, not to whichever the page shows: the
+        // shell's handlers stay bound while the page is away.
         onData: (data: Uint8Array) => {
-          writeData(data);
+          terminal.write(data);
           // After xterm has parsed the output, which may be the prompt that
           // turns bracketed paste on.
           if (pendingCommand.current !== null)
             terminal.write("", () => typePending());
         },
-        onClose: () =>
+        onClose: () => {
+          // A stream can report its end twice (a close frame and the end of
+          // its transport), and the terminal is gone after the first.
+          if (disposed) return;
+          if (keptShell.current?.terminal === terminal) {
+            // The shell ended with nobody looking, or the connection went:
+            // the next visit starts a new shell in a new terminal.
+            keptShell.current = null;
+            disposed = true;
+            terminal.dispose();
+            return;
+          }
           terminal.write(
             login
               ? "\r\n[login command finished — go back to the Assistant page]\r\n"
               : "\r\n[The shell has ended. Reset terminal starts a new one.]\r\n",
-          ),
+          );
+        },
       };
       shellHandlers.current = login ? null : handlers;
+      // A new shell starts on an empty screen, also in a terminal that was
+      // kept past the end of the shell it showed.
+      if (!login && existing === null) terminal.reset();
       // Reattach to the persistent PTY stream when one exists (page revisit),
       // otherwise open a fresh one. A login runs beside the shell, never in it.
       const opened = openStream({
@@ -360,12 +376,9 @@ const TerminalXTerm = () => {
         stopListening?.();
         for (const hook of pasteModeHooks) hook.dispose();
         shellHandlers.current = null;
-        // The shell persists for reconnection; only a login PTY is closed.
+        // The shell persists for the next visit; only a login PTY is closed.
         if (login) closeStream();
-        else {
-          shellTakesPastes = takesPastesNow();
-          detachStream();
-        }
+        else forgetStream();
       };
     },
     sessionKey: `${isOpen ? "open" : "closed"}:${login ? `${login.agent}:${login.args.join(" ")}` : ""}`,

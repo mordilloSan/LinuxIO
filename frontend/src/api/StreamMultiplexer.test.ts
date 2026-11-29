@@ -256,7 +256,7 @@ describe("StreamMultiplexer", () => {
     mux.close();
   });
 
-  it("buffers detached data and does not duplicate buffered bytes on reattach", () => {
+  it("buffers detached data and gives a new handler only what no handler took", () => {
     const { mux, socket } = openMux();
     const stream = requireStream(mux.openStream("terminal.open"));
 
@@ -294,7 +294,7 @@ describe("StreamMultiplexer", () => {
     const secondAttach = vi.fn();
     stream.onData = secondAttach;
     expect(secondAttach.mock.calls.map(([data]) => decodeString(data))).toEqual(
-      ["ab", "c"],
+      ["c"],
     );
   });
 

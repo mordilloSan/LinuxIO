@@ -32,7 +32,11 @@ const mocks = vi.hoisted(() => {
       rows: 24,
       focus() {},
       clear() {},
-      reset() {},
+      dispose: vi.fn(),
+      // As xterm does: a reset terminal has no mode on.
+      reset() {
+        mocks.terminal.modes.bracketedPasteMode = false;
+      },
       write(_data: string, done?: () => void) {
         done?.();
       },
@@ -72,14 +76,28 @@ vi.mock("@/utils/terminalTab", () => ({
 }));
 // xterm itself needs a real canvas; run onReady with a fake terminal instead.
 vi.mock("@/hooks/useXtermStreamTerminal", async () => {
-  const { useEffect } = await import("react");
+  const { useEffect, useEffectEvent } = await import("react");
   return {
     useXtermStreamTerminal: ({
+      keep,
       onReady,
+      streamRef,
     }: {
+      keep?: { current: unknown };
       onReady?: (terminal: unknown) => (() => void) | void;
+      streamRef: { current: unknown };
     }) => {
-      useEffect(() => onReady?.(mocks.terminal), [onReady]);
+      const hasStream = useEffectEvent(() => streamRef.current !== null);
+      useEffect(() => {
+        if (keep) keep.current = null;
+        const cleanup = onReady?.(mocks.terminal);
+        return () => {
+          // As the hook does: a terminal whose stream is open is kept.
+          const park = keep != null && hasStream();
+          cleanup?.();
+          if (park) keep.current = { fitAddon: {}, terminal: mocks.terminal };
+        };
+      }, [keep, onReady]);
       return {
         containerRef: { current: null },
         terminalRef: { current: mocks.terminal },
@@ -109,6 +127,7 @@ beforeEach(() => {
   mocks.stopListening.mockReset();
   mocks.terminal.modes.bracketedPasteMode = false;
   mocks.terminal.input.mockReset();
+  mocks.terminal.dispose.mockReset();
   mocks.existing = mocks.fakeStream();
   mocks.getStream.mockReset().mockImplementation(() => mocks.existing);
   mocks.openTerminalStream
@@ -336,18 +355,22 @@ describe("Terminal command from the Assistant in another tab", () => {
     }
   });
 
-  it("forgets what a reattached shell did last once the shell says otherwise", () => {
-    // Left at a prompt that takes pastes, then found again.
+  it("finds the paste mode its kept terminal read while the page was away", () => {
+    // Left at a prompt that takes pastes.
     const first = render(<Terminal />);
     act(() => mocks.pasteMode(true));
     first.unmount();
+    // The shell started a program with nobody looking: its terminal, which
+    // it went on writing to, saw bracketed paste go off.
     mocks.terminal.modes.bracketedPasteMode = false;
     render(<Terminal />);
-    // The shell starts a program that takes no paste.
-    act(() => mocks.pasteMode(false));
 
-    act(() => mocks.fromOtherTab?.("one\ntwo"));
+    act(() => mocks.fromOtherTab?.("uptime"));
     expect(mocks.terminal.input).not.toHaveBeenCalled();
+
+    act(() => mocks.pasteMode(true));
+    act(() => mocks.existing.onData?.(new Uint8Array([36])));
+    expect(mocks.terminal.input).toHaveBeenCalledWith("uptime");
   });
 
   it("types one line into a shell that never shows a paste mode", () => {
@@ -424,19 +447,43 @@ describe("Terminal shell lifetime", () => {
   it("does not take what the shell before a Reset did for the new shell's", () => {
     vi.useFakeTimers();
     try {
-      // Left at a prompt that takes pastes, then found again.
+      // Left at a prompt that takes pastes, then found again in its terminal.
       const first = render(<Terminal />);
       act(() => mocks.pasteMode(true));
       first.unmount();
-      mocks.terminal.modes.bracketedPasteMode = false;
       const { getByRole } = render(<Terminal />);
 
+      // Reset resets the terminal too; the new shell has shown no prompt yet.
       act(() => getByRole("button", { name: "Reset terminal" }).click());
-      // The new shell has shown no prompt yet.
       act(() => mocks.fromOtherTab?.("uptime"));
       expect(mocks.terminal.input).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("leaves the shell writing to its terminal while the page is away", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />).unmount();
+      const output = new Uint8Array([104, 105]);
+      act(() => mocks.existing.onData?.(output));
+      expect(write).toHaveBeenCalledWith(output);
+      expect(mocks.existing.close).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("disposes of the kept terminal when its shell ends while the page is away", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />).unmount();
+      act(() => mocks.existing.onClose?.());
+      expect(mocks.terminal.dispose).toHaveBeenCalledTimes(1);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
     }
   });
 });

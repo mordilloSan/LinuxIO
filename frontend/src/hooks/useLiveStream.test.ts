@@ -92,4 +92,35 @@ describe("useLiveStream", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(result.current.streamRef.current).toBeNull();
   });
+
+  it("forgets a stream without closing or unbinding it, and keeps the next one when it ends", () => {
+    const shell = createStream();
+    const login = createStream({ id: 2 });
+    const onShellData = vi.fn();
+    const onShellClose = vi.fn();
+    const { result } = renderHook(() =>
+      useLiveStream({ closeOnUnmount: false }),
+    );
+
+    act(() => {
+      result.current.openStream({
+        open: () => shell,
+        onClose: onShellClose,
+        onData: onShellData,
+      });
+      result.current.forgetStream();
+    });
+    expect(result.current.streamRef.current).toBeNull();
+    expect(shell.close).not.toHaveBeenCalled();
+    // Its consumer still hears it: the terminal kept for the next visit.
+    shell.onData?.(new Uint8Array([1]));
+    expect(onShellData).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.openStream({ open: () => login });
+      shell.onClose?.();
+    });
+    expect(onShellClose).toHaveBeenCalledTimes(1);
+    expect(result.current.streamRef.current).toBe(login);
+  });
 });

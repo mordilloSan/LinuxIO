@@ -41,9 +41,20 @@ need. `HISTFILE` is left to the shell: a preset one would send zsh's history
 into bash's file.
 
 **Lifetime.** The PTY lives as long as its stream. When the stream ends the
-bridge sends `SIGHUP` to the shell's process group and closes the PTY. The page
-keeps the stream when it is left for another page and attaches to it again on
-return; a reload of the browser tab closes the WebSocket and with it the shell.
+bridge sends `SIGHUP` to the shell's process group and closes the PTY. A reload
+of the browser tab closes the WebSocket and with it the shell.
+
+**Leaving the page.** The page keeps the shell's stream and its xterm terminal
+when it is left for another page (`keptShell`, `keep` in
+`useXtermStreamTerminal`). The stream's handlers stay bound, so the shell goes
+on writing to that terminal, and a return puts the same terminal back on the
+page: the screen, the scrollback and the modes (bracketed paste, a full-screen
+program) are as the shell left them. Nothing is replayed, which would cut
+characters and escape sequences at an arbitrary byte and make the terminal
+answer a program's old queries again. A terminal whose shell ends while it is
+kept, or whose connection goes, is disposed of at once, and the next visit
+starts a new shell in a new one. An agent sign-in runs in a terminal of its
+own beside the kept one.
 
 ## The page
 
@@ -73,6 +84,7 @@ dialog again: `exit`, then Escape, is the way out with the keyboard alone.
   shell.
 - A reload of the browser tab ends the shell; `tmux` or `screen` keep work
   across one.
-- Returning to the page replays the last 64 KiB of output into a new xterm, so
-  older scrollback is gone and a full-screen program redraws only at its next
-  output.
+- The kept terminal lives in the page's memory: a reload, or a second browser
+  tab, starts a new shell.
+- A shell that prints without pause is parsed by its kept terminal on whatever
+  page is open; nothing is drawn, but the work is the browser tab's.
