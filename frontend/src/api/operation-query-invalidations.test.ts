@@ -292,6 +292,12 @@ describe("OPERATION_QUERY_INVALIDATIONS", () => {
     }
   });
 
+  it("refreshes the SELinux status after a boolean is turned on", () => {
+    expect(OPERATION_QUERY_INVALIDATIONS["shares.allow_selinux"]).toEqual([
+      ["linuxio", "shares", "get_selinux"],
+    ]);
+  });
+
   it("refreshes selected account details after user mutations", () => {
     const expected = [
       ["linuxio", "accounts", "list_users"],

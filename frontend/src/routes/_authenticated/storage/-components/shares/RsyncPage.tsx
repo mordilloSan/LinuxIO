@@ -24,6 +24,7 @@ import InfoRow from "@/components/ui/InfoRow";
 import { useCapability } from "@/hooks/useCapabilities";
 
 import RsyncSSHSection from "./RsyncSSHSection";
+import SELinuxNotice from "./SELinuxNotice";
 
 import "./rsync-page.css";
 
@@ -209,6 +210,7 @@ export default function RsyncPage() {
           Manage schedules and retention in TOS.
         </AppTypography>
       </header>
+      {isEnabled && <SELinuxNotice service="rsync" />}
       <div className="rsync-page__modes">
         <section aria-label="Rsync module">
           <SectionCard

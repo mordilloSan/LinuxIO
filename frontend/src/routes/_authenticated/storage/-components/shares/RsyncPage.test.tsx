@@ -38,6 +38,8 @@ function renderPage(available = true, status: RsyncStatus = stoppedStatus) {
   mocks.call.mockImplementation(async (route: string, request: unknown) => {
     if (route === "shares.get_rsync_ssh")
       return { available: true, ...(request as { port: number }) };
+    if (route === "shares.get_selinux")
+      return { sambaBlocked: false, rsyncBlocked: false };
     if (route === "shares.save_rsync") {
       const { password: _password, ...config } = request as Record<
         string,
@@ -75,6 +77,21 @@ describe("rsync backup setup", () => {
     expect(
       screen.queryByRole("button", { name: "Save and start" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows no SELinux notice while rsync is absent", async () => {
+    renderPage(false);
+    mocks.call.mockImplementation(async (route: string) =>
+      route === "shares.get_selinux"
+        ? { sambaBlocked: true, rsyncBlocked: true }
+        : stoppedStatus,
+    );
+    await screen.findByRole("link", {
+      name: "Open Capabilities to install rsync",
+    });
+    expect(
+      screen.queryByText("SELinux is blocking the rsync service"),
+    ).toBeNull();
   });
 
   it("saves the module, chosen port and credentials, then displays TOS details", async () => {
@@ -204,6 +221,56 @@ describe("rsync backup setup", () => {
         "/etc/rsyncd.conf is not managed by LinuxIO, so TOS's encryption mode reads that file instead of this module",
     });
     expect(await screen.findByText(/is not managed by LinuxIO/)).toBeVisible();
+  });
+  it("shows no SELinux notice while the rsync service is not blocked", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Save and start" });
+    await waitFor(() =>
+      expect(mocks.call).toHaveBeenCalledWith(
+        "shares.get_selinux",
+        undefined,
+        expect.anything(),
+      ),
+    );
+    expect(
+      screen.queryByText("SELinux is blocking the rsync service"),
+    ).toBeNull();
+  });
+  it("says when SELinux blocks the rsync service and turns its boolean on", async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(linuxio.shares.get_rsync.queryKey, stoppedStatus);
+    let blocked = true;
+    mocks.call.mockImplementation(async (route: string) => {
+      if (route === "shares.get_selinux")
+        return { sambaBlocked: true, rsyncBlocked: blocked };
+      if (route === "shares.allow_selinux") {
+        blocked = false;
+        return { sambaBlocked: true, rsyncBlocked: false };
+      }
+      if (route === "shares.get_rsync_ssh")
+        return { available: true, port: 22 };
+      return stoppedStatus;
+    });
+    renderWithTanStackRouter(<RsyncPage />, {
+      queryClient,
+      auth: { privileged: true },
+      capabilities: { rsyncAvailable: true },
+    });
+    expect(
+      await screen.findByText("SELinux is blocking the rsync service"),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Allow rsync" }));
+    await waitFor(() =>
+      expect(mocks.call).toHaveBeenCalledWith("shares.allow_selinux", {
+        service: "rsync",
+      }),
+    );
+    // The status, read again after the change, says it is not blocked.
+    await waitFor(() =>
+      expect(
+        screen.queryByText("SELinux is blocking the rsync service"),
+      ).toBeNull(),
+    );
   });
   it("refreshes daemon status after a partial failure and retains the error", async () => {
     renderPage();

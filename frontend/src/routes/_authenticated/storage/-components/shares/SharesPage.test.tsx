@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   folders: vi.fn(),
   samba: vi.fn(),
   nfs: vi.fn(),
+  selinux: vi.fn(),
   mutations: {} as Record<string, ReturnType<typeof vi.fn>>,
 }));
 
@@ -42,6 +43,7 @@ vi.mock("@/api", async (importOriginal) => {
         list_samba_shares: query("test-samba", () => mocks.samba()),
         list_nfs_shares: query("test-nfs", () => mocks.nfs()),
         list_samba_users: none("test-samba-users"),
+        get_selinux: query("test-selinux", () => mocks.selinux()),
         get_smb_settings: query("test-smb-settings", () =>
           Promise.resolve({
             minProtocol: "SMB2",
@@ -110,6 +112,7 @@ beforeEach(() => {
     { name: "plain", properties: { path: "/srv/plain", comment: "old" } },
   ]);
   mocks.nfs.mockResolvedValue([]);
+  mocks.selinux.mockResolvedValue({ sambaBlocked: false, rsyncBlocked: false });
 });
 
 /** The card of a share, found by its path. */
@@ -200,7 +203,45 @@ describe("SharesPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("says when SELinux blocks Samba and turns its boolean on", async () => {
+    mocks.selinux.mockResolvedValue({ sambaBlocked: true, rsyncBlocked: true });
+    const user = userEvent.setup();
+    renderWithTanStackRouter(<SharesPage />, admin);
+    expect(
+      await screen.findByText("SELinux is blocking Samba"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Allow Samba" }));
+    expect(mocks.mutations["shares.allow_selinux"]).toHaveBeenCalledWith({
+      service: "samba",
+    });
+  });
+
+  it("shows no SELinux notice while Samba is not blocked", async () => {
+    mocks.selinux.mockResolvedValue({
+      sambaBlocked: false,
+      rsyncBlocked: true,
+    });
+    renderWithTanStackRouter(<SharesPage />, admin);
+    await screen.findByText("/srv/plain");
+    expect(mocks.selinux).toHaveBeenCalled();
+    expect(screen.queryByText("SELinux is blocking Samba")).toBeNull();
+  });
+
+  it("shows no SELinux notice on a server without Samba", async () => {
+    mocks.selinux.mockResolvedValue({ sambaBlocked: true, rsyncBlocked: true });
+    renderWithTanStackRouter(<SharesPage />, {
+      ...admin,
+      capabilities: { ...admin.capabilities, sambaServerAvailable: false },
+    });
+    await screen.findByText("/srv/plain");
+    expect(screen.queryByText("SELinux is blocking Samba")).toBeNull();
+  });
+
   it("leaves shared folders out for a session that cannot read their record", async () => {
+    mocks.selinux.mockResolvedValue({
+      sambaBlocked: true,
+      rsyncBlocked: false,
+    });
     const user = userEvent.setup();
     renderWithTanStackRouter(<SharesPage />, {
       ...admin,
@@ -208,8 +249,13 @@ describe("SharesPage", () => {
     });
     await screen.findByText("/srv/plain");
     expect(mocks.folders).not.toHaveBeenCalled();
-    // Its settings are an administrator's to change.
+    // Its settings are an administrator's to change, and so is SELinux's,
+    // which it is told blocks Samba.
     expect(screen.queryByRole("button", { name: "SMB settings" })).toBeNull();
+    expect(
+      await screen.findByText("SELinux is blocking Samba"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Allow Samba" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Add Share" }));
     expect(
       await screen.findByRole("dialog", { name: "Share an existing folder" }),

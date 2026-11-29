@@ -479,7 +479,8 @@ passes there but for two tests written for kernel 7.0;
 `vm_fedora_specs` (`login.spec.ts`,
 `capability-install.spec.ts`, `package-repository.spec.ts`,
 `indexer.spec.ts`, `wireguard.spec.ts`, `docker-host-ip-wait.spec.ts`,
-`jobs-phase3.spec.ts`, `jobs-phase4b.spec.ts` and `jobs-journal.spec.ts`;
+`jobs-phase3.spec.ts`, `jobs-phase4b.spec.ts`, `jobs-journal.spec.ts`,
+`shared-folders.spec.ts` and `rsync.spec.ts`;
 `btrfs-rebuild.spec.ts` fails there on the same kernel difference). With
 `DISTRO=fedora`, `test-vm-backend` given no `SUITES` runs the first list, and
 `test-vm-browser` given no `PLAYWRIGHT_ARGS` runs the second and then the
@@ -674,6 +675,15 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   the clean image has them: on Ubuntu no zram tool and no swap, with the apt
   timers stopped until the next boot; on Fedora `zram-generator` with its
   default `zram0` swapping.
+  `shared-folders.spec.ts` and `rsync.spec.ts` read a shared folder over SMB
+  and the rsync module from the VM itself
+  ([Shared Folders](./shared-folders.md), [Rsync Backups](./rsync-backups.md)).
+  Each installs what it needs with the distribution's package manager, and on
+  Fedora, where those packages leave Samba, Avahi and wsdd stopped, starts
+  them; there each turns its SELinux boolean off before the test and has the
+  page's button turn it on ([SELinux](./shared-folders.md#selinux)). The
+  shared folder's users and folder are removed; the packages, the boolean
+  and the stopped rsync module's configuration stay until the VM is reverted.
   `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file
   from the Memory overflow dialog and then switches to compressed memory; it
   leaves the VM with no swap and no zram tool, and skips itself on Fedora.

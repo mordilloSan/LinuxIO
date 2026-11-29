@@ -347,6 +347,7 @@ export const OPERATION_QUERY_INVALIDATIONS: Record<string, QueryKey[]> = {
   ],
   "shares.remove_samba_user": [endpointQueryPrefix("shares.list_samba_users")],
   "shares.set_smb_settings": [endpointQueryPrefix("shares.get_smb_settings")],
+  "shares.allow_selinux": [endpointQueryPrefix("shares.get_selinux")],
 
   "storage.mount_cifs": [
     endpointQueryPrefix("storage.get_topology"),

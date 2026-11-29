@@ -94,6 +94,21 @@ its port or authentication policy.
   firewall. Module mode does not encrypt file contents; keep it on a trusted
   LAN or VPN.
 
+## SELinux
+
+Where SELinux is enforcing (Fedora, the RHEL family), the daemon runs
+confined (`rsync_t`) and may read only folders labelled for it, which a
+folder on a pool (no label) or under `/srv` is not: the NAS gets
+`@ERROR: chroot failed` or `Permission denied`. The boolean
+`rsync_export_all_ro` lets the daemon read nearly every file on the server
+(all but the few the policy keeps for sign-in, `/etc/shadow` among them); the
+module stays read-only. While it is off **Shares → rsync** says so
+(**SELinux is blocking the rsync service**), and **Allow rsync** turns it on
+for good (`shares.allow_selinux` with the service `rsync`), as
+[Allow Samba does for Samba](./shared-folders.md#selinux). LinuxIO never
+turns it off, and it stays when the package is removed;
+`setsebool -P rsync_export_all_ro off` turns it off.
+
 Choose data folders deliberately. Copying a running database or container's
 files does not guarantee an application-consistent backup; use that
 application's export or snapshot before the scheduled pull. Avoid selecting
@@ -105,7 +120,9 @@ The automated checks cover absent/present detection, login persistence,
 installation UI, module setup, credentials, service controls, rejected input,
 cancellation, configurable SSH ports, SSH identification (including rejecting a plain rsync listener),
 the `/etc/rsyncd.conf` link (created when absent, left alone when foreign) with
-the encryption-mode readiness flag, and API authorization metadata. Mocked service tests do not establish interoperability with a real TNAS or verify host firewall rules.
+the encryption-mode readiness flag, and API authorization metadata. In the
+test VM, `rsync.spec.ts` reads a module from the VM itself, on Fedora once
+the page's **Allow rsync** let the daemon in. Mocked service tests do not establish interoperability with a real TNAS or verify host firewall rules.
 
 References: [TerraMaster Centralized Backup](https://help.terra-master.com/docs/TOS7/backup/centralized-backup/),
 the [rsync daemon manual](https://download.samba.org/pub/rsync/rsyncd.conf.5),

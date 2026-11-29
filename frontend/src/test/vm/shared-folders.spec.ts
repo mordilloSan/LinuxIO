@@ -8,6 +8,7 @@ import {
   POOL_MOUNT,
   signIn,
   signOutIfSignedIn,
+  vmDistro,
   vmSsh,
 } from "./vm";
 
@@ -28,6 +29,9 @@ const PASSWORD = "Sf-e2e-Pass1";
 const SHARE = "SfMedia";
 const FOLDER = `${POOL_MOUNT}/${SHARE}`;
 const SNAPSHOTS = `${POOL_MOUNT}/linuxio-snapshots/${SHARE}`;
+const fedora = vmDistro === "fedora";
+// The WS-Discovery service: wsdd-server on Debian and Ubuntu, wsdd on Fedora.
+const WSDD = fedora ? "wsdd.service" : "wsdd-server.service";
 
 /** Runs a mutation of the signed-in bridge and expects it to succeed. */
 async function mutate(page: Page, route: string, request: unknown) {
@@ -72,9 +76,20 @@ const removeLeftovers = () =>
   );
 
 test.beforeAll(async () => {
-  await vmSsh(
-    "command -v smbd >/dev/null && command -v smbclient >/dev/null && command -v avahi-browse >/dev/null && systemctl cat wsdd-server.service >/dev/null 2>&1 || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 samba smbclient avahi-daemon avahi-utils wsdd-server >/dev/null",
-  );
+  test.setTimeout(600_000);
+  if (fedora) {
+    // Fedora's packages leave Samba, Avahi and wsdd stopped, where Ubuntu's
+    // start them. Its SELinux boolean is off as Fedora ships it, also after
+    // an earlier run pressed the button.
+    await vmSsh(
+      "rpm -q samba samba-client samba-common-tools avahi avahi-tools wsdd >/dev/null || sudo dnf install -y -q samba samba-client samba-common-tools avahi avahi-tools wsdd >/dev/null; " +
+        "sudo systemctl enable --now -q smb.service avahi-daemon.service wsdd.service && sudo setsebool -P samba_export_all_rw off",
+    );
+  } else {
+    await vmSsh(
+      "command -v smbd >/dev/null && command -v smbclient >/dev/null && command -v avahi-browse >/dev/null && systemctl cat wsdd-server.service >/dev/null 2>&1 || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 samba smbclient avahi-daemon avahi-utils wsdd-server >/dev/null",
+    );
+  }
   await removeLeftovers();
 });
 
@@ -157,6 +172,33 @@ test("a shared folder lets in over the network who its access table lets in", as
   expect(await vmSsh("testparm -s 2>/dev/null"), "its section").toContain(
     `[${SHARE}]`,
   );
+
+  // SELinux (docs/shared-folders.md, "SELinux"). On Fedora smbd may open
+  // only folders labelled for it, and the pool has no label: the page says
+  // so and a client is refused, until the button turns the boolean on, for
+  // good. Elsewhere nothing is blocked.
+  if (fedora) {
+    const notice = page
+      .getByRole("note")
+      .filter({ hasText: "SELinux is blocking Samba" });
+    await expect(notice).toBeVisible();
+    expect(await smb(WRITER, "ls"), "refused before the button").toMatch(
+      /tree connect failed: NT_STATUS_/,
+    );
+    await notice.getByRole("button", { name: "Allow Samba" }).click();
+    await expect(notice).toBeHidden({ timeout: 60_000 });
+    expect(
+      await vmSsh(
+        "getsebool samba_export_all_rw; sudo grep -x samba_export_all_rw=1 /var/lib/selinux/targeted/active/booleans.local",
+      ),
+      "on now and after a reboot",
+    ).toBe("samba_export_all_rw --> on\nsamba_export_all_rw=1\n");
+  } else {
+    expect((await bridgeCall(page, "shares.get_selinux", {})).data).toEqual({
+      sambaBlocked: false,
+      rsyncBlocked: false,
+    });
+  }
 
   // Over SMB. The refused user's password is good (the server lists its
   // shares for them); it is the folder that keeps them out.
@@ -375,7 +417,7 @@ test("a shared folder lets in over the network who its access table lets in", as
     .toBe(0);
   expect(
     await vmSsh(
-      "systemctl is-active wsdd-server.service; systemctl is-enabled wsdd-server.service; true",
+      `systemctl is-active ${WSDD}; systemctl is-enabled ${WSDD}; true`,
     ),
   ).toBe("inactive\ndisabled\n");
   expect(await settings()).toEqual({
@@ -392,9 +434,7 @@ test("a shared folder lets in over the network who its access table lets in", as
       timeout: 40_000,
     })
     .toBeGreaterThan(0);
-  expect(await vmSsh("systemctl is-active wsdd-server.service")).toBe(
-    "active\n",
-  );
+  expect(await vmSsh(`systemctl is-active ${WSDD}`)).toBe("active\n");
 
   // A system password newer than the one Samba holds: changed outside
   // LinuxIO. chage sets the day the password was last changed.

@@ -438,6 +438,10 @@ const linuxio = {
     update: defineMutation("schedules", "update", { kind: "object" }),
   },
   shares: {
+    allow_selinux: defineMutation("shares", "allow_selinux", {
+      kind: "field",
+      field: "service",
+    }),
     create_folder: defineMutation("shares", "create_folder", {
       kind: "object",
     }),
@@ -460,6 +464,7 @@ const linuxio = {
     }),
     get_rsync: defineCall("shares.get_rsync"),
     get_rsync_ssh: defineCallWithRequest("shares.get_rsync_ssh"),
+    get_selinux: defineCall("shares.get_selinux"),
     get_smb_settings: defineCall("shares.get_smb_settings"),
     list_folders: defineCall("shares.list_folders"),
     list_nfs_shares: defineCall("shares.list_nfs_shares"),

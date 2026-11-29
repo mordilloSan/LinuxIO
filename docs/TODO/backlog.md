@@ -88,13 +88,6 @@ after a change that issues ioctls).
 
 ## Needs a real machine or a measurement
 
-- A shared folder or a plain SMB share on Fedora with SELinux enforcing:
-  LinuxIO neither labels the folder `samba_share_t` nor sets
-  `samba_export_all_rw`, so by the policy `smbd` is refused a folder on a
-  pool ([Shared Folders](../shared-folders.md)). Read from the policy, not
-  run: `shared-folders.spec.ts` skips Fedora. Run it there; decided
-  2026-11-29: the boolean (`samba_export_all_rw`), once the run shows the
-  denials.
 - The Gemini CLI and Codex profiles (`GEMINI_CLI_HOME`, `CODEX_HOME`,
   [Assistant](../AI-assistant.md#profile)) were read from the pinned packages
   and not run: a sign-in at each vendor from the Assistant should land in

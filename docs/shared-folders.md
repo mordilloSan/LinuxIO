@@ -353,6 +353,62 @@ left as it is.
 The protocol and the encryption are for connections made from then on, which
 a reload gives.
 
+A save that hides the server from Windows stops the WS-Discovery service, and
+waits until it has stopped, before it restarts `smbd` for Macs. Fedora's
+`wsdd.service` is bound to `smb.service` (`BindsTo=`), so a restart of `smbd`
+restarts it as well, and a service still stopping for that restart reads as
+not running and would come back up. A WS-Discovery step that fails still
+lets the steps after it run (a stop that ends with the unit failed is still
+followed by the disable) and lets `smbd` restart, since a second save would
+find `smb.conf` already saying what Macs are told.
+
+## SELinux
+
+Where SELinux is enforcing (Fedora, the RHEL family), its policy lets `smbd`
+open only folders labelled for Samba (`samba_share_t`). A pool LinuxIO
+creates has no label at all (`unlabeled_t`), nor has anything in it, and a
+folder under `/srv` or `/home` has the label of its place. So a Windows or
+Mac computer is refused at the connection to a shared folder or a plain SMB
+share on a pool (`tree connect failed`), and in a plain share under `/srv`
+or `/home` every write is refused (under `/home` the listing too). The boolean
+`samba_export_all_rw` lifts every one of those refusals; LinuxIO writes no
+label.
+
+The boolean is a setting of the whole server, so LinuxIO never changes it as
+a side effect of a save: it asks.
+
+- `shares.get_selinux` reads from selinuxfs (`/sys/fs/selinux`, readable by
+  all, no program run) whether Samba is blocked: `enforce` reads 1 and
+  `booleans/samba_export_all_rw` holds 0 as its value in force. No SELinux,
+  permissive mode or a policy without the boolean block nothing.
+- While Samba is blocked, on a server with Samba installed, the Shared
+  folders tab says so above the list
+  (**SELinux is blocking Samba**), with what the boolean permits, and offers
+  **Allow Samba** to a session with sudo; a session without sees the notice
+  alone.
+- The button calls `shares.allow_selinux` with the service `samba`, which
+  runs `setsebool -P samba_export_all_rw on` in the root job host and returns
+  the status as it then is. `-P` writes the value to the policy store too:
+  without it the change is lost at the next boot. The request names a
+  service, mapped through a fixed table of two (`samba` to
+  `samba_export_all_rw`, `rsync` to `rsync_export_all_ro`, for the
+  [rsync service](./rsync-backups.md#selinux)), and never a boolean; any other
+  service is refused (400). When the service is not blocked the route
+  changes nothing. In the test VM (Fedora 45) `setsebool` ran in the job
+  host's own `unconfined_service_t`, under `NoNewPrivileges=yes`, in under a
+  second, with no denial.
+- The notice goes once the status, read again after the change, says Samba
+  is not blocked; a failure stays under it with what `setsebool` printed.
+
+With the boolean on, SELinux no longer limits which files `smbd` may reach:
+nearly every file on the server, not only the shared ones (the policy still
+keeps a few back, `/etc/shadow` among them). File permissions, each
+share's lists and each folder's ACL still apply, and `smbd` acts as the
+person signed in. LinuxIO never turns the boolean off, and it stays when the
+package is removed, with the shares it serves. An administrator turns it off
+with `setsebool -P samba_export_all_rw off`, and the page then says Samba is
+blocked again.
+
 ## Routes
 
 | Route | Privileged | Does |
@@ -364,6 +420,8 @@ a reload gives.
 | `shares.get_smb_settings` | no: `smb.conf` and a unit's state are readable by all | the settings of the SMB service |
 | `shares.set_smb_settings` | yes | writes them |
 | `shares.list_samba_shares`, `list_nfs_shares` | no | the sections of `smb.conf` and the lines of `/etc/exports` |
+| `shares.get_selinux` | no: selinuxfs is readable by all | whether SELinux blocks Samba and the rsync service |
+| `shares.allow_selinux` | yes | turns on the SELinux boolean of one of them |
 | `shares.create_*`, `update_*`, `delete_*` for `samba_share` and `nfs_share` | yes | plain shares |
 
 A session without administrator rights sees a shared folder as the plain
@@ -379,7 +437,8 @@ The record is LinuxIO's and goes with a purge of the DEB, and the recycle
 bins' timer is stopped, disabled and deleted at removal, with the service it
 starts. The sections of `smb.conf`, the exports, the folders with their
 ACLs and recycle bins, and Samba's user list are the administrator's setup,
-work without LinuxIO and stay.
+work without LinuxIO and stay, as does an SELinux boolean turned on with the
+[button](#selinux).
 
 ## Known limits
 
@@ -425,3 +484,12 @@ work without LinuxIO and stay.
   is refused, since the user's Samba password could otherwise pass to a
   later account of the same name, and a password change reports that the
   password for shared folders was not checked.
+- In SELinux's permissive mode nothing is refused and the page shows no
+  notice, though the audit log records each refusal enforcing mode would
+  make.
+- An administrator who labelled their folders `samba_share_t` instead of
+  turning the boolean on, or let the service in with another boolean
+  (`rsync_full_access`), still sees the notice: the status reads the one
+  boolean only.
+- Only Fedora 45's policy was run; RHEL's, which has the same two booleans,
+  was not.

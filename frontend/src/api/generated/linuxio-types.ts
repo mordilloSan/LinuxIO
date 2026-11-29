@@ -2824,6 +2824,15 @@ export interface RunReport {
   errors: string[];
 }
 
+export interface SELinuxAllowRequest {
+  service: string;
+}
+
+export interface SELinuxStatus {
+  sambaBlocked: boolean;
+  rsyncBlocked: boolean;
+}
+
 export interface SMBSettings {
   minProtocol: string;
   encryption: string;
@@ -4939,6 +4948,11 @@ export interface LinuxIOSchema {
   };
 
   shares: {
+    allow_selinux: {
+      input: [service: string];
+      request: SELinuxAllowRequest;
+      result: SELinuxStatus;
+    };
     create_folder: {
       input: [request: SharedFolderCreateRequest];
       request: SharedFolderCreateRequest;
@@ -4975,6 +4989,7 @@ export interface LinuxIOSchema {
       request: RsyncSSHRequest;
       result: RsyncSSHStatus;
     };
+    get_selinux: { input: []; request: void; result: SELinuxStatus };
     get_smb_settings: { input: []; request: void; result: SMBSettings };
     list_folders: { input: []; request: void; result: SharedFolder[] };
     list_nfs_shares: { input: []; request: void; result: NFSExport[] };
@@ -5856,6 +5871,7 @@ export interface LinuxIOCallSchema {
   "schedules.list": { request: void; result: SchedulesListResult };
   "shares.get_rsync": { request: void; result: RsyncStatus };
   "shares.get_rsync_ssh": { request: RsyncSSHRequest; result: RsyncSSHStatus };
+  "shares.get_selinux": { request: void; result: SELinuxStatus };
   "shares.get_smb_settings": { request: void; result: SMBSettings };
   "shares.list_folders": { request: void; result: SharedFolder[] };
   "shares.list_nfs_shares": { request: void; result: NFSExport[] };

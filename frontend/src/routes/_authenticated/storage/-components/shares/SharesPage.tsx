@@ -57,6 +57,7 @@ import NFSOptionsDropdown, {
   parseNFSClients,
   type ClientOptions,
 } from "./NFSClientOptions";
+import SELinuxNotice from "./SELinuxNotice";
 import SharedFolderDialog from "./SharedFolderDialog";
 import { accessSummary } from "./sharedFolders";
 import SMBSettingsDialog from "./SMBSettingsDialog";
@@ -894,6 +895,7 @@ const SharesPage = () => {
   );
   const { privileged } = useAuth();
   const { isEnabled: btrfsEnabled } = useCapability("btrfsAvailable");
+  const { status: sambaStatus } = useCapability("sambaServerAvailable");
   const foldersAllowed = privileged && btrfsEnabled;
 
   // Stable, as the table's expanded rows are rendered through it.
@@ -1085,6 +1087,7 @@ const SharesPage = () => {
       }}
     >
       <RoutedTabActions>{sharesActions}</RoutedTabActions>
+      {sambaStatus !== "unavailable" && <SELinuxNotice service="samba" />}
       {content}
 
       <AppMenu
