@@ -162,8 +162,11 @@ a trash for them:
   index keeps sizes for, where the folder's own details would count every
   entry below it. It answers `size`, `pending` as a folder's size does, and
   `partial` when the index holds nothing for a trash in use (an excluded
-  path, a network mount, a trash not indexed yet): `size` is then a lower
-  bound and the page says "at least". A trash made since the last scan, as
+  path, a network mount, a trash not indexed yet) or when a trash opens but
+  cannot be read (a failing disk): `size` is then a lower bound and the page
+  says "at least". Such a trash is left out with a Debug line rather than
+  failing the route, which every folder view asks for, so one bad disk does
+  not take the size away from the others. A trash made since the last scan, as
   by the first move into it, has rows in the index for its items and none
   for its own folders ([Indexer](./indexer.md#known-limits)): the route then
   asks the indexer to refresh the trash, as it does for a folder someone

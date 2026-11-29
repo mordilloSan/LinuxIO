@@ -128,12 +128,13 @@ func trashUsage(ctx context.Context, owner sessionOwner) (apischema.TrashUsageRe
 	if err != nil {
 		return apischema.TrashUsageResponse{}, err
 	}
-	inUse, err := services.TrashFilesInUse(ctx, u.home, u.uid)
+	inUse, unread, err := services.TrashFilesInUse(ctx, u.home, u.uid)
 	if err != nil {
 		return apischema.TrashUsageResponse{}, fmt.Errorf("find trashes: %w", err)
 	}
-	// Read before the indexer is asked: see indexerUpdatesInFlight.
-	usage := apischema.TrashUsageResponse{Pending: len(inUse) > 0 && indexerUpdatesInFlight()}
+	// Read before the indexer is asked: see indexerUpdatesInFlight. A trash
+	// that could not be read may hold items the size leaves out.
+	usage := apischema.TrashUsageResponse{Pending: len(inUse) > 0 && indexerUpdatesInFlight(), Partial: unread}
 	for _, files := range inUse {
 		trash := filepath.Dir(files)
 		size, pending, known, err := indexedTrashSize(ctx, trash, files)

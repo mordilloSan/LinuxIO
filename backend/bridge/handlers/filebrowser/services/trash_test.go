@@ -808,3 +808,27 @@ func TestTrashedFolderSizeDoesNotEnterABindMountAsRoot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, FolderSize{Size: sizeOnDisk(t, filepath.Join(photos, "a.jpg")), Files: 1, Folders: 1}, size, "the bind mount is a folder, not entered")
 }
+
+func TestTrashFilesInUseLeavesOutATrashThatCannotBeRead(t *testing.T) {
+	uid, gid := os.Geteuid(), os.Getegid()
+	// The index knows a folder by its real path.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	_, err = MoveToTrash(t.Context(), createTestFile(t, home, "kept.txt", []byte("data")), home, uid, gid, false)
+	require.NoError(t, err)
+
+	inUse, unread, err := TrashFilesInUse(t.Context(), home, uid)
+	require.NoError(t, err)
+	assert.Contains(t, inUse, filepath.Join(home, ".local/share/Trash/files"))
+	assert.False(t, unread)
+
+	// A disk that fails a read of the folder, as one with bad sectors does.
+	saved := readTrashNames
+	readTrashNames = func(*os.File) ([]string, error) { return nil, unix.EIO }
+	t.Cleanup(func() { readTrashNames = saved })
+
+	inUse, unread, err = TrashFilesInUse(t.Context(), home, uid)
+	require.NoError(t, err, "one unreadable trash must not fail the whole answer")
+	assert.Empty(t, inUse)
+	assert.True(t, unread, "what the trashes take is then a lower bound")
+}

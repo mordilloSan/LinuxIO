@@ -471,19 +471,26 @@ func ListTrash(ctx context.Context, home string, uid int) ([]TrashItem, error) {
 	return items, nil
 }
 
+// readTrashNames reads the first name in a trash's files folder, which says
+// whether the trash holds anything. A test makes it fail as a failing disk does.
+var readTrashNames = func(files *os.File) ([]string, error) { return files.Readdirnames(1) }
+
 // TrashFilesInUse returns the files folder of each of the user's trashes
 // that holds an item, by the real path of the handle it was reached through,
 // as ListTrash reaches it: a trash that cannot be opened safely is left out,
-// as its items are left out of the list. It is called for every folder the
-// file browser shows, so unlike the list it looks for trashes on local mounts
-// only (see localMountPoints).
-func TrashFilesInUse(ctx context.Context, home string, uid int) ([]string, error) {
+// as its items are left out of the list. A trash that opens but cannot be
+// read is left out too, and the second result says so: whether it holds
+// anything is not known, so what the trashes take is a lower bound, and one
+// failing disk does not take the size away from every folder view. It is
+// called for every folder the file browser shows, so unlike the list it looks
+// for trashes on local mounts only (see localMountPoints).
+func TrashFilesInUse(ctx context.Context, home string, uid int) ([]string, bool, error) {
 	if home == "" {
-		return nil, errors.New("home directory unknown")
+		return nil, false, errors.New("home directory unknown")
 	}
 	root, err := fsroot.Open()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer root.Close()
 	var points []string
@@ -493,9 +500,10 @@ func TrashFilesInUse(ctx context.Context, home string, uid int) ([]string, error
 
 	owner := Owner{UID: uint32(uid), Set: os.Geteuid() == 0}
 	var inUse []string
+	unread := false
 	for _, trash := range trashDirsOn(root, filepath.Clean(home), uid, points) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		files, info, err := openTrash(root, trash, home, owner, false)
 		if err != nil {
@@ -504,7 +512,7 @@ func TrashFilesInUse(ctx context.Context, home string, uid int) ([]string, error
 			}
 			continue
 		}
-		names, readErr := files.Readdirnames(1)
+		names, readErr := readTrashNames(files)
 		// The index knows a folder by its real path, which is the handle's.
 		realPath, linkErr := os.Readlink(procPath(files))
 		_ = files.Close()
@@ -512,16 +520,21 @@ func TrashFilesInUse(ctx context.Context, home string, uid int) ([]string, error
 			_ = info.Close()
 		}
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
-			return nil, fmt.Errorf("read trash %s: %w", trash, readErr)
+			slog.Debug("skipped a trash folder that cannot be read", "component", "filebrowser", "subsystem", "trash", "trash", trash, "error", readErr)
+			unread = true
+			continue
+		}
+		if len(names) == 0 {
+			continue
 		}
 		if linkErr != nil {
-			return nil, fmt.Errorf("resolve trash %s: %w", trash, linkErr)
+			slog.Debug("skipped a trash folder whose real path cannot be read", "component", "filebrowser", "subsystem", "trash", "trash", trash, "error", linkErr)
+			unread = true
+			continue
 		}
-		if len(names) > 0 {
-			inUse = append(inUse, realPath)
-		}
+		inUse = append(inUse, realPath)
 	}
-	return inUse, nil
+	return inUse, unread, nil
 }
 
 // listTrashItems appends what trash's files folder holds, as fstatat sees it
