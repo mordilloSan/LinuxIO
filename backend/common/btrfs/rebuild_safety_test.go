@@ -133,16 +133,50 @@ func (h *rebuildHost) nothingWritten(devices ...string) {
 // mounts made.
 func (h *rebuildHost) mountOffline(pool BtrfsOfflinePool) ([]string, error) {
 	h.t.Helper()
+	return h.mountOfflineAs(pool, true)
+}
+
+// mountOfflineAs mounts pool as the pool details do, degraded or not
+// (Mount degraded or Mount), and returns the mounts made.
+func (h *rebuildHost) mountOfflineAs(pool BtrfsOfflinePool, degraded bool) ([]string, error) {
+	h.t.Helper()
 	stubMemberSignatures(h.t, nil)
 	var mounted []string
+	h.stubKernelMount(&mounted)
+	err := MountOfflinePool(context.Background(), pool, h.t.TempDir(), nil, degraded)
+	return mounted, err
+}
+
+// stubKernelMount records each mount in mounted and refuses, as the kernel
+// does, one without degraded while the pool's replace runs or is suspended
+// and no device carrying the target's devid 0 was registered (EIO,
+// btrfs_init_dev_replace: "tgtdev (devid 0) is missing").
+func (h *rebuildHost) stubKernelMount(mounted *[]string) {
 	old := mountFS
 	mountFS = func(source, _, _ string, _ uintptr, data string) error {
-		mounted = append(mounted, source+" "+data)
+		state := h.replace.Load()
+		if (state == replaceStateStarted || state == replaceStateSuspended) && !strings.Contains(data, "degraded") && !h.targetRegistered() {
+			return unix.EIO
+		}
+		*mounted = append(*mounted, source+" "+data)
 		return nil
 	}
 	h.t.Cleanup(func() { mountFS = old })
-	err := MountOfflinePool(context.Background(), pool, h.t.TempDir(), nil, true)
-	return mounted, err
+}
+
+// targetRegistered reports whether a device carrying devid 0 was registered
+// with the kernel and not erased since.
+func (h *rebuildHost) targetRegistered() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range *h.control {
+		if device, ok := strings.CutPrefix(c, "scan "); ok {
+			if sb, ok := h.supers[device]; ok && sb.DevID == replaceTargetDevID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // targetSuper is the superblock of the pool's replace target at gen.
@@ -321,12 +355,7 @@ func (h *rebuildHost) bootCheck() ([]string, error) {
 	mnt := filepath.Join(h.t.TempDir(), "data")
 	h.write(FstabPath, "UUID="+dataUUID+" "+mnt+" btrfs defaults,nofail 0 0\n")
 	var mounted []string
-	oldMount := mountFS
-	mountFS = func(source, _, _ string, _ uintptr, data string) error {
-		mounted = append(mounted, source+" "+data)
-		return nil
-	}
-	h.t.Cleanup(func() { mountFS = oldMount })
+	h.stubKernelMount(&mounted)
 	err := MountDegradedPools(context.Background(), 0)
 	return mounted, err
 }

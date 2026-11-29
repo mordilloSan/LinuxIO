@@ -111,6 +111,14 @@ type poolState struct {
 	Rebuilt []rebuiltDisk `json:"rebuilt,omitempty"`
 	// NoAutoRebuild turns the rebuild onto a disk that returns off.
 	NoAutoRebuild bool `json:"noAutoRebuild,omitzero"`
+
+	// Replaces are the replaces from the pool details on record
+	// (replace_record.go), oldest first: one in flight, followed by its job,
+	// and those that ended with their new disk possibly still carrying the
+	// replace target's superblock, which LinuxIO's next mount erases. A
+	// later replace adds its own and drops none whose disk has not been
+	// seen clean.
+	Replaces []replaceRecord `json:"replaces,omitempty"`
 }
 
 // maxResyncAttempts bounds the resyncs the health run starts for one
@@ -374,13 +382,13 @@ func lackedOnLeg(pool BtrfsOfflinePool) string {
 
 // refusal says why the boot check leaves pool, held back by udev, unmounted,
 // or returns "": devices it cannot tell are the pool's disks (unclearDisks);
-// with an unverified rebuild on record, why its disks are not erased
-// (planUnverifiedErase), the pool being judged without those it erases;
-// for a pool missing disks, one of them showing on a leg, or
+// with an unverified rebuild or an unfinished replace on record, why their
+// disks are not erased (planUnverifiedErase), the pool being judged without
+// those it erases; for a pool missing disks, one of them showing on a leg, or
 // degradedMountBlocker's objection; for one held back only by a replace
 // target, a disk that missed writes. The health run asks too, so the
 // offline alert says the same either way. wayOut, for a refusal of the
-// rebuild's erase, says what a person can do about it. The signature read here claims
+// records' erase, says what a person can do about it. The signature read here claims
 // nothing; MountOfflinePool reads again, exclusively, before it registers.
 func refusal(pool BtrfsOfflinePool, state poolState) (reason, wayOut string) {
 	reason, err := unclearDisks(pool, peekSignature)
@@ -390,10 +398,10 @@ func refusal(pool BtrfsOfflinePool, state poolState) (reason, wayOut string) {
 	if reason != "" {
 		return reason, ""
 	}
-	if state.Rebuild != nil {
+	if len(state.recordsOnMount()) > 0 {
 		plan, err := planUnverifiedErase(pool, state)
 		if err != nil {
-			return fmt.Sprintf("the disks of its unverified rebuild could not be checked (%v)", err), ""
+			return fmt.Sprintf("the disks of its unverified replaces could not be checked (%v)", err), ""
 		}
 		if plan.reason != "" {
 			return plan.reason, plan.wayOut
@@ -517,7 +525,7 @@ func mountHeld(ctx context.Context, pools []fstabPool) error {
 	}
 	var errs []error
 	for _, p := range pools {
-		pool, ok, err := heldPoolToMount(ctx, p.pool, states[p.pool.UUID])
+		plan, ok, err := heldPoolToMount(ctx, p.pool, states[p.pool.UUID])
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -525,11 +533,13 @@ func mountHeld(ctx context.Context, pools []fstabPool) error {
 		if !ok {
 			continue
 		}
-		p.pool = pool
+		p.pool = plan.remaining
 		// A pool missing a disk mounts degraded even mid-replace: without
 		// degraded the kernel refuses a replace whose source is missing
-		// (dev-replace.c btrfs_init_dev_replace).
+		// (dev-replace.c btrfs_init_dev_replace), and so it does one whose
+		// target a record had LinuxIO erase or leave out (plan.degraded).
 		missing := missingDisks(p.pool)
+		degraded := missing > 0 || plan.degraded
 		var failed []string
 		open := false
 		for _, m := range p.mounts {
@@ -538,15 +548,18 @@ func mountHeld(ctx context.Context, pools []fstabPool) error {
 			if slices.ContainsFunc(failed, func(f string) bool { return strings.HasPrefix(m.mountpoint, f+"/") }) {
 				continue
 			}
-			if err := mountLine(ctx, p.pool, m, missing > 0, open); err != nil {
+			if err := mountLine(ctx, p.pool, m, degraded, open); err != nil {
 				failed = append(failed, m.mountpoint)
-				errs = append(errs, fmt.Errorf("mount btrfs pool %s at %s (degraded: %t): %w", p.pool.UUID, m.mountpoint, missing > 0, err))
+				errs = append(errs, fmt.Errorf("mount btrfs pool %s at %s (degraded: %t): %w", p.pool.UUID, m.mountpoint, degraded, err))
 				continue
 			}
 			open = true
-			if missing > 0 {
+			switch {
+			case missing > 0:
 				slog.Info("btrfs pool mounted degraded", "uuid", p.pool.UUID, "mountpoint", m.mountpoint, "missing", missing)
-			} else {
+			case degraded:
+				slog.Info("btrfs pool mounted degraded without its replace target", "uuid", p.pool.UUID, "mountpoint", m.mountpoint)
+			default:
 				slog.Info("btrfs pool mounted to continue a device replace", "uuid", p.pool.UUID, "mountpoint", m.mountpoint)
 			}
 		}
@@ -559,28 +572,30 @@ func mountHeld(ctx context.Context, pools []fstabPool) error {
 	return errors.Join(errs...)
 }
 
-// heldPoolToMount returns pool as the boot check mounts it, or false when it
-// leaves the pool unmounted and raises its offline alert with the reason
+// heldPoolToMount returns the plan the boot check mounts pool by, its
+// remaining pool and whether to mount it degraded, or false when it leaves
+// the pool unmounted and raises its offline alert with the reason
 // (refusal). Once the pool is judged mountable, the disks of an unverified
-// automatic rebuild go first, as planUnverifiedErase decides: mounted with
-// its target, the kernel would continue that replace past what a failed
-// target missed.
-func heldPoolToMount(ctx context.Context, pool BtrfsOfflinePool, state poolState) (BtrfsOfflinePool, bool, error) {
+// automatic rebuild, and the returned new disk of a replace from the pool
+// details that ended unfinished, go first, as planUnverifiedErase decides:
+// mounted with such a target, the kernel would continue that replace past
+// what a failed target missed, or refuse the mount.
+func heldPoolToMount(ctx context.Context, pool BtrfsOfflinePool, state poolState) (unverifiedErase, bool, error) {
 	// Judged before anything is erased: refusal plans the erase and judges
 	// the pool without the disks it would erase.
 	reason, wayOut := refusal(pool, state)
 	if reason == "" {
-		erased, plan, err := eraseUnverifiedTarget(ctx, pool)
+		_, plan, err := eraseUnverifiedTarget(ctx, pool)
 		if err != nil {
-			return pool, false, err
+			return plan, false, err
 		}
 		if reason, wayOut = plan.reason, plan.wayOut; reason == "" {
-			return erased, true, nil
+			return plan, true, nil
 		}
 	}
 	slog.Warn("btrfs pool left unmounted", "uuid", pool.UUID, "reason", reason)
 	raiseOfflineAlert(ctx, pool, reason, wayOut)
-	return pool, false, nil
+	return unverifiedErase{}, false, nil
 }
 
 // mountLine mounts pool as fstab line m says. The first line registers the

@@ -123,13 +123,6 @@ func (a *autoRig) health(label string) HealthActions {
 	return actions
 }
 
-func (a *autoRig) poolState() poolState {
-	a.t.Helper()
-	states, err := loadPoolStates()
-	a.must("pool state", err)
-	return states[a.uuid]
-}
-
 // rebuildStarts runs two health runs, the first of which must not start the
 // rebuild and the second must.
 func (a *autoRig) rebuildStarts(label string) {

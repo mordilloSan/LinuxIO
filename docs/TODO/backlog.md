@@ -42,28 +42,6 @@ btrfs-progs do, gets an independent review, and adds a root test on loop
 devices (`make test-btrfs-integration`, and `make vm-test-btrfs-integration`
 after a change that issues ioctls).
 
-- A replace from the pool details whose target disk drops out mid-copy
-  fails its check ([Btrfs](../btrfs.md#devices-and-profiles), Replace
-  device) but, unlike the automatic rebuild, leaves no record, so nothing
-  handles that disk when it comes back carrying the replace target's
-  superblock (devid 0). Since 7.1 the kernel has finished the replace onto
-  the missing disk, and while that disk is connected every later mount of
-  the pool fails with `EUCLEAN` ("replace without active item, run 'device
-  scan --forget' on the target device", `btrfs_init_dev_replace`), LinuxIO's
-  boot check and **Mount degraded** included; 7.0 instead takes the replace
-  up at the next mount past every extent, leaving the disk's stale copies in
-  the member. Both are shown by `TestBtrfsRebuildProofIntegration`
-  (`targetFailsMidReplace`) in the test VM, on 7.0 and on Fedora's 7.3.4.
-  Worse, since 7.1, when the disk being replaced is still present the finish
-  also takes it out of the pool and erases its superblocks
-  (`btrfs_dev_replace_finishing` scratches a writeable source), so a
-  two-disk raid1 is left with one copy; read in 7.3.4's source, not run.
-  LinuxIO cancels a replace as soon as its target disk goes, which keeps
-  the kernel from that finish. Still open, decided 2026-11-25: a replace
-  from the pool details keeps a record as the rebuild does, which
-  LinuxIO's next mount acts on, since after the cancel too the disk comes
-  back with the target's superblock and the mount is refused. **checked**
-
 - Since 7.1 a replace whose target disk drops out mid-copy leaves the
   kernel corrupting its own memory ([Btrfs](../btrfs.md#known-limits)): the
   finish onto the missing disk leaves one more disk on the pool's

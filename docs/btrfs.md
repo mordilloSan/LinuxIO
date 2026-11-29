@@ -636,12 +636,14 @@ cannot be found). So a mount LinuxIO makes (**Mount** and **Mount degraded**
 on the overview, `MountOfflinePool`, and the boot check, `MountDegradedPools`)
 of a pool with a record first erases the disk with the record's identity that
 carries the pool's superblock as the replace target (devid 0), mounts
-degraded when that leaves a member missing, and cancels the replace the
-kernel then suspends ("cannot continue dev_replace, tgtdev is missing") or
-continues. It decides that before it writes anything
-(`planUnverifiedErase`), and the boot check judges the pool, by the same
-plan, before anything is erased. The replace target holds no copy the pool
-needs, and is erased unless it is newer than every device that stays (a
+degraded, which the kernel needs without the target while the replace item
+says started, complete pool or not (see "A replace from the pool details"
+below), and cancels the replace the kernel then suspends ("cannot continue
+dev_replace, tgtdev is missing") or continues. It decides that before it
+writes anything (`planUnverifiedErase`), and the boot check judges the pool,
+by the same plan, before anything is erased. The rebuild's replace target,
+copied from the other mirrors, holds no copy the pool needs, and is erased
+unless it is newer than every device that stays (a
 replace target gets the pool's superblock at every commit,
 `btrfs_init_dev_replace_tgtdev` and `write_all_supers`, so its generation is
 the last commit that reached it, as a member's is); a stale disk among those
@@ -718,6 +720,153 @@ the disk pulled once while the later run follows and once before it starts;
 each ends whole by the same checks as the proof. `TestBtrfsResumeIntegration`
 (`replacePowerCut`, on loop devices) checks that the kernel links the target
 of a replace it continued at a mount, which the follow watches.
+
+**A replace from the pool details** keeps a record too (`replaces` in
+`btrfs-pools.json`, `replace_record.go`), since its new disk can go away
+mid-copy as the rebuild's can, and LinuxIO's cancel (above) does not blank a
+disk that is gone. The kernel ends a canceled or failed replace by destroying
+its target, which zeroes the magic of the target's superblocks
+(`btrfs_destroy_dev_replace_tgtdev`, `btrfs_scratch_superblocks` in
+`volumes.c`) and reaches nothing on a gone disk; a replace that finishes onto
+a missing disk (since 7.1) or installs a dead one (7.0) never writes the disk
+again; and a power loss, or a remount read-only, mid-copy leaves the target as
+it is, the replace suspended for the next mount. So the disk comes back
+carrying the replace target's superblock (devid 0, with the device UUID the
+kernel gave the target; seen in the test VM on 7.0 and 7.3.4 after LinuxIO's
+cancel), and what the next mount does depends on the replace item the last
+commit wrote. Where it says finished, or canceled, every mount of the pool
+fails with `EUCLEAN` while the kernel knows a device carrying devid 0
+("replace without active item, run 'device scan --forget' on the target
+device", `btrfs_init_dev_replace`), and the pool mounts once the kernel
+forgets that device: seen on 7.3.4 after a finish onto the missing disk; for
+canceled it rests on a reading of the source, not verified. Where it still
+says started, a read-write mount with the disk continues the replace onto it
+from the cursor that commit wrote, keeping what the disk holds below it (the
+32768 stale sectors above, 7.0, after a finish whose commit aborted), and a
+mount without the disk is refused unless it is degraded, complete pool or
+not: "cannot mount because device replace operation is ongoing and tgtdev
+(devid 0) is missing" (`EIO`; test VM, 7.0 and 7.3.4, a two-disk raid1 with
+both members present). After LinuxIO's cancel of a running replace the item
+still says started on both kernels: 7.0's cancel commit fails when the source
+is missing too ("2 errors while writing supers", the pool forced read-only),
+and otherwise, on 7.0 with the source present and on 7.3.4, the cancel's end
+had not reached the disk when the pool was unmounted right after (that
+`btrfs_dev_replace_finishing` sets the canceled state for a later commit,
+which such an unmount does not make, is from memory of the source, not
+verified). A read-only mount with the disk registered then loaded the replace
+as running at 15.7% (7.0 and 7.3.4, seen once each), and a read-write one
+continued it ("continuing dev_replace from `<missing disk>` (devid 2) to
+target /dev/vdd @15%", 7.3.4, seen once); on 7.3.4 the read-only mount's
+unmount suspended the replace with a kernel warning
+(`btrfs_dev_replace_suspend_for_unmount`), after which a replace onto that
+disk was refused (`EBUSY`) in that boot. A degraded mount without the disk
+suspends the replace ("cannot continue dev_replace, tgtdev is missing", which
+only an item that says started gives), and a cancel then ends it ("suspended
+dev_replace ... canceled") and commits: so erasing the target's superblock
+before the mount leaves a pool the kernel mounts degraded, with a replace the
+cancel ends (7.0 and 7.3.4, `targetFailsMidReplace`,
+`sourcePresentTargetGone`).
+
+The record is written before the replace starts: the member's devid, whether
+that member was missing (`avoided`, the copy then coming from the other disks;
+a member present but read around, as for a rebuild on record, is not, since
+the kernel still reads it for a chunk whose only copy is there), the new
+disk's identity as the rebuild records it and its
+node, the time and the kernel's last replace start time (`prior`). A new disk
+without a WWN or serial, one whose identity another connected disk shares, or
+one that is no whole disk, gets none. Once the replace runs, the record
+learns the device UUID the kernel gave the target (`DEV_INFO` of devid 0,
+which the target's own superblock carries) and the start time the kernel gave
+the replace, at the first progress report that can read them, about two
+seconds in; the resumed job learns them too if the first run had not. While
+the job follows the replace the record is in flight and nothing acts on it:
+after a power cut the new disk is healthy, the boot check mounts the pool with
+it, the kernel continues the replace and the job follows it (`ResumeReplace`).
+When the job is done with the replace, a replace the kernel still holds as
+running or suspended keeps its record in flight: a remount read-only mid-copy
+suspends it and ends the ioctl with success, and the check that follows says
+it did not finish (a plain unmount is refused while the ioctl holds the
+mount). Otherwise the record goes if the new disk cannot carry the target's
+superblock: verified in the pool, by the first run or by the resumed one;
+never written, since the kernel's last replace still started at `prior`; or
+connected, the one disk with its identity, and read without it, as a cancel
+taken while the disk was there leaves it. It stays, marked with why the
+replace ended, when the new disk went away (the cancel taken, or refused on a
+read-only pool), when the kernel finished the replace and the check after it
+failed, and when the replace ended otherwise with the disk not read clean. The
+failure of a replace whose new disk went away then ends, when its record
+learned the target, saying that LinuxIO keeps a record of that disk and, when
+it next mounts the pool with the disk connected, first erases the superblock
+the replace left on it, if the pool still holds the copy the replace was made
+from. The target is learned on a context of its own, so a job that is
+stopping still writes it, and its write waits at most a second for the
+state's lock, since it runs inside the replace's progress poll. A resumed job that finds the
+replace suspended for its missing disk, or cannot read the pool, leaves the
+record in flight, since the kernel may still go on with the replace.
+
+LinuxIO's own mounts act on a marked record that learned its target, by the
+rebuild's plan and checks (`planUnverifiedErase`, `eraseDisk`): before the
+mount they erase the pool's superblocks from a device carrying devid 0 with
+the record's target UUID whose identity is the record's disk, and only while
+the pool still holds the copy the target was made from (`lastCopyOn`): every
+member other than the replaced one among the pool's devices, none older than
+the target, and the replaced member among them too, no older, or missing when
+the replace started. Otherwise the target may be all that is
+left of that member (a `single`, `raid0` or `dup` chunk had its other copy on
+the member, and since 7.1 a finish onto a target that went away takes a
+member still present out of the pool and erases its superblocks): they erase
+nothing and refuse the mount, saying that the disk may hold the last copy of
+the member and, when the member is what is missing or older, to disconnect it
+to mount the pool without it, the disk left for a person to decide on, or,
+when other members are, to reconnect them. They also refuse where they cannot
+tell, as for the rebuild, but only when a device carries that target UUID:
+two connected disks with the record's identity, a device with it whose
+identity udev does not report, or one whose identity is not the record's disk
+(as behind a bridge that reports another serial), which the random UUID shows
+to be that replace's target all the same; a devid 0 device of another
+replace, as one started by hand onto the same disk, is no concern of the
+record. The mount is then degraded whenever such a record, or a marked one
+that never learned its target, is on file and no replace target is left among
+the devices,
+complete pool or not, since the kernel refuses it otherwise (above); a
+degraded mount of a complete pool opens no episode, since LinuxIO notes one
+only with a disk missing (`recordMount`), and the pool is not counted
+degraded, which is read from its devices. After the mount they cancel a
+replace the kernel suspended or continued when it is a marked record's, by
+the start time the kernel gave it, which the replace item keeps across mounts
+and a later replace, LinuxIO's or one by hand, does not share, and, when the
+kernel still names a target, by that target's device UUID; then they drop
+each marked record whose disk is connected and carries no superblock of its
+own target, as the erase leaves it, or as a later replace onto the disk does.
+For this record they never erase a device carrying the member's devid: a disk
+the kernel's finish installed is the pool's to take back, and that erase stays
+the rebuild's alone. A marked record whose disk is not connected erases
+nothing and stays for when the disk is back; the mount is degraded all the
+same and cancels the record's replace. A later replace adds its own record and
+drops none of another disk, so a record whose disk has not come back is kept
+however many replaces follow; a replace onto the same disk takes the place of
+its records once it ends, and while it is in flight a record marked for that
+disk is left alone. A record goes once its disk reads clean after LinuxIO's
+mount, erased by it or otherwise, or a replace has verified that disk into the
+pool (`noteReplaced`). The health run's rebuild decision never reads these
+records: nothing is resumed, restarted, alerted on or shown as a rebuild for
+them, and a rebuild's record and these can be on file together, as when a
+person replaces the disk a failed rebuild left untrusted; the offline alert of
+an unmounted pool that fstab mounts says what the boot check would refuse, by the
+same plan (`refusal`). `TestBtrfsRebuildProofIntegration` runs it in the test
+VM on both kernels. In `targetFailsMidReplace` member 2 drops out and comes
+back, a person replaces it onto that disk, erased first, and the disk is
+pulled mid-copy; LinuxIO cancels, keeps the record and says so, the disk comes
+back with the target's superblock and its UUID, and LinuxIO's mount, once
+through the boot check and once through **Mount degraded**, erases the disk,
+mounts the pool degraded, cancels the replace the kernel suspends, and drops
+the record; a replace onto the disk then makes the pool whole by the same
+checks as the rest of the proof. In `sourcePresentTargetGone` member 2 is
+present and replaced onto a third disk pulled mid-copy; with that disk back,
+a mount without it and without degraded is refused (`EIO`, above), and
+LinuxIO's boot check and **Mount** erase the disk and mount the complete pool
+degraded, which then ends whole with its old member and mounts again without
+degraded.
 
 A disk whose writes fail while it stays attached, as when its cable comes
 loose, or under a device-mapper or md device that stays when the disk under
@@ -982,8 +1131,9 @@ once it is fixed repairs what it missed.
   continue: LinuxIO's follow ends with the failure, and when the pool is
   made writable again by hand (`mount -o remount,rw`) the kernel may take
   the replace up onto the gone disk with nothing watching it. LinuxIO's own
-  next mount cancels a rebuild's replace on record; the health run that
-  finds such a replace on a pool still read-only fails each time until then.
+  next mount cancels a replace on record, the rebuild's or one from the pool
+  details; the health run that finds a rebuild's such replace on a pool still
+  read-only fails each time until then.
 - A pool unmounted by hand while its rebuild copies fails that rebuild, and
   when the pool is then mounted by systemd at boot, where the kernel takes
   the copy up and ends it, the record still says failed: LinuxIO did not
@@ -1013,7 +1163,49 @@ once it is fixed repairs what it missed.
   person replaces it.
 - While an unverified rebuild is on record, a device of the pool carrying the
   replace target's devid or the member's that udev has not reported keeps
-  LinuxIO's mount of the pool from going ahead.
+  LinuxIO's mount of the pool from going ahead, and so does one carrying the
+  replace target's devid with the target UUID of a replace from the pool
+  details that ended unfinished.
+- A replace from the pool details onto a disk without a WWN or serial, onto
+  one whose identity another connected disk shares, or onto anything but a
+  whole disk, keeps no record: when that disk comes back carrying the replace
+  target's superblock, mounts of the pool are refused (`EUCLEAN`) or continue
+  the replace onto it, as above, until it is disconnected.
+- A record that never learned its target's device UUID (its disk went within
+  the first progress report, about two seconds, or the write failed) erases
+  nothing and cancels nothing. With its disk connected, the boot check leaves
+  a complete pool unmounted (the target missed writes) and **Mount** lets the
+  kernel continue the replace onto the disk, or is refused (`EUCLEAN`); with
+  the disk disconnected, the pool mounts degraded and the replace the kernel
+  suspends stays until a person cancels it.
+- While a rebuild's record or a marked replace record is on file, every
+  LinuxIO mount of the pool with no replace target among its devices is made
+  degraded, also when no replace is pending any more.
+- A complete pool booted without its returned disk is not held back by udev:
+  systemd mounts it without `degraded`, the kernel refuses it while the
+  replace item says started, and it waits for a person's **Mount** from the
+  Disks page, which mounts it degraded.
+- Only LinuxIO's own mounts erase a returned target: a pool the initramfs,
+  systemd or a person mounts first with the disk connected is refused
+  (`EUCLEAN`) or has the kernel continue the replace onto the disk, and the
+  record waits for LinuxIO's next mount. The erase zeroes the superblocks'
+  magic and nothing else: what the replace copied stays on the disk.
+- A record of a replace from the pool details stays in flight, and nothing
+  acts on it, when the job that follows the replace ends without settling it:
+  the job host crashed, which no boot resumes; the pool was remounted
+  read-only mid-copy, which suspends the replace and ends the job; the
+  resumed job found the replace suspended for a new disk that died with the
+  host, or the pool not mounted; or a person canceled the resumed job and the follow after the
+  cancel did not see the replace end within its 30 seconds. LinuxIO's later
+  mount then lets the kernel continue that replace onto the disk when it is
+  back, as without a record, and leaves an earlier record of the same disk
+  alone too.
+- A returned target that may hold the last copy of its member keeps LinuxIO's
+  mount of the pool from going ahead until a person disconnects it; LinuxIO
+  offers nothing to recover from it.
+- Two disks back at once that each carry a replace target's superblock of the
+  pool are refused as two devices carrying one disk; connected one at a time,
+  each is erased by the next LinuxIO mount.
 - The record tells a rebuild watched to its end from one the kernel
   continued at a mount by its boot: a pool unmounted and mounted again by
   hand in the boot a rebuild started in, after its runner died, has the
@@ -1601,7 +1793,7 @@ primary superblock at 64 KiB.
 |---|---|
 | Add device | Free devices only (see [Which disks a pool may take](#which-disks-a-pool-may-take)). **Force** erases an old filesystem, never a disk of another pool, md array or volume group. |
 | Remove device | Refused below the minimum device count of the current profiles, and refused when the current profiles cannot be determined or have no minimum LinuxIO knows (`raid5`, `raid6`). |
-| Replace device | Replaces one member with a free, blank device, or with the pool's own [hot spare](#hot-spare). A missing member, one that dropped out included, is copied from the other mirrors (`cont_reading_from_srcdev_mode` AVOID), and so is one whose disk an automatic rebuild left unverified (a rebuild of that device on record), which may hold stale copies no checksum finds; a present one is read first, as `btrfs replace start` does. The result is checked as the automatic rebuild's is: finished, the new disk in use and held by the pool, the pool writable ([Missing disks](#missing-disks)); a replace the kernel reports done that fails this check fails the job. A bigger replacement disk is grown into automatically. |
+| Replace device | Replaces one member with a free, blank device, or with the pool's own [hot spare](#hot-spare). A missing member, one that dropped out included, is copied from the other mirrors (`cont_reading_from_srcdev_mode` AVOID), and so is one whose disk an automatic rebuild left unverified (a rebuild of that device on record), which may hold stale copies no checksum finds; a present one is read first, as `btrfs replace start` does. The result is checked as the automatic rebuild's is: finished, the new disk in use and held by the pool, the pool writable ([Missing disks](#missing-disks)); a replace the kernel reports done that fails this check fails the job. A bigger replacement disk is grown into automatically. The replace is recorded before it starts; when its new disk goes away mid-copy the record stays, the failure says so, and LinuxIO's next mount of the pool erases the superblock the replace left on that disk once it is back, while the pool still holds the copy the replace was made from ([Missing disks](#missing-disks), "A replace from the pool details"). |
 | Hot spare | Sets, changes the delay of, or removes the pool's hot spare (see [Hot spare](#hot-spare)). |
 | Grow | Resizes a device to its whole disk when the filesystem uses less of it, for example after a replace done by hand. |
 | Rename | Sets the filesystem label from the pool page's menu. |
@@ -1836,7 +2028,7 @@ it again. There is no manual resume.
 |---|---|---|
 | Balance | Paused; the kernel keeps the item and continues it when the pool is mounted read-write | Follows the kernel's balance; resumes it if still paused; counts it finished if it is gone after a pause; runs it again (`soft` when converting) if it is gone and was never paused |
 | Scrub | Stopped, each device's position stored in the checkpoint; the scrub record keeps its progress too | Continues from the progress the job saved in the scrub record, after a power loss too (see [Scrub progress](#scrub-progress)); without the job's own record from each device's stored position, or from the start when none was read. The counters add up. Errors in the dev extent where each device stopped count twice |
-| Replace | Cancelled with the job's context; the source is kept | Follows the replace the kernel continued at mount, and refuses one the kernel says copies from another device. Cancels it, and fails, when its new disk goes away or is gone already ([Missing disks](#missing-disks)). A finished replace counts only if it began after the job did and the new disk passes the check after a replace; otherwise start it again. A suspended one needs the pool remounted |
+| Replace | Cancelled with the job's context; the source is kept | Follows the replace the kernel continued at mount, and refuses one the kernel says copies from another device. Cancels it, and fails, when its new disk goes away or is gone already ([Missing disks](#missing-disks)). A finished replace counts only if it began after the job did and the new disk passes the check after a replace; otherwise start it again. A suspended one needs the pool remounted. The record the first run wrote is settled as that run would settle it |
 | Remove | Cancelled as above; moved data stays moved | Issues the removal again, with its percentage counting what is left; refuses a degraded pool |
 
 A stop pauses a balance every time, so a paused balance holds the pool's

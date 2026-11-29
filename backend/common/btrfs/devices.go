@@ -339,6 +339,11 @@ func waitOp(ctx context.Context, done <-chan error, cancel func() (taken bool), 
 // rebuild of that device left in its slot unverified, which is what its
 // alert says to replace: it may hold stale copies no checksum finds, and a
 // copy read from it first would carry them onto the new disk.
+//
+// The replace is recorded before it starts (recordReplace), learns its
+// target once it runs (learnTarget), and a replace that fails settles its
+// record (endReplace): one whose new disk went away keeps it, marked, and
+// its failure says what LinuxIO's next mount of the pool does with that disk.
 func Replace(ctx context.Context, uuid string, id int, newDevice string, report func(float64)) error {
 	fs, err := FindFilesystem(ctx, uuid)
 	if err != nil {
@@ -357,7 +362,24 @@ func Replace(ctx context.Context, uuid string, id int, newDevice string, report 
 		rec := states[uuid].Rebuild
 		avoid = rec != nil && rec.ID == uint64(id)
 	}
-	return replaceDevice(ctx, fs, id, newDevice, avoid, report)
+	rec, recorded, err := recordReplace(ctx, fs, fs.Devices[i], newDevice, fs.Devices[i].Missing)
+	if err != nil {
+		return err
+	}
+	if recorded {
+		report = rec.learningReport(ctx, uuid, fs.Mountpoints[0].Mountpoint, report)
+	}
+	err = replaceDevice(ctx, fs, id, newDevice, avoid, report)
+	if err != nil && recorded && endReplace(ctx, uuid, rec, err) && errors.Is(err, ErrReplaceTargetGone) {
+		err = clearedAtNextMount(err)
+	}
+	return err
+}
+
+// clearedAtNextMount adds to err, the failure of a replace whose new disk
+// went away and whose record stays marked, what LinuxIO does with that disk.
+func clearedAtNextMount(err error) error {
+	return fmt.Errorf("%w; LinuxIO keeps a record of that disk: when it next mounts the pool with the disk connected, it first erases the superblock the replace left on it, if the pool still holds the copy the replace was made from", err)
 }
 
 // replaceDevice is Replace on fs, reading the source only when no other copy
@@ -641,11 +663,16 @@ var poolReadOnly = func(mnt string) (bool, error) {
 
 // ReplaceResult returns the refreshed filesystem once a replace ended,
 // checking that newDevice took the slot and works (verifyReplaced), and then
-// records the new disk for its devid (noteReplaced).
+// records the new disk for its devid (noteReplaced). The record Replace
+// wrote is settled by the check (endReplace): cleared once the disk is
+// verified, kept marked when the kernel's finish is not.
 func ReplaceResult(ctx context.Context, uuid string, id int, newDevice string) (BtrfsFilesystem, error) {
 	fs, err := verifyReplaced(ctx, uuid, id, newDevice)
 	if err == nil {
 		noteReplaced(ctx, uuid, id, newDevice)
+	}
+	if rec, ok := inFlightReplace(uuid, id, func(r replaceRecord) bool { return r.Device == newDevice }); ok {
+		endReplace(ctx, uuid, rec, err)
 	}
 	return fs, err
 }
@@ -816,8 +843,27 @@ func checkReplaceSource(mnt, uuid string, id int) error {
 // on, and the caller decides whether to cancel it, unless the follow had
 // sent its cancel for a gone disk in the poll before, which the kernel then
 // carries out all the same.
+//
+// The record the job's first run wrote (Replace) learns its target while
+// the follow runs, if the first run had not, and is settled as there
+// (endReplace) once the replace is over: verified, canceled for a gone disk,
+// finished unverified, or lost. It stays in flight while the replace may
+// still go on: when ctx ends, the kernel suspended it, or its state could
+// not be read.
 func ResumeReplace(ctx context.Context, uuid string, id int, since time.Time, report func(float64)) error {
-	return resumeReplace(ctx, uuid, id, since, report, true)
+	rec, ok := inFlightReplace(uuid, id, func(r replaceRecord) bool { return r.Started >= since.Unix() })
+	if mnt, err := mountpointFor(ctx, uuid); ok && err == nil {
+		report = rec.learningReport(ctx, uuid, mnt, report)
+	}
+	err := resumeReplace(ctx, uuid, id, since, report, true)
+	over := err == nil || errors.Is(err, ErrReplaceTargetGone) || errors.Is(err, ErrReplaceUnverified) || errors.Is(err, errReplaceLost)
+	if !ok || !over || ctx.Err() != nil {
+		return err
+	}
+	if endReplace(ctx, uuid, rec, err) && errors.Is(err, ErrReplaceTargetGone) {
+		err = clearedAtNextMount(err)
+	}
+	return err
 }
 
 // resumeReplace is ResumeReplace; note records the new disk for its devid
@@ -879,8 +925,12 @@ func resumeReplace(ctx context.Context, uuid string, id int, since time.Time, re
 	case state == replaceStateSuspended:
 		return fmt.Errorf("the kernel suspended the replace of device %d; remount the pool to continue it", id)
 	}
-	return fmt.Errorf("the replace of device %d did not survive the interruption; start it again", id)
+	return fmt.Errorf("the replace of device %d %w", id, errReplaceLost)
 }
+
+// errReplaceLost is a replace a follow found ended without it: canceled,
+// never started, or finished before the job.
+var errReplaceLost = errors.New("did not survive the interruption; start it again")
 
 // CancelReplace cancels the running replace of device id of filesystem uuid;
 // the kernel destroys the target and keeps the source. A replace of another
