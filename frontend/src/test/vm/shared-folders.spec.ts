@@ -8,7 +8,6 @@ import {
   POOL_MOUNT,
   signIn,
   signOutIfSignedIn,
-  vmDistro,
   vmSsh,
 } from "./vm";
 
@@ -29,10 +28,6 @@ const PASSWORD = "Sf-e2e-Pass1";
 const SHARE = "SfMedia";
 const FOLDER = `${POOL_MOUNT}/${SHARE}`;
 const SNAPSHOTS = `${POOL_MOUNT}/linuxio-snapshots/${SHARE}`;
-
-// A Fedora host with SELinux enforcing needs the folder labelled for Samba,
-// which LinuxIO does not do yet (docs/TODO/backlog.md).
-test.skip(vmDistro === "fedora", "Samba on SELinux is not set up by LinuxIO");
 
 /** Runs a mutation of the signed-in bridge and expects it to succeed. */
 async function mutate(page: Page, route: string, request: unknown) {
