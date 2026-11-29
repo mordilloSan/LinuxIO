@@ -8,7 +8,7 @@ import {
   useRef,
 } from "react";
 
-import { decodeString, encodeString, type Stream } from "@/api";
+import { encodeString, type Stream } from "@/api";
 import { copyToClipboard } from "@/utils/clipboard";
 
 type TerminalOptions = NonNullable<ConstructorParameters<typeof Terminal>[0]>;
@@ -20,7 +20,6 @@ interface UseXtermStreamTerminalOptions {
   enabled: boolean;
   focusDelayMs?: number;
   foreground: string;
-  onKeyDown?: (event: KeyboardEvent, terminal: Terminal) => boolean | void;
   onReady?: (terminal: Terminal) => ReadyCleanup;
   readyMode?: ReadyMode;
   sessionKey?: number | string;
@@ -30,8 +29,6 @@ interface UseXtermStreamTerminalOptions {
 
 interface UseXtermStreamTerminalResult {
   containerRef: RefObject<HTMLDivElement | null>;
-  fitAddonRef: RefObject<FitAddon | null>;
-  fitAndResize: () => void;
   terminalRef: RefObject<Terminal | null>;
   writeData: (data: Uint8Array) => void;
 }
@@ -51,7 +48,6 @@ export function useXtermStreamTerminal({
   enabled,
   focusDelayMs = 0,
   foreground,
-  onKeyDown,
   onReady,
   readyMode = "animationFrame",
   sessionKey,
@@ -62,24 +58,11 @@ export function useXtermStreamTerminal({
   const fitAddonRef = useRef<FitAddon | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
 
-  const fitAndResize = useCallback(() => {
-    fitAddonRef.current?.fit();
-    if (terminalRef.current && streamRef.current) {
-      streamRef.current.resize(
-        terminalRef.current.cols,
-        terminalRef.current.rows,
-      );
-    }
-  }, [streamRef]);
-
+  // The bytes as they came: xterm decodes UTF-8 across writes, so a character
+  // cut in two by a frame boundary still arrives whole. It also follows the
+  // output only while the view is at the bottom, so scrollback stays readable.
   const writeData = useCallback((data: Uint8Array) => {
-    const terminal = terminalRef.current;
-    if (!terminal) return;
-
-    const text = decodeString(data);
-    terminal.write(text, () => {
-      terminalRef.current?.scrollToBottom();
-    });
+    terminalRef.current?.write(data);
   }, []);
 
   const getTerminalOptions = useEffectEvent((): TerminalOptions => {
@@ -103,9 +86,6 @@ export function useXtermStreamTerminal({
 
   const handleKeyDown = useEffectEvent(
     (event: KeyboardEvent, terminal: Terminal) => {
-      const hostResult = onKeyDown?.(event, terminal);
-      if (hostResult === false) return false;
-
       if (isCopyShortcut(event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -128,8 +108,8 @@ export function useXtermStreamTerminal({
 
     terminal.options.fontSize = fontSize;
     terminal.refresh(0, terminal.rows - 1);
-    fitAndResize();
-  }, [fitAndResize, terminalOptions?.fontSize]);
+    fitAddonRef.current?.fit();
+  }, [terminalOptions?.fontSize]);
 
   useEffect(() => {
     const terminal = terminalRef.current;
@@ -169,6 +149,11 @@ export function useXtermStreamTerminal({
     const inputDisposable = terminal.onData((data) => {
       handleInput(data);
     });
+    // Only a grid that changed reaches the shell: a container that settles
+    // over several frames would otherwise send it a signal for each one.
+    const resizeDisposable = terminal.onResize(({ cols, rows }) => {
+      streamRef.current?.resize(cols, rows);
+    });
 
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
@@ -178,7 +163,7 @@ export function useXtermStreamTerminal({
     // Refit whenever the container itself changes size (dialog transitions,
     // sidebar toggles, font loads), not only on window resize.
     const resizeObserver = new ResizeObserver(() => {
-      fitAndResize();
+      fitAddon.fit();
     });
     resizeObserver.observe(containerRef.current);
 
@@ -191,12 +176,11 @@ export function useXtermStreamTerminal({
     const runReady = () => {
       if (disposed) return;
 
-      fitAndResize();
+      fitAddon.fit();
       const cleanup = handleReady(terminal);
       if (typeof cleanup === "function") {
         readyCleanup = cleanup;
       }
-      fitAndResize();
 
       if (focusDelayMs > 0) {
         focusTimeoutId = window.setTimeout(focusTerminal, focusDelayMs);
@@ -224,6 +208,7 @@ export function useXtermStreamTerminal({
       }
 
       inputDisposable.dispose();
+      resizeDisposable.dispose();
       readyCleanup?.();
       resizeObserver.disconnect();
       terminal.dispose();
@@ -238,12 +223,10 @@ export function useXtermStreamTerminal({
     // `sessionKey` is intentionally trigger-only: callers use it to tear down
     // and recreate the terminal when the backing shell/session changes.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [enabled, fitAndResize, focusDelayMs, readyMode, sessionKey]);
+  }, [enabled, focusDelayMs, readyMode, sessionKey, streamRef]);
 
   return {
     containerRef,
-    fitAddonRef,
-    fitAndResize,
     terminalRef,
     writeData,
   };

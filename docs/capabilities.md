@@ -490,7 +490,8 @@ chosen type; the `btrfs` capability above covers `mkfs.btrfs`.
 The `node` capability resolves `npx` on the PATH the session user's
 interactive login shell reports, through `DetectAsUser` rather than `Detect`,
 because version managers such as nvm install under the home directory, add
-themselves in `~/.bashrc`, and never appear on the bridge's `PATH`. Installing
+themselves in `~/.bashrc` (or `~/.zshrc`: the shell asked is the user's own,
+see [Terminal](./terminal.md)), and never appear on the bridge's `PATH`. Installing
 it from the UI runs the pinned nvm install script and then
 `nvm install --lts && nvm alias default 'lts/*'` as the session user, never
 as root, so Node.js lands in that user's `~/.nvm` and nvm adds itself to their

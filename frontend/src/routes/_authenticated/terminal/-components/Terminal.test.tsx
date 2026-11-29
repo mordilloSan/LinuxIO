@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
     resize: vi.fn(),
     write: vi.fn(),
     onData: null as ((data: Uint8Array) => void) | null,
+    onClose: null as (() => void) | null,
     status: "open",
   });
   return {
@@ -379,5 +380,63 @@ describe("Terminal command from the Assistant in another tab", () => {
     render(<Terminal />).unmount();
     expect(mocks.fromOtherTab).not.toBeNull();
     expect(mocks.stopListening).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Terminal shell lifetime", () => {
+  it("says so when the shell ends", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />);
+      act(() => mocks.existing.onClose?.());
+      expect(write).toHaveBeenCalledWith(
+        expect.stringContaining("The shell has ended"),
+      );
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("types into a shell that Reset started as into the first", () => {
+    vi.useFakeTimers();
+    try {
+      const { getByRole } = render(<Terminal />);
+      const fresh = mocks.fakeStream();
+      mocks.openTerminalStream.mockImplementation(() => fresh);
+      act(() => getByRole("button", { name: "Reset terminal" }).click());
+      expect(mocks.existing.close).toHaveBeenCalledTimes(1);
+
+      // A program has the new shell's terminal when the command comes.
+      act(() => mocks.pasteMode(true));
+      act(() => mocks.pasteMode(false));
+      act(() => mocks.fromOtherTab?.("uptime"));
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(mocks.terminal.input).not.toHaveBeenCalled();
+
+      act(() => mocks.pasteMode(true));
+      act(() => fresh.onData?.(new Uint8Array([36])));
+      expect(mocks.terminal.input).toHaveBeenCalledWith("uptime");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not take what the shell before a Reset did for the new shell's", () => {
+    vi.useFakeTimers();
+    try {
+      // Left at a prompt that takes pastes, then found again.
+      const first = render(<Terminal />);
+      act(() => mocks.pasteMode(true));
+      first.unmount();
+      mocks.terminal.modes.bracketedPasteMode = false;
+      const { getByRole } = render(<Terminal />);
+
+      act(() => getByRole("button", { name: "Reset terminal" }).click());
+      // The new shell has shown no prompt yet.
+      act(() => mocks.fromOtherTab?.("uptime"));
+      expect(mocks.terminal.input).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

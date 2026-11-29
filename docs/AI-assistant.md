@@ -18,10 +18,11 @@ session user (privilege drop mirrors the terminal) and relays its stdio to the
 yamux stream. The bridge never parses ACP.
 
 The bridge first asks the user's interactive login shell for its PATH
-(`bash -i -l -c 'printf %s "$PATH"'`, run as that user with stdin and stderr
-detached), then runs the agent's installed executable directly on that PATH.
-Interactive matters: `~/.bashrc` returns early for non-interactive shells,
-and that is where nvm, fnm and volta add themselves. Executing the agent
+(`<shell> -i -l -c` printing `$PATH` on a marked line, run as that user with
+stdin and stderr detached; the shell is the user's own when it is bash or zsh,
+otherwise bash, see [Terminal](./terminal.md)), then runs the agent's installed executable
+directly on that PATH. Interactive matters: `~/.bashrc` returns early for
+non-interactive shells, and that is where nvm, fnm and volta add themselves. Executing the agent
 directly, rather than through `bash -i`, keeps bash's "no job control"
 warnings out of the agent's stderr. Arguments are passed as an argv array and
 never interpolated into a script. `NO_BROWSER` is not set on the ACP process.

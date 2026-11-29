@@ -180,6 +180,12 @@ const TerminalXTerm = () => {
     ? null
     : typedCommandFromState(locationState.terminalCommand);
   const pendingCommand = useRef<string | null>(null);
+  // What the shell's stream is opened with, kept for Reset: the shell it
+  // starts is typed into and announced like the first one.
+  const shellHandlers = useRef<{
+    onClose: () => void;
+    onData: (data: Uint8Array) => void;
+  } | null>(null);
   // The shell PTY persists server-side across page visits: never close it on
   // unmount, only detach the handlers (reattach happens via getStream). A login
   // PTY is separate and ends when the user leaves the page.
@@ -246,6 +252,11 @@ const TerminalXTerm = () => {
           pasteModeSet,
         ),
       ];
+      // What was known is known of the shell that was found again, not of
+      // one Reset started after it.
+      const takesPastesNow = () =>
+        (pasteKnown && streamRef.current === existing) ||
+        terminal.modes.bracketedPasteMode;
       // A command from another tab arrives with nobody looking at this one.
       // Typed into a program in the foreground it would be that program's
       // keystrokes, so where the shell shows when it is at its prompt, the
@@ -265,7 +276,7 @@ const TerminalXTerm = () => {
       const typePending = (settled = atPrompt()) => {
         const pending = pendingCommand.current;
         if (pending === null) return;
-        const takesPastes = pasteKnown || terminal.modes.bracketedPasteMode;
+        const takesPastes = takesPastesNow();
         const stream = streamRef.current;
         const waitsForPrompt =
           fromOtherTab && stream !== null && shellsWithPasteMode.has(stream);
@@ -278,6 +289,22 @@ const TerminalXTerm = () => {
         terminal.focus();
       };
 
+      const handlers = {
+        onData: (data: Uint8Array) => {
+          writeData(data);
+          // After xterm has parsed the output, which may be the prompt that
+          // turns bracketed paste on.
+          if (pendingCommand.current !== null)
+            terminal.write("", () => typePending());
+        },
+        onClose: () =>
+          terminal.write(
+            login
+              ? "\r\n[login command finished — go back to the Assistant page]\r\n"
+              : "\r\n[The shell has ended. Reset terminal starts a new one.]\r\n",
+          ),
+      };
+      shellHandlers.current = login ? null : handlers;
       // Reattach to the persistent PTY stream when one exists (page revisit),
       // otherwise open a fresh one. A login runs beside the shell, never in it.
       const opened = openStream({
@@ -285,19 +312,7 @@ const TerminalXTerm = () => {
           login
             ? openTerminalLoginStream(terminal.cols, terminal.rows, login)
             : (existing ?? startShell(terminal.cols, terminal.rows)),
-        onData: (data) => {
-          writeData(data);
-          // After xterm has parsed the output, which may be the prompt that
-          // turns bracketed paste on.
-          if (pendingCommand.current !== null)
-            terminal.write("", () => typePending());
-        },
-        onClose: login
-          ? () =>
-              terminal.write(
-                "\r\n[login command finished — go back to the Assistant page]\r\n",
-              )
-          : undefined,
+        ...handlers,
       });
       let notice: number | undefined;
       const take = (taken: string, otherTab = false) => {
@@ -344,10 +359,11 @@ const TerminalXTerm = () => {
         window.clearTimeout(notice);
         stopListening?.();
         for (const hook of pasteModeHooks) hook.dispose();
+        shellHandlers.current = null;
         // The shell persists for reconnection; only a login PTY is closed.
         if (login) closeStream();
         else {
-          shellTakesPastes = pasteKnown || terminal.modes.bracketedPasteMode;
+          shellTakesPastes = takesPastesNow();
           detachStream();
         }
       };
@@ -364,7 +380,6 @@ const TerminalXTerm = () => {
     handleCopy,
     handlePaste,
   } = useTerminalContextMenu({
-    streamRef,
     terminalRef: xterm,
   });
 
@@ -384,6 +399,7 @@ const TerminalXTerm = () => {
     openStream({
       open: () => startShell(terminal.cols, terminal.rows),
       onData: writeData,
+      ...shellHandlers.current,
     });
 
     terminal.focus();

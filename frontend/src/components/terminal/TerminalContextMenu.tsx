@@ -31,7 +31,12 @@ function TerminalContextMenu({
       <AppMenuItem endAdornment="Ctrl+Shift+C" onClick={onCopy}>
         Copy
       </AppMenuItem>
-      <AppMenuItem endAdornment="Ctrl+Shift+V" onClick={onPaste}>
+      {/* A page served without TLS has no clipboard to read. */}
+      <AppMenuItem
+        disabled={!navigator.clipboard?.readText}
+        endAdornment="Ctrl+Shift+V"
+        onClick={onPaste}
+      >
         Paste
       </AppMenuItem>
     </AppMenu>

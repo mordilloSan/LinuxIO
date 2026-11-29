@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 
-import { encodeString, type Stream } from "@/api";
 import { copyToClipboard } from "@/utils/clipboard";
 
 export interface TerminalContextMenuPosition {
@@ -17,7 +16,6 @@ export interface TerminalContextMenuPosition {
 }
 
 interface UseTerminalContextMenuOptions {
-  streamRef: RefObject<Stream | null>;
   terminalRef: RefObject<Terminal | null>;
 }
 
@@ -30,7 +28,6 @@ interface UseTerminalContextMenuResult {
 }
 
 export function useTerminalContextMenu({
-  streamRef,
   terminalRef,
 }: UseTerminalContextMenuOptions): UseTerminalContextMenuResult {
   const [contextMenu, setContextMenu] =
@@ -79,12 +76,14 @@ export function useTerminalContextMenu({
   const handlePaste = useCallback(async () => {
     try {
       const text = await navigator.clipboard.readText();
-      streamRef.current?.write(encodeString(text));
+      // Through xterm, like a keyboard paste: it marks the text as a paste
+      // for a shell that asked for that, which then does not run its lines.
+      terminalRef.current?.paste(text);
     } catch {
       // Clipboard read denied or unavailable; ignore.
     }
     handleCloseContextMenu();
-  }, [handleCloseContextMenu, streamRef]);
+  }, [handleCloseContextMenu, terminalRef]);
 
   useEffect(() => {
     const handleBlur = () => {

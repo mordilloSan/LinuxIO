@@ -2,26 +2,8 @@ import type { Terminal } from "@xterm/xterm";
 import type { MouseEvent } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { Stream } from "@/api";
-import { decodeString } from "@/api";
 import { useTerminalContextMenu } from "@/hooks/useTerminalContextMenu";
 import { act, renderHook } from "@/test/render";
-
-function createStream(): Stream {
-  return {
-    abort: vi.fn(),
-    close: vi.fn(),
-    id: 1,
-    onClose: null,
-    onData: null,
-    onProgress: null,
-    onResult: null,
-    resize: vi.fn(),
-    status: "open",
-    type: "terminal.open",
-    write: vi.fn(),
-  };
-}
 
 function contextMenuEvent(x = 10, y = 20) {
   return {
@@ -35,11 +17,9 @@ function contextMenuEvent(x = 10, y = 20) {
 describe("useTerminalContextMenu", () => {
   it("opens and closes the context menu", () => {
     vi.useFakeTimers();
-    const stream = createStream();
     const terminal = { getSelection: vi.fn() } as unknown as Terminal;
     const { result } = renderHook(() =>
       useTerminalContextMenu({
-        streamRef: { current: stream },
         terminalRef: { current: terminal },
       }),
     );
@@ -69,7 +49,6 @@ describe("useTerminalContextMenu", () => {
     } as unknown as Terminal;
     const { result } = renderHook(() =>
       useTerminalContextMenu({
-        streamRef: { current: createStream() },
         terminalRef: { current: terminal },
       }),
     );
@@ -79,7 +58,7 @@ describe("useTerminalContextMenu", () => {
     expect(writeText).toHaveBeenCalledWith("selected");
   });
 
-  it("pastes clipboard text into the stream", async () => {
+  it("pastes clipboard text through the terminal", async () => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
@@ -87,11 +66,10 @@ describe("useTerminalContextMenu", () => {
         writeText: vi.fn(),
       },
     });
-    const stream = createStream();
+    const terminal = { paste: vi.fn() } as unknown as Terminal;
     const { result } = renderHook(() =>
       useTerminalContextMenu({
-        streamRef: { current: stream },
-        terminalRef: { current: null },
+        terminalRef: { current: terminal },
       }),
     );
 
@@ -99,10 +77,8 @@ describe("useTerminalContextMenu", () => {
       await result.current.handlePaste();
     });
 
-    expect(stream.write).toHaveBeenCalledTimes(1);
-    expect(decodeString(vi.mocked(stream.write).mock.calls[0][0])).toBe(
-      "paste me",
-    );
+    // xterm's own paste, which brackets it for a shell that takes pastes.
+    expect(terminal.paste).toHaveBeenCalledExactlyOnceWith("paste me");
   });
 
   it("ignores denied clipboard reads", async () => {
@@ -113,11 +89,10 @@ describe("useTerminalContextMenu", () => {
         writeText: vi.fn(),
       },
     });
-    const stream = createStream();
+    const terminal = { paste: vi.fn() } as unknown as Terminal;
     const { result } = renderHook(() =>
       useTerminalContextMenu({
-        streamRef: { current: stream },
-        terminalRef: { current: null },
+        terminalRef: { current: terminal },
       }),
     );
 
@@ -125,6 +100,6 @@ describe("useTerminalContextMenu", () => {
       await result.current.handlePaste();
     });
 
-    expect(stream.write).not.toHaveBeenCalled();
+    expect(terminal.paste).not.toHaveBeenCalled();
   });
 });

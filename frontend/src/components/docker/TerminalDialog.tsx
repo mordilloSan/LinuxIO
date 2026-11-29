@@ -35,9 +35,6 @@ const TerminalDialog = ({
   containerName,
 }: Props) => {
   const { streamRef, openStream, closeStream } = useLiveStream();
-  const handleClose = useCallback(() => {
-    onClose();
-  }, [onClose]);
   const [selectedShell, setSelectedShell] = useState<string | null>(null);
   const { isOpen } = useStreamMux();
   const theme = useAppTheme();
@@ -88,12 +85,9 @@ const TerminalDialog = ({
     focusDelayMs: 200,
     // xterm's theme option takes resolved colours, not CSS variables.
     foreground: theme.palette.text.primary,
-    onKeyDown: (event) => {
-      if (event.key === "Escape") {
-        handleClose();
-        return false;
-      }
-    },
+    // Escape is the shell's (vi, less, a readline in vi mode) while the
+    // terminal has the focus; the Close button closes the dialog, and so
+    // does Escape once the shell has ended.
     onReady: (terminal) => {
       const opened = openStream({
         open: () =>
@@ -104,6 +98,12 @@ const TerminalDialog = ({
             terminal.rows,
           ),
         onData: writeData,
+        onClose: () => {
+          terminal.write("\r\n[The shell has ended.]\r\n");
+          // No shell is left to take the keys: Escape and Tab go back to
+          // the dialog, so the keyboard alone can close it (exit, Escape).
+          terminal.blur();
+        },
       });
       if (opened && streamRef.current) {
         streamRef.current.resize(terminal.cols, terminal.rows);
@@ -126,7 +126,6 @@ const TerminalDialog = ({
     handleCopy,
     handlePaste,
   } = useTerminalContextMenu({
-    streamRef,
     terminalRef,
   });
 
