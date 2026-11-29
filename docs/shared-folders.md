@@ -27,8 +27,8 @@ plain share routes refuse to change that section or export, or to put a
 second one on the folder (409), since they would then no longer say what
 the record says. A share name stays the folder's while it is not shared. A
 new plain share of a folder inside a shared folder is refused too: a plain
-share makes the folders missing on its path by path, as root, in a place the
-folder's users may write. One that was there before can still be changed or
+share makes the folders missing on its path as root, in a place the folder's
+users may write. One that was there before can still be changed or
 removed.
 
 Only a pool with a permanent mount of its top level can hold one: the

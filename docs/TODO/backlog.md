@@ -88,14 +88,6 @@ after a change that issues ioctls).
 
 ## Visible bugs
 
-- A plain SMB or NFS share makes the folders missing on its path by path, as
-  root (`mkdirShareDir`, `backend/bridge/handlers/shares/nfs.go`): a local
-  user who may write a folder on that path can swap the next one for a link
-  between the check and the `MkdirAll`, and root makes and opens up folders
-  where the link points. Refused inside a shared folder; elsewhere it should
-  go through handles, as the file browser's operations do
-  ([Privilege pattern](../privilege_pattern.md)). **checked**
-
 - A `swapoff` can wake the OOM killer inside a memory-limited cgroup (a
   container, or a unit with a memory limit, whose pages are in swap) although
   the host has free memory and the room check passes: the kernel charges each
