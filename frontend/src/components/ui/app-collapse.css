@@ -9,6 +9,13 @@
   grid-template-rows: 1fr;
 }
 
+/* The clip is what hides the content while the row grows and shrinks. Once
+   fully open it would only cut off what reaches past the edge on purpose: a
+   card's hover lift and shadow. */
 .app-collapse__inner {
   overflow: hidden;
+}
+
+.app-collapse__inner--settled {
+  overflow: visible;
 }

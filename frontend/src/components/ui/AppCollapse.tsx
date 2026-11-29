@@ -19,6 +19,9 @@ const AppCollapse = ({
   children,
 }: AppCollapseProps) => {
   const [mounted, setMounted] = useState(isOpen);
+  // Open and done growing: only then may the content reach past the edge,
+  // as a card's hover lift and shadow do.
+  const [settled, setSettled] = useState(isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -49,20 +52,32 @@ const AppCollapse = ({
     return () => window.clearTimeout(timerId);
   }, [isOpen, mounted, unmountOnExit]);
 
-  if (!isOpen && !mounted && unmountOnExit) return null;
-
   // Remounted elements must render closed until the collapsed state has
   // painted; permanently-mounted ones can open immediately.
   const open = isOpen && (mounted || !unmountOnExit);
 
+  // Closing clips at once, so a reopening that starts part-way through the
+  // close waits for its own transition to end.
+  if (settled && !open) setSettled(false);
+
+  if (!isOpen && !mounted && unmountOnExit) return null;
+
   return (
     <div
       className={`app-collapse ${open ? "app-collapse--open" : ""}`}
+      onTransitionEnd={(event) => {
+        // The content's own transitions bubble up here too.
+        if (open && event.target === event.currentTarget) setSettled(true);
+      }}
       style={{
         transition: `grid-template-rows ${TRANSITION_DURATION_FAST_MS}ms ${EASING_STANDARD_CSS}`,
       }}
     >
-      <div className="app-collapse__inner">{children}</div>
+      <div
+        className={`app-collapse__inner ${settled ? "app-collapse__inner--settled" : ""}`}
+      >
+        {children}
+      </div>
     </div>
   );
 };
