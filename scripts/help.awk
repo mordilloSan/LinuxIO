@@ -37,10 +37,8 @@ function hue(name) {
 	return name == "red" ? red : name == "yellow" ? yellow : green
 }
 END {
-	printf "\n%s  Available commands:%s\n", blue, reset
 	for (i = 1; i <= count; i++) {
 		if (entries[order[i]] != "") printf "\n%s  %s%s\n%s", cyan, order[i], reset, entries[order[i]]
 	}
 	if (!full) printf "\n%s  make help-full%s lists all %d targets\n", cyan, reset, total
-	printf "\n"
 }
