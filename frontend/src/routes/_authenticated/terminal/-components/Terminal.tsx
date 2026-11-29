@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   openTerminalLoginStream,
@@ -9,6 +9,7 @@ import {
 import { type AssistantAgentId, isAssistantAgentId } from "@/api/acp/agents";
 import TerminalContextMenu from "@/components/terminal/TerminalContextMenu";
 import AppActionIconButton from "@/components/ui/AppActionIconButton";
+import AppHeaderSearch from "@/components/ui/AppHeaderSearch";
 import AppTypography from "@/components/ui/AppTypography";
 import { useConfigValue } from "@/hooks/useConfig";
 import { useLiveStream } from "@/hooks/useLiveStream";
@@ -223,8 +224,13 @@ const TerminalXTerm = () => {
     [fontSize, terminalTheme],
   );
 
+  const [search, setSearch] = useState("");
+  const [noMatch, setNoMatch] = useState(false);
+  const searchBox = useRef<HTMLDivElement>(null);
+
   const {
     containerRef: termRef,
+    find,
     terminalRef: xterm,
     writeData,
   } = useXtermStreamTerminal({
@@ -233,6 +239,7 @@ const TerminalXTerm = () => {
     foreground: theme.palette.text.primary,
     // A login runs in a terminal of its own, beside the kept shell's.
     keep: login ? undefined : keptShell,
+    onFindShortcut: () => searchBox.current?.querySelector("input")?.focus(),
     onReady: (terminal) => {
       if (!isOpen) return;
 
@@ -378,7 +385,12 @@ const TerminalXTerm = () => {
         shellHandlers.current = null;
         // The shell persists for the next visit; only a login PTY is closed.
         if (login) closeStream();
-        else forgetStream();
+        else {
+          // The search field is empty on the next visit: no match of this
+          // one's stays selected in the kept terminal.
+          terminal.clearSelection();
+          forgetStream();
+        }
       };
     },
     sessionKey: `${isOpen ? "open" : "closed"}:${login ? `${login.agent}:${login.args.join(" ")}` : ""}`,
@@ -404,9 +416,11 @@ const TerminalXTerm = () => {
     // Close existing stream (terminates PTY on bridge)
     closeStream();
 
-    // Clear xterm display
+    // Clear xterm display, and the search with what it looked through
     terminal.clear();
     terminal.reset();
+    setSearch("");
+    setNoMatch(false);
 
     // Open fresh stream (creates new PTY)
     openStream({
@@ -416,6 +430,18 @@ const TerminalXTerm = () => {
     });
 
     terminal.focus();
+  };
+
+  // Backwards by default, as terminals search: the latest output is at the
+  // bottom, and the match nearest to it comes first.
+  const searchFor = (text: string, forward = false) => {
+    setSearch(text);
+    if (text === "") {
+      xterm.current?.clearSelection();
+      setNoMatch(false);
+      return;
+    }
+    setNoMatch(!find(text, forward));
   };
 
   const adjustFontSize = (delta: number) => {
@@ -445,6 +471,52 @@ const TerminalXTerm = () => {
           marginBottom: 8,
         }}
       >
+        {/* Enter goes to the match before, Shift+Enter to the one after;
+            Escape clears the field, and from an empty one returns to the
+            terminal. */}
+        <div
+          onKeyDown={(event) => {
+            // In the field only, and not the Enter that ends a composition.
+            if (
+              !(event.target instanceof HTMLInputElement) ||
+              event.nativeEvent.isComposing
+            )
+              return;
+            if (event.key === "Enter") searchFor(search, event.shiftKey);
+            else if (event.key === "Escape" && search === "")
+              xterm.current?.focus();
+          }}
+          ref={searchBox}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            marginRight: "auto",
+            minWidth: 0,
+          }}
+        >
+          <div style={{ width: 260, minWidth: 0 }}>
+            <AppHeaderSearch
+              aria-label="Search the terminal"
+              onChange={(text) => {
+                // A changed text is looked for from the bottom again.
+                xterm.current?.clearSelection();
+                searchFor(text);
+              }}
+              placeholder="Search the output…"
+              value={search}
+            />
+          </div>
+          {/* Always there, so a screen reader hears the text arrive. */}
+          <AppTypography
+            color="text.secondary"
+            role="status"
+            style={{ whiteSpace: "nowrap" }}
+            variant="body2"
+          >
+            {noMatch ? "No match" : ""}
+          </AppTypography>
+        </div>
         <AppActionIconButton
           disabled={fontSize <= MIN_FONT}
           icon="mdi:format-font-size-decrease"

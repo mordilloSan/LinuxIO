@@ -67,6 +67,18 @@ own beside the kept one.
 - A resize reaches the shell only when the grid of columns and rows changed.
 - When the shell ends the terminal says so; Reset terminal starts a new one,
   which ends whatever the old one was running.
+- A URL in the output opens in a new tab on a click of the left button that
+  selects nothing (`@xterm/addon-web-links`): not on a middle-button paste, the
+  menu, or a selection made inside the URL. The tab gets no opener and no
+  referrer. Only a URL written out is a link, so what is read is what opens.
+- Wide characters take the widths of Unicode 11 (`@xterm/addon-unicode11`).
+  xterm's own table is Unicode 6, under which an emoji in a prompt is one cell
+  to the terminal and two to the shell, and the cursor drifts.
+- The search field above the terminal looks through the screen and the
+  scrollback (`@xterm/addon-search`): the match nearest the latest output
+  first, Enter for the one before, Shift+Enter for the one after. Ctrl+Shift+F
+  in the terminal goes to the field, Escape clears it and then returns to the
+  terminal. The container shell has links and widths, and no search field.
 
 ## The container shell
 
@@ -77,6 +89,8 @@ dialog again: `exit`, then Escape, is the way out with the keyboard alone.
 
 ## Known limits
 
+- The terminal draws with xterm's DOM renderer, not the WebGL one: its text is
+  in the page, where the browser's own find and the browser tests read it.
 - An account whose shell is not in `/etc/shells` cannot sign in at all
   (`pam_shells` in LinuxIO's PAM files), so the bash fallback is for accounts
   outside `/etc/passwd`.

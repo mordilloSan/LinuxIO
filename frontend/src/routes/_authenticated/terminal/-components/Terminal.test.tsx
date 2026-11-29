@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, render } from "@/test/render";
+import { act, fireEvent, render } from "@/test/render";
 
 import Terminal from "./Terminal";
 
@@ -27,11 +27,14 @@ const mocks = vi.hoisted(() => {
     getStream: vi.fn(),
     openTerminalStream: vi.fn(),
     openTerminalLoginStream: vi.fn(),
+    // The terminal's search: whether the text was found.
+    find: vi.fn(),
     terminal: {
       cols: 80,
       rows: 24,
-      focus() {},
+      focus: vi.fn(),
       clear() {},
+      clearSelection: vi.fn(),
       dispose: vi.fn(),
       // As xterm does: a reset terminal has no mode on.
       reset() {
@@ -81,25 +84,30 @@ vi.mock("@/hooks/useXtermStreamTerminal", async () => {
     useXtermStreamTerminal: ({
       keep,
       onReady,
+      sessionKey,
       streamRef,
     }: {
       keep?: { current: unknown };
       onReady?: (terminal: unknown) => (() => void) | void;
+      sessionKey?: string;
       streamRef: { current: unknown };
     }) => {
       const hasStream = useEffectEvent(() => streamRef.current !== null);
+      // As the hook does: set up once per session, not on every render.
+      const ready = useEffectEvent(() => onReady?.(mocks.terminal));
       useEffect(() => {
         if (keep) keep.current = null;
-        const cleanup = onReady?.(mocks.terminal);
+        const cleanup = ready();
         return () => {
           // As the hook does: a terminal whose stream is open is kept.
           const park = keep != null && hasStream();
           cleanup?.();
           if (park) keep.current = { fitAddon: {}, terminal: mocks.terminal };
         };
-      }, [keep, onReady]);
+      }, [keep, sessionKey]);
       return {
         containerRef: { current: null },
+        find: mocks.find,
         terminalRef: { current: mocks.terminal },
         writeData: vi.fn(),
       };
@@ -128,6 +136,9 @@ beforeEach(() => {
   mocks.terminal.modes.bracketedPasteMode = false;
   mocks.terminal.input.mockReset();
   mocks.terminal.dispose.mockReset();
+  mocks.terminal.clearSelection.mockReset();
+  mocks.terminal.focus.mockReset();
+  mocks.find.mockReset().mockReturnValue(true);
   mocks.existing = mocks.fakeStream();
   mocks.getStream.mockReset().mockImplementation(() => mocks.existing);
   mocks.openTerminalStream
@@ -485,5 +496,56 @@ describe("Terminal shell lifetime", () => {
     } finally {
       write.mockRestore();
     }
+  });
+});
+
+describe("Terminal search", () => {
+  it("looks for the text from the bottom, then for the match before or after", () => {
+    const { getByLabelText } = render(<Terminal />);
+    const field = getByLabelText("Search the terminal");
+
+    fireEvent.change(field, { target: { value: "error" } });
+    // A new text starts again from the latest output.
+    expect(mocks.terminal.clearSelection).toHaveBeenCalledTimes(1);
+    expect(mocks.find).toHaveBeenLastCalledWith("error", false);
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(mocks.find).toHaveBeenLastCalledWith("error", false);
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(mocks.find).toHaveBeenLastCalledWith("error", true);
+    expect(mocks.find).toHaveBeenCalledTimes(3);
+    expect(mocks.terminal.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the text is nowhere, and returns to the terminal on Escape", () => {
+    mocks.find.mockReturnValue(false);
+    const { getByLabelText, getByRole } = render(<Terminal />);
+    const field = getByLabelText("Search the terminal");
+
+    fireEvent.change(field, { target: { value: "nowhere" } });
+    expect(getByRole("status").textContent).toBe("No match");
+
+    // Escape clears the text first, and leaves the field once it is empty.
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(getByRole("status").textContent).toBe("");
+    expect(mocks.terminal.focus).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(mocks.terminal.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the search with the output Reset clears, and the selection with the visit", () => {
+    mocks.find.mockReturnValue(false);
+    const { getByLabelText, getByRole, unmount } = render(<Terminal />);
+    const field = getByLabelText("Search the terminal") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "nowhere" } });
+
+    act(() => getByRole("button", { name: "Reset terminal" }).click());
+    expect(field.value).toBe("");
+    expect(getByRole("status").textContent).toBe("");
+
+    // The kept terminal shows no match of a search the next visit has not made.
+    mocks.terminal.clearSelection.mockReset();
+    unmount();
+    expect(mocks.terminal.clearSelection).toHaveBeenCalledTimes(1);
   });
 });

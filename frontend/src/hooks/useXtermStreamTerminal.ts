@@ -1,4 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import {
   type RefObject,
@@ -15,9 +18,10 @@ type TerminalOptions = NonNullable<ConstructorParameters<typeof Terminal>[0]>;
 type ReadyCleanup = (() => void) | void;
 type ReadyMode = "animationFrame" | "timeout";
 
-/** A terminal out of the page, with the fit addon loaded into it. */
+/** A terminal out of the page, with the addons the hook drives. */
 export interface KeptTerminal {
   fitAddon: FitAddon;
+  searchAddon: SearchAddon;
   terminal: Terminal;
 }
 
@@ -33,6 +37,8 @@ interface UseXtermStreamTerminalOptions {
    * owner disposes of a terminal it finds there and no longer wants.
    */
   keep?: { current: KeptTerminal | null };
+  /** Ctrl+Shift+F, for a host that has a search field to put the focus in. */
+  onFindShortcut?: () => void;
   onReady?: (terminal: Terminal) => ReadyCleanup;
   readyMode?: ReadyMode;
   sessionKey?: number | string;
@@ -42,15 +48,21 @@ interface UseXtermStreamTerminalOptions {
 
 interface UseXtermStreamTerminalResult {
   containerRef: RefObject<HTMLDivElement | null>;
+  /**
+   * Selects the match before the current one, or after it with `forward`,
+   * and scrolls to it. False when the text is nowhere in the terminal.
+   */
+  find: (text: string, forward?: boolean) => boolean;
   terminalRef: RefObject<Terminal | null>;
   writeData: (data: Uint8Array) => void;
 }
 
-function isCopyShortcut(event: KeyboardEvent) {
+function isShortcut(event: KeyboardEvent, key: string) {
   return (
     event.ctrlKey &&
     event.shiftKey &&
-    event.key === "C" &&
+    // Caps Lock turns the letter Shift gives into the small one.
+    event.key.toUpperCase() === key &&
     !event.altKey &&
     !event.metaKey
   );
@@ -62,6 +74,7 @@ export function useXtermStreamTerminal({
   focusDelayMs = 0,
   foreground,
   keep,
+  onFindShortcut,
   onReady,
   readyMode = "animationFrame",
   sessionKey,
@@ -70,6 +83,7 @@ export function useXtermStreamTerminal({
 }: UseXtermStreamTerminalOptions): UseXtermStreamTerminalResult {
   const containerRef = useRef<HTMLDivElement>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const searchAddonRef = useRef<SearchAddon | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
 
   // The bytes as they came: xterm decodes UTF-8 across writes, so a character
@@ -79,9 +93,17 @@ export function useXtermStreamTerminal({
     terminalRef.current?.write(data);
   }, []);
 
+  const find = (text: string, forward = false) => {
+    const search = searchAddonRef.current;
+    if (!search) return false;
+    return forward ? search.findNext(text) : search.findPrevious(text);
+  };
+
   const getTerminalOptions = useEffectEvent((): TerminalOptions => {
     const baseOptions = terminalOptions ?? {};
     return {
+      // The Unicode version below is set through a proposed API.
+      allowProposedApi: true,
       cursorBlink: true,
       disableStdin: false,
       scrollback: 2000,
@@ -100,10 +122,16 @@ export function useXtermStreamTerminal({
 
   const handleKeyDown = useEffectEvent(
     (event: KeyboardEvent, terminal: Terminal) => {
-      if (isCopyShortcut(event)) {
+      if (isShortcut(event, "C")) {
         event.preventDefault();
         event.stopPropagation();
         void copyToClipboard(terminal.getSelection());
+        return false;
+      }
+      if (onFindShortcut && isShortcut(event, "F")) {
+        event.preventDefault();
+        event.stopPropagation();
+        onFindShortcut();
         return false;
       }
 
@@ -156,6 +184,7 @@ export function useXtermStreamTerminal({
     if (holder) holder.current = null;
     const terminal = kept?.terminal ?? new Terminal(getTerminalOptions());
     const fitAddon = kept?.fitAddon ?? new FitAddon();
+    const searchAddon = kept?.searchAddon ?? new SearchAddon();
     let disposed = false;
     let readyRan = false;
     let focusTimeoutId: number | null = null;
@@ -165,6 +194,7 @@ export function useXtermStreamTerminal({
 
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
+    searchAddonRef.current = searchAddon;
     if (kept) {
       // open() is for a terminal's first place only: a kept one moves with
       // its element, and takes what changed while it was away.
@@ -174,6 +204,23 @@ export function useXtermStreamTerminal({
       terminal.options.theme = theme;
     } else {
       terminal.loadAddon(fitAddon);
+      terminal.loadAddon(searchAddon);
+      // A URL in the output opens in a new tab on a click. xterm reports
+      // every button released over a link, and the end of a drag inside
+      // one: a paste with the middle button, the menu or a selection made
+      // in a URL must not open it. The page it opens learns nothing of
+      // this one.
+      terminal.loadAddon(
+        new WebLinksAddon((event, uri) => {
+          if (event.button !== 0 || terminal.hasSelection()) return;
+          window.open(uri, "_blank", "noopener,noreferrer");
+        }),
+      );
+      // Emoji and other wide characters take the two cells a current shell
+      // counts for them; xterm's own table is Unicode 6, and the cursor
+      // drifts from where the shell thinks it is.
+      terminal.loadAddon(new Unicode11Addon());
+      terminal.unicode.activeVersion = "11";
       terminal.open(containerRef.current);
     }
 
@@ -250,7 +297,7 @@ export function useXtermStreamTerminal({
       resizeObserver.disconnect();
       if (park) {
         terminal.element?.remove();
-        holder.current = { fitAddon, terminal };
+        holder.current = { fitAddon, searchAddon, terminal };
       } else {
         terminal.dispose();
       }
@@ -261,6 +308,9 @@ export function useXtermStreamTerminal({
       if (fitAddonRef.current === fitAddon) {
         fitAddonRef.current = null;
       }
+      if (searchAddonRef.current === searchAddon) {
+        searchAddonRef.current = null;
+      }
     };
     // `sessionKey` is intentionally trigger-only: callers use it to tear down
     // and recreate the terminal when the backing shell/session changes.
@@ -269,6 +319,7 @@ export function useXtermStreamTerminal({
 
   return {
     containerRef,
+    find,
     terminalRef,
     writeData,
   };
