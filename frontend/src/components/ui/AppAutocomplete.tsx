@@ -80,7 +80,7 @@ const AppAutocomplete = (props: AppAutocompleteProps) => {
     options,
     label,
     placeholder,
-    size = "medium",
+    size = "small",
     fullWidth,
     disabled = false,
     helperText,

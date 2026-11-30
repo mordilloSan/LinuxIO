@@ -63,7 +63,7 @@ const AppTextField = ({ ref, ...props }: AppTextFieldProps) => {
     placeholder,
     readOnly = false,
     type,
-    size = "medium",
+    size = "small",
     variant = "outlined",
     fullWidth = false,
     required = false,
