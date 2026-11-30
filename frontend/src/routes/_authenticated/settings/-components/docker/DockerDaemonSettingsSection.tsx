@@ -346,7 +346,6 @@ const DockerDaemonSettingsSection = () => {
               // Overlay and plain-copy driver names differ between the stores.
               patchKey("storage_driver", "");
             }}
-            size="small"
             value={draft.image_store}
           >
             <option value="">
@@ -362,7 +361,6 @@ const DockerDaemonSettingsSection = () => {
             fullWidth
             label="Storage driver"
             onChange={(event) => patchKey("storage_driver", event.target.value)}
-            size="small"
             value={draft.storage_driver}
           >
             <option value="">

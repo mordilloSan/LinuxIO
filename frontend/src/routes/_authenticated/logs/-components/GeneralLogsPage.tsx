@@ -1404,7 +1404,6 @@ const GeneralLogsPage = ({
           options={uniqueIdentifiers}
           placeholder="All"
           shrinkLabel={true}
-          size="small"
           style={{ minWidth: 180 }}
           value={identifierInput}
         />

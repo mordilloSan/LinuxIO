@@ -64,7 +64,6 @@ export default function DialogGalleryPage() {
         label="Owner"
         onChange={setUser}
         options={["alice", "bob"]}
-        size="small"
         value={user}
       />
     </div>

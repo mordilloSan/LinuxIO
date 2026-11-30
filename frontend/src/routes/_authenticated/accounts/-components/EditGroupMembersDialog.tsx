@@ -100,7 +100,6 @@ const EditGroupMembersDialog = ({
             options={usersList
               .map((u) => u.username)
               .filter((u) => !selectedMembers.includes(u))}
-            size="small"
             value={[]}
           />
           {selectedMembers.length > 0 && (

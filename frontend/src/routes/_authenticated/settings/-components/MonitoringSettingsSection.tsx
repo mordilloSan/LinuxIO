@@ -842,7 +842,6 @@ const MonitoringSettingsSection = () => {
                       onChange={(plugins) => updateListener(index, { plugins })}
                       options={pluginOptions}
                       shrinkLabel
-                      size="small"
                       value={listener.plugins ?? []}
                     />
                   </>

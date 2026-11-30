@@ -284,7 +284,6 @@ const PermissionsDialog = ({
             onInputChange={setOwnerInput}
             options={availableUsers}
             shrinkLabel
-            size="small"
             value={ownerInput}
           />
 
@@ -298,7 +297,6 @@ const PermissionsDialog = ({
             onInputChange={setGroupInput}
             options={availableGroups}
             shrinkLabel
-            size="small"
             value={groupInput}
           />
         </div>

@@ -339,7 +339,6 @@ const MountNFSDialog = ({ open, onClose }: MountNFSDialogProps) => {
             onInputChange={setExportPath}
             options={exports}
             placeholder="e.g., /shared/data"
-            size="small"
             value={exportPath}
           />
           <AppTextField

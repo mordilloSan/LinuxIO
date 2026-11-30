@@ -162,7 +162,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             onInputChange={setShare}
             options={shares}
             placeholder="e.g., media"
-            size="small"
             value={share}
           />
           <AppTextField

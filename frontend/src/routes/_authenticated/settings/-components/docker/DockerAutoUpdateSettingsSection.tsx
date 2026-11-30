@@ -318,7 +318,6 @@ const DockerAutoUpdateSettingsSection = ({
               checked={currentOptions.include_stopped}
               disabled={controlsDisabled}
               onChange={(_, checked) => updateDraft("include_stopped", checked)}
-              size="small"
             />
           </div>
 
@@ -339,7 +338,6 @@ const DockerAutoUpdateSettingsSection = ({
                 updateDraft("update_stopped", checked);
                 if (!checked) updateDraft("revive_stopped", false);
               }}
-              size="small"
             />
           </div>
 
@@ -355,7 +353,6 @@ const DockerAutoUpdateSettingsSection = ({
               checked={currentOptions.revive_stopped}
               disabled={controlsDisabled || !currentOptions.update_stopped}
               onChange={(_, checked) => updateDraft("revive_stopped", checked)}
-              size="small"
             />
           </div>
         </div>
@@ -409,7 +406,6 @@ const DockerAutoUpdateSettingsSection = ({
             checked={currentOptions.update_all}
             disabled={controlsDisabled}
             onChange={(_, checked) => updateDraft("update_all", checked)}
-            size="small"
           />
         </div>
 
@@ -431,7 +427,6 @@ const DockerAutoUpdateSettingsSection = ({
           options={selectableNames}
           placeholder="Select containers"
           shrinkLabel
-          size="small"
           value={currentOptions.container_names}
         />
 
@@ -508,7 +503,6 @@ const DockerAutoUpdateSettingsSection = ({
           checked={currentOptions.cleanup}
           disabled={controlsDisabled}
           onChange={(_, checked) => updateDraft("cleanup", checked)}
-          size="small"
         />
       </FrostedCard>
 

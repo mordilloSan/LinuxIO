@@ -260,7 +260,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
             label="Time zone"
             onChange={(v) => setTimezone(v)}
             options={timezones ?? []}
-            size="small"
             value={timezone}
           />
 
@@ -278,7 +277,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
             label="Set time"
             onChange={handleModeChange}
             options={TIME_MODE_OPTIONS}
-            size="small"
             value={TIME_MODE_LABELS[timeMode]}
           />
 
