@@ -26,7 +26,7 @@ const (
 	networkManagerSettingsIface       = "org.freedesktop.NetworkManager.Settings"
 	networkManagerSettingsConnection  = "org.freedesktop.NetworkManager.Settings.Connection"
 	networkManagerCheckpointTimeout   = uint32(BridgeHandoffConfirmationTimeout / time.Second)
-	networkManagerCheckpointFlags     = uint32(0x02 | 0x04) // delete new profiles and disconnect new devices on rollback
+	networkManagerCheckpointFlags     = uint32(0x02) // delete new profiles on rollback (DISCONNECT_NEW_DEVICES needs every device)
 	networkManagerAutoconnectPriority = int32(999)
 )
 
@@ -261,6 +261,9 @@ func validateNetworkManagerHandoffSettings(settings map[string]map[string]godbus
 			if len(values) > 0 {
 				return ifconfig.Unsupportedf("NetworkManager proxy settings cannot be copied safely")
 			}
+		case "user":
+			// Notes of the profile's author (cloud-init's origin on Fedora's
+			// cloud image); the new profiles are LinuxIO's and do not get them.
 		default:
 			return ifconfig.Unsupportedf("NetworkManager setting %q cannot be copied safely", setting)
 		}
@@ -356,6 +359,13 @@ func networkManagerHandoffSettings(plan BridgeHandoffPlan, memberMAC string, sou
 	bridge["802-3-ethernet"] = map[string]godbus.Variant{"assigned-mac-address": godbus.MakeVariant(memberMAC)}
 	bridge["ipv4"] = maps.Clone(source["ipv4"])
 	bridge["ipv6"] = maps.Clone(source["ipv6"])
+	// GetSettings also returns the deprecated addresses and routes, which
+	// NetworkManager prefers over address-data, route-data and gateway when
+	// sent, and godbus's Store gives IPv6's struct arrays the wrong signature.
+	for _, ip := range []string{"ipv4", "ipv6"} {
+		delete(bridge[ip], "addresses")
+		delete(bridge[ip], "routes")
+	}
 	pinNetworkManagerDynamicIPv6(bridge["ipv6"])
 	for _, key := range []string{
 		"auth-retries", "autoconnect-retries", "dns-over-tls", "dnssec", "down-on-poweroff", "gateway-ping-timeout",

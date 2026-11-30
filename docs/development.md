@@ -495,8 +495,9 @@ passes there but for two tests written for kernel 7.0;
 `vm_fedora_specs` (`login.spec.ts`,
 `capability-install.spec.ts`, `package-repository.spec.ts`,
 `indexer.spec.ts`, `wireguard.spec.ts`, `docker-host-ip-wait.spec.ts`,
-`jobs-phase3.spec.ts`, `jobs-phase4b.spec.ts`, `jobs-journal.spec.ts`,
-`shared-folders.spec.ts` and `rsync.spec.ts`;
+`network-bridge-nm.spec.ts` (which skips on Ubuntu, whose handoff Netplan
+renders), `jobs-phase3.spec.ts`, `jobs-phase4b.spec.ts`,
+`jobs-journal.spec.ts`, `shared-folders.spec.ts` and `rsync.spec.ts`;
 `btrfs-rebuild.spec.ts` fails there on the same kernel difference). With
 `DISTRO=fedora`, `test-vm-backend` given no `SUITES` runs the first list, and
 `test-vm-browser` given no `PLAYWRIGHT_ARGS` runs the second and then the
@@ -685,11 +686,22 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   that address, and the VM reboots four times: without the setting, with it
   while the card comes during Docker's `ExecStartPre`, with it and no card,
   and with the card there after LinuxIO's bridge handoff moved the address
-  to `e2e-br` (on Fedora without the handoff, which fails there). The spec
+  to `e2e-br`. The spec
   detaches the card and removes its files, the handoff's bridge and
   profiles, the container and the ARP setting, and leaves the setting off; a
   run that stops between its save and its last test leaves it on, and the
   next run switches it off first.
+  `network-bridge-nm.spec.ts` runs LinuxIO's NetworkManager bridge flows on
+  Fedora ([VM Bridge Networking](./vm-bridge-networking.md#networkmanager))
+  and skips on Ubuntu. On the same second card, profile and `.link` file it
+  hands the address to `e2e-br` and confirms, then reboots; reverts a
+  handoff; leaves one unconfirmed for NetworkManager's 90 s rollback; creates
+  a bridge on the card with no profile and deletes the bridge's profiles;
+  and hands the address the browser reaches the VM on from the card
+  cloud-init configured to `e2e-mgmt`, confirms, and puts it back from a
+  transient unit. Each case reads the address, the bridge port, the profiles
+  and NetworkManager's checkpoints with `ip`, `nmcli` and `busctl`. It
+  detaches the card and removes its files and profiles.
   `docker-shutdown.spec.ts` is the reboot test of stopping containers before
   shutdown ([Docker Shutdown](./docker-shutdown.md)). It turns live restore
   and the setting on from the page, runs three busybox containers (an

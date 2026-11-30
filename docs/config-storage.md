@@ -128,13 +128,11 @@ while `docker.service` is in its `ExecStartPre`: Docker is active 1.3 to
 1.9 s after the card came, the line ends with status 0, the container runs
 and its port listens. With the setting and no card, the line ends with
 status 124 after 30 s, Docker is active 31 s after its start and the unit's
-result is `success`. On Ubuntu, after LinuxIO's bridge handoff (its start
-and confirm routes) moved the address from the card to a bridge, the next
-boot finds it there: the line ends with status 0 at once, and
-`systemd-analyze blame` gives `docker.service` 0.76 to 0.92 s. On Fedora the
-NetworkManager handoff fails before it changes anything
-([Backlog](./TODO/backlog.md#visible-bugs)), so that boot runs with the
-address on the card, with the same result.
+result is `success`. After LinuxIO's bridge handoff (its start and confirm
+routes, through Netplan on Ubuntu and NetworkManager on Fedora) moved the
+address from the card to a bridge, the next boot finds it there: the line
+ends with status 0 at once, and `systemd-analyze blame` gives
+`docker.service` 0.76 to 0.92 s on Ubuntu and 1.07 s on Fedora.
 
 The switch on with an empty list is refused with 400 before the config is
 saved, and a document on disk in that state fails validation. Switching off

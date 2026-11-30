@@ -353,6 +353,54 @@ func TestNetworkManagerHandoffAcceptsOnlyTheDefaultProxy(t *testing.T) {
 	}
 }
 
+// A profile cloud-init wrote carries its origin in a user setting (Fedora 45's
+// cloud image, "cloud-init enp1s0").
+func TestNetworkManagerHandoffAcceptsUserDataWithoutCopyingIt(t *testing.T) {
+	source := map[string]map[string]godbus.Variant{
+		"connection":     {"type": godbus.MakeVariant("802-3-ethernet")},
+		"802-3-ethernet": {},
+		"ipv4":           {"method": godbus.MakeVariant("auto")},
+		"ipv6":           {"method": godbus.MakeVariant("auto")},
+		"user":           {"data": godbus.MakeVariant(map[string]string{"org.freedesktop.NetworkManager.origin": "cloud-init"})},
+	}
+	if err := validateNetworkManagerHandoffSettings(source); err != nil {
+		t.Fatalf("user setting: %v", err)
+	}
+	bridge, port := networkManagerHandoffSettings(BridgeHandoffPlan{Name: "br0", Member: "eth0"}, "00:11:22:33:44:55", source)
+	if _, ok := bridge["user"]; ok {
+		t.Fatalf("bridge profile got the user setting: %#v", bridge)
+	}
+	if _, ok := port["user"]; ok {
+		t.Fatalf("port profile got the user setting: %#v", port)
+	}
+}
+
+// NetworkManager 1.58 refused the IPv6 addresses GetSettings returned, sent
+// back through godbus as aav, and reads the deprecated keys first.
+func TestNetworkManagerHandoffCopiesOnlyTheCurrentAddressKeys(t *testing.T) {
+	addressData := godbus.MakeVariant([]map[string]godbus.Variant{{"address": godbus.MakeVariant("192.0.2.10"), "prefix": godbus.MakeVariant(uint32(24))}})
+	source := map[string]map[string]godbus.Variant{
+		"connection":     {"type": godbus.MakeVariant("802-3-ethernet")},
+		"802-3-ethernet": {},
+		"ipv4":           {"method": godbus.MakeVariant("manual"), "addresses": godbus.MakeVariant([][]uint32{{0x0a0200c0, 24, 0}}), "routes": godbus.MakeVariant([][]uint32{}), "address-data": addressData, "gateway": godbus.MakeVariant("192.0.2.1")},
+		"ipv6":           {"method": godbus.MakeVariant("disabled"), "addresses": godbus.MakeVariant([][]any{}), "routes": godbus.MakeVariant([][]any{})},
+	}
+	bridge, _ := networkManagerHandoffSettings(BridgeHandoffPlan{Name: "br0", Member: "eth0"}, "00:11:22:33:44:55", source)
+	for _, ip := range []string{"ipv4", "ipv6"} {
+		for _, key := range []string{"addresses", "routes"} {
+			if _, ok := bridge[ip][key]; ok {
+				t.Fatalf("bridge %s got the deprecated %s: %#v", ip, key, bridge[ip])
+			}
+		}
+	}
+	if bridge["ipv4"]["address-data"].Signature().String() != "aa{sv}" || variantString(bridge["ipv4"]["gateway"]) != "192.0.2.1" {
+		t.Fatalf("bridge ipv4 = %#v", bridge["ipv4"])
+	}
+	if _, ok := source["ipv6"]["addresses"]; !ok {
+		t.Fatal("the source profile's settings were changed")
+	}
+}
+
 func TestNetworkManagerHandoffRefusesUnpreservableIPv4Identity(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		connection map[string]godbus.Variant

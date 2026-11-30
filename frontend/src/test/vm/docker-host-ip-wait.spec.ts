@@ -19,8 +19,7 @@ import {
 // matches it by its MAC, so the card can come at any time: the boots run
 // without it, and it is attached while Docker's unit waits in ExecStartPre,
 // so the order is not a matter of timing. The last boot is of a host whose
-// address LinuxIO's own bridge handoff moved from the card to a bridge (on
-// Ubuntu: the NetworkManager handoff fails on Fedora).
+// address LinuxIO's own bridge handoff moved from the card to a bridge.
 const CONTAINER = "e2e-host-ip-wait";
 // TEST-NET-1: nothing on the VMs' network uses it, and no DHCP is involved.
 const ADDRESS = "192.0.2.10";
@@ -407,7 +406,7 @@ async function handOff(page: Page) {
   });
   expect(started.error ?? "", "network.start_bridge_handoff").toBe("");
   expect(started.data).toMatchObject({
-    backend: "netplan",
+    backend: fedora ? "nmconnection" : "netplan",
     state: "awaiting_confirmation",
   });
   const confirmed = await bridgeCall(page, "network.confirm_bridge_handoff", {
@@ -426,32 +425,20 @@ test("with the address there at boot, after LinuxIO's bridge handoff moved it to
 }) => {
   test.setTimeout(300_000);
   await attachCard();
-  if (fedora) {
-    // The boot runs with the address on the card, as before a handoff.
-    test.info().annotations.push({
-      type: "issue",
-      description:
-        "the handoff: NetworkManager 1.58 refuses its checkpoint (DISCONNECT_NEW_DEVICES with a device list), docs/TODO/backlog.md",
-    });
-    // The container's port failed in the boot above (see the second test).
-    await runContainer();
-  } else {
-    await handOff(page);
-  }
-  const holder = fedora ? CARD : BRIDGE;
+  // The container's port failed in the boot above (see the second test).
+  if (fedora) await runContainer();
+  await handOff(page);
 
   // A reboot keeps the card: the QEMU process stays.
   await rig(["reboot"]);
   await waitForDocker();
 
-  expect(await addressHolder()).toBe(holder);
-  if (!fedora) {
-    expect(
-      (
-        await vmSsh(`basename "$(readlink /sys/class/net/${CARD}/master)"`)
-      ).trim(),
-    ).toBe(BRIDGE);
-  }
+  expect(await addressHolder()).toBe(BRIDGE);
+  expect(
+    (
+      await vmSsh(`basename "$(readlink /sys/class/net/${CARD}/master)"`)
+    ).trim(),
+  ).toBe(BRIDGE);
   const wait = await cardWait();
   const start = await dockerStart();
   console.log(JSON.stringify({ activeAfter: start.active - start.began }));
