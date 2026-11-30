@@ -29,9 +29,13 @@ import (
 // VM's data disks are virtio disks on PCIe root ports of their own, so a
 // disk is pulled for real (PCI remove: virtio_blk's remove runs del_gendisk)
 // and comes back on the same backing file (a rescan of its port), which no
-// loop device or device-mapper target can stage. It runs only in the test VM
-// and only on blank disks, since a PCI remove on a host would pull a real
-// disk.
+// loop device or device-mapper target can stage. LINUXIO_REBUILD_DISKS puts
+// other disks in their place, the SCSI disks the rig attaches with a WWN
+// (make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi), each deleted
+// from its SCSI host as a disk that drops off its link (sd's remove runs
+// del_gendisk too) and found again by a scan of its address. It runs only in
+// the test VM and only on blank disks, since a PCI remove on a host would
+// pull a real disk.
 
 const (
 	// The rig VM's SMBIOS serial (packaging/vm/linuxio-vm.sh define_domain).
@@ -42,27 +46,56 @@ const (
 	scrubReadOnly  = 1          // BTRFS_SCRUB_READONLY
 )
 
-var pciAddress = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
+var (
+	pciAddress  = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
+	scsiAddress = regexp.MustCompile(`^[0-9]+:[0-9]+:[0-9]+:[0-9]+$`) // host:channel:target:lun
+)
 
-// pciDisk is a virtio disk of the VM that the test pulls from its PCI bus
-// and plugs back in.
-type pciDisk struct {
+// rigDisk is a data disk of the VM that the test pulls and plugs back in: a
+// virtio disk off its PCI bus, or a SCSI disk off its SCSI host.
+type rigDisk struct {
 	t    *testing.T
-	fn   string // the disk's PCI function
-	port string // the PCIe root port above it, which a rescan brings it back under
+	scsi bool
+	fn   string // the disk's PCI function, or its SCSI address
+	port string // the PCIe root port above it, or its SCSI host, which a rescan brings it back under
 	dev  string // its /dev path while plugged in, "" while pulled
 }
 
-func newPCIDisk(t *testing.T, name string) *pciDisk {
+// rigDisks is what LINUXIO_REBUILD_DISKS names, three disks or their links,
+// or the virtio disks vdc, vdd and vde, with what a disk that cannot be used
+// does: skip the test, or fail it when the disks were named, so a run on the
+// disks it asked for never passes by skipping.
+func rigDisks(t *testing.T) (specs []string, unusable func(string, ...any)) {
+	if env := os.Getenv("LINUXIO_REBUILD_DISKS"); env != "" {
+		return strings.Fields(env), t.Fatalf
+	}
+	return []string{"vdc", "vdd", "vde"}, t.Skipf
+}
+
+func newRigDisk(t *testing.T, spec string, unusable func(string, ...any)) *rigDisk {
 	t.Helper()
+	if !filepath.IsAbs(spec) {
+		spec = filepath.Join("/dev", spec)
+	}
+	path, err := filepath.EvalSymlinks(spec)
+	if err != nil {
+		unusable("no disk %s: %v", spec, err)
+	}
+	name := filepath.Base(path)
 	target, err := filepath.EvalSymlinks(filepath.Join("/sys/block", name, "device"))
 	if err != nil {
-		t.Skipf("no virtio disk %s: %v", name, err)
+		unusable("no disk %s: %v", name, err)
+	}
+	d := &rigDisk{t: t, dev: "/dev/" + name}
+	if hctl := filepath.Base(target); scsiAddress.MatchString(hctl) { // .../virtio9/host6/target6:0:1:0/6:0:1:0
+		d.scsi, d.fn, d.port = true, hctl, "host"+strings.SplitN(hctl, ":", 2)[0]
+		t.Logf("%s is %s, SCSI address %s", spec, d.dev, hctl)
+		return d
 	}
 	fn := filepath.Dir(target) // .../0000:00:01.5/0000:06:00.0/virtio4
-	d := &pciDisk{t: t, fn: filepath.Base(fn), port: filepath.Base(filepath.Dir(fn)), dev: "/dev/" + name}
+	d.fn, d.port = filepath.Base(fn), filepath.Base(filepath.Dir(fn))
 	if !pciAddress.MatchString(d.fn) || !pciAddress.MatchString(d.port) || !strings.HasPrefix(filepath.Base(target), "virtio") {
-		t.Skipf("%s is not a virtio disk on a PCI port of its own: %s", name, target)
+		unusable("%s is neither a virtio disk on a PCI port of its own nor a SCSI disk: %s", name, target)
 	}
 	return d
 }
@@ -92,26 +125,32 @@ func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool)
 	}
 }
 
-// pull removes the disk's PCI function, as a disk that drops off the bus.
-func (d *pciDisk) pull() {
+// pull removes the disk's PCI function, or deletes its SCSI device, as a disk
+// that drops off the bus.
+func (d *rigDisk) pull() {
 	d.t.Helper()
 	if d.dev == "" {
 		d.t.Fatal("pull of a disk that is out")
 	}
-	if err := sysWrite(filepath.Join("/sys/bus/pci/devices", d.fn, "remove"), "1"); err != nil {
-		d.t.Fatalf("remove %s: %v", d.fn, err)
+	dir, remove := filepath.Join("/sys/bus/pci/devices", d.fn), "remove"
+	if d.scsi {
+		dir, remove = filepath.Join("/sys/bus/scsi/devices", d.fn), "delete"
+	}
+	if err := sysWrite(filepath.Join(dir, remove), "1"); err != nil {
+		d.t.Fatalf("%s %s: %v", remove, d.fn, err)
 	}
 	waitFor(d.t, d.fn+" to go", time.Minute, func() bool {
-		_, err := os.Stat(filepath.Join("/sys/bus/pci/devices", d.fn))
+		_, err := os.Stat(dir)
 		return errors.Is(err, os.ErrNotExist)
 	})
 	settle()
 	d.dev = ""
 }
 
-// plug rescans the port, which finds the same disk on the same backing file,
-// and returns the name the kernel gave it.
-func (d *pciDisk) plug() string {
+// plug rescans the port, or the disk's address on its SCSI host, which finds
+// the same disk on the same backing file, and returns the name the kernel
+// gave it.
+func (d *rigDisk) plug() string {
 	d.t.Helper()
 	if err := d.rescan(); err != nil {
 		d.t.Fatal(err)
@@ -119,17 +158,29 @@ func (d *pciDisk) plug() string {
 	return d.dev
 }
 
-func (d *pciDisk) rescan() error {
-	if err := sysWrite(filepath.Join("/sys/bus/pci/devices", d.port, "rescan"), "1"); err != nil {
+func (d *rigDisk) rescan() error {
+	scan, value, blocks := filepath.Join("/sys/bus/pci/devices", d.port, "rescan"), "1", filepath.Join("/sys/bus/pci/devices", d.fn, "virtio*", "block", "*")
+	if d.scsi {
+		scan = filepath.Join("/sys/class/scsi_host", d.port, "scan")
+		value = strings.Join(strings.Split(d.fn, ":")[1:], " ") // channel target lun
+		blocks = filepath.Join("/sys/bus/scsi/devices", d.fn, "block", "*")
+	}
+	if err := sysWrite(scan, value); err != nil {
 		return fmt.Errorf("rescan %s: %w", d.port, err)
 	}
 	deadline := time.Now().Add(time.Minute)
 	for time.Now().Before(deadline) {
-		m, _ := filepath.Glob(filepath.Join("/sys/bus/pci/devices", d.fn, "virtio*", "block", "*"))
+		m, _ := filepath.Glob(blocks)
 		if len(m) == 1 {
-			if _, err := os.Stat("/dev/" + filepath.Base(m[0])); err == nil {
-				settle()
-				d.dev = "/dev/" + filepath.Base(m[0])
+			dev := "/dev/" + filepath.Base(m[0])
+			if _, err := os.Stat(dev); err == nil {
+				// The disk's add event follows its partition scan, so a settle
+				// can return before udev has read the disk: wait for udev's
+				// entry, where a health run reads the disk's identity.
+				if out, err := exec.Command("udevadm", "wait", "--settle", "--timeout=60", dev).CombinedOutput(); err != nil {
+					return fmt.Errorf("udevadm wait %s: %w: %s", dev, err, out)
+				}
+				d.dev = dev
 				return nil
 			}
 		}
@@ -244,36 +295,44 @@ type proofState struct {
 }
 
 type rebuildRig struct {
-	t      *testing.T
-	ctx    context.Context
-	dir    string
-	mnt    string
-	uuid   string
-	disks  map[string]*pciDisk // by the name each had when the test started
-	files  map[string][32]byte
-	nocow  map[string][]byte
-	keep   bool // leave the pool on the disks for the next boot
-	logged int  // kernel log lines already shown
+	t    *testing.T
+	ctx  context.Context
+	dir  string
+	mnt  string
+	uuid string
+	// By the name of the virtio disk whose place each takes, vdc, vdd and
+	// vde, which rigDisks may fill with other disks.
+	disks    map[string]*rigDisk
+	unusable func(string, ...any) // rigDisks'
+	files    map[string][32]byte
+	nocow    map[string][]byte
+	keep     bool // leave the pool on the disks for the next boot
+	logged   int  // kernel log lines already shown
 }
 
 func newRebuildRig(t *testing.T, wantBlank bool) *rebuildRig {
 	t.Helper()
 	serial, err := os.ReadFile("/sys/class/dmi/id/product_serial")
 	if err != nil || !strings.HasPrefix(string(serial), rigSerialPrefix) {
-		t.Skip("runs only in the LinuxIO test VM (make vm-test-btrfs-integration): it pulls virtio disks off the PCI bus")
+		t.Skip("runs only in the LinuxIO test VM (make vm-test-btrfs-integration): it pulls its data disks off their bus")
 	}
 	t.Setenv("TMPDIR", "/var/tmp")
 	dir := t.TempDir()
 	stubStatePaths(t, dir)
 	r := &rebuildRig{
 		t: t, ctx: context.Background(), dir: dir, mnt: filepath.Join(dir, "mnt"),
-		disks: map[string]*pciDisk{}, files: map[string][32]byte{}, nocow: map[string][]byte{},
+		disks: map[string]*rigDisk{}, files: map[string][32]byte{}, nocow: map[string][]byte{},
 	}
-	for _, name := range []string{"vdc", "vdd", "vde"} {
-		d := newPCIDisk(t, name)
+	specs, unusable := rigDisks(t)
+	if len(specs) != 3 {
+		t.Fatalf("LINUXIO_REBUILD_DISKS names %d disks, want 3", len(specs))
+	}
+	r.unusable = unusable
+	for i, name := range []string{"vdc", "vdd", "vde"} {
+		d := newRigDisk(t, specs[i], unusable)
 		if wantBlank {
 			if ok, err := blank(d.dev); err != nil || !ok {
-				t.Skipf("%s is not blank (%v); run make vm-test-btrfs-integration without VM= so the VM is reverted first", d.dev, err)
+				unusable("%s is not blank (%v); run make vm-test-btrfs-integration without VM= so the VM is reverted first", d.dev, err)
 			}
 		}
 		r.disks[name] = d
@@ -351,7 +410,7 @@ func (r *rebuildRig) kernelLog(label string) {
 	}
 	var shown []string
 	for _, l := range lines[r.logged:] {
-		if strings.Contains(l, "BTRFS") || strings.Contains(l, "virtio_blk") || strings.Contains(l, "btrfs") {
+		if strings.Contains(l, "BTRFS") || strings.Contains(l, "virtio_blk") || strings.Contains(l, "btrfs") || strings.Contains(l, " sd ") || strings.Contains(l, " scsi ") {
 			shown = append(shown, "    "+l)
 		}
 	}
@@ -611,7 +670,7 @@ func (r *rebuildRig) checkReturned(dev string, id uint64, devUUID string) diskId
 	return got
 }
 
-func (r *rebuildRig) createPool(meta string, disks ...*pciDisk) {
+func (r *rebuildRig) createPool(meta string, disks ...*rigDisk) {
 	r.t.Helper()
 	var devs []string
 	for _, d := range disks {
@@ -701,7 +760,7 @@ var raid1 = map[string]string{"data": "raid1", "metadata": "raid1", "system": "r
 // while it is out (new files and an in-place rewrite of the nodatacow file)
 // and plugs it back. It returns the member's device UUID and the disk's new
 // path.
-func (r *rebuildRig) dropout(d *pciDisk, id uint64, prefix string) (devUUID, returned string) {
+func (r *rebuildRig) dropout(d *rigDisk, id uint64, prefix string) (devUUID, returned string) {
 	r.t.Helper()
 	di, err := r.devInfo(id)
 	r.must("dev info", err)
@@ -934,7 +993,7 @@ func (r *rebuildRig) replaces() []replaceRecord {
 // writable disks is one short until then, which refuses a read-write mount
 // with EACCES), and d plugged back, carrying that target's superblock
 // (devid 0), whose name it returns.
-func (r *rebuildRig) replaceAndPull(label string, d *pciDisk, avoided bool) string {
+func (r *rebuildRig) replaceAndPull(label string, d *rigDisk, avoided bool) string {
 	t := r.t
 	onto := d.dev
 	// Paced by the source's scrub speed limit, so it still copies when the
@@ -1312,7 +1371,7 @@ func (r *rebuildRig) missingState() {
 func (r *rebuildRig) threeMembers() {
 	t := r.t
 	vdc, vdd, vde := r.disks["vdc"], r.disks["vdd"], r.disks["vde"]
-	for _, d := range []*pciDisk{vdc, vdd} {
+	for _, d := range []*rigDisk{vdc, vdd} {
 		r.must("wipe "+d.dev, zeroSignatures(d.dev))
 	}
 	r.createPool("raid1c3", vdc, vdd, vde)
@@ -1332,7 +1391,7 @@ func (r *rebuildRig) threeMembers() {
 	r.convertTo(want)
 	r.checkWhole("three: after the rebuild", []int{1, 2, 3}, want)
 	r.unmount()
-	for _, d := range []*pciDisk{vdc, vdd, vde} {
+	for _, d := range []*rigDisk{vdc, vdd, vde} {
 		r.must("register "+d.dev, RegisterDevice(d.dev))
 	}
 	r.must("mount whole", MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, false))

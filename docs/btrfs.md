@@ -725,6 +725,28 @@ each ends whole by the same checks as the proof. `TestBtrfsResumeIntegration`
 (`replacePowerCut`, on loop devices) checks that the kernel links the target
 of a replace it continued at a mount, which the follow watches.
 
+With `BTRFS_REBUILD_DISKS=scsi` the same test runs on three SCSI disks the rig
+attaches on a virtio-scsi controller
+([Development](./development.md#test-vm)), which the guest names `sda` to
+`sdc`. udev reads each one as a SAS disk: `ID_WWN` and
+`ID_WWN_WITH_EXTENSION` are its WWN (`0x5525400e20000002`), `ID_SERIAL` is
+`scsi_id`'s `3` and the WWN (`35525400e20000002`), from the disk's device
+identification page, and the serial the disk was given is only
+`ID_SCSI_SERIAL`, so LinuxIO records the WWN twice and never that serial
+(Ubuntu 26.04 with systemd 259 and kernel 7.0.0-44, Fedora 45 with systemd
+262 and kernel 7.3.4, alike). A disk is pulled by deleting its SCSI device in
+the guest and comes back by a scan of its address; while the mounted pool
+still held the dead `sdb` it came back as `sdd`, the next free name, and on
+7.3.4 the kernel had already said "btrfs device id 2 has gone missing". The
+rebuild found the disk by its WWN and serial under its new name. On 7.3.4
+every leg passed in one run of three (2026-11-30). On 7.0 the five legs
+before the returned disk dies again passed in each of six runs; in the four
+runs that reached it, the pool went read-only at the target's removal,
+before the rebuild's cancel, and the test stops there
+([Backlog](./TODO/backlog.md#storage-safety)). In four of the nine runs on
+SCSI disks a first sighting also refused the returned disk as having no WWN
+or serial, which the next run saw (same section).
+
 **A replace from the pool details** keeps a record too (`replaces` in
 `btrfs-pools.json`, `replace_record.go`), since its new disk can go away
 mid-copy as the rebuild's can, and LinuxIO's cancel (above) does not blank a
@@ -1098,8 +1120,11 @@ once it is fixed repairs what it missed.
   as one missing since before the first health run of a release that
   records identities, are never rebuilt onto automatically; the alert says
   why.
-- The rebuild was run in the test VM on Ubuntu's 7.0 and Fedora's 7.3.4;
-  on 6.8 it rests on its source.
+- The rebuild was run in the test VM on Ubuntu's 7.0 and Fedora's 7.3.4, on
+  virtio disks with a serial and on SCSI disks with a WWN, each pulled by one
+  clean remove; on 6.8 it rests on its source, and a SATA disk, a real SAS
+  disk's WWN and a pull that resets the link were not run
+  ([Backlog](./TODO/backlog.md#needs-a-real-machine-or-a-measurement)).
 - Since 7.1 a replace whose target is pulled mid-copy finishes onto the
   missing disk, and the kernel then corrupts its own memory: the finish
   puts that disk on the pool's allocation list without counting it writable

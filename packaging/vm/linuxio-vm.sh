@@ -29,7 +29,7 @@
 #        install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start |
 #        ssh [COMMAND] | ip | password |
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
-#        nic-attach | nic-detach | nic-mac |
+#        nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach |
 #        stop | reset | update | destroy | existing | locks N...|all |
 #        lock N:FD... | pick WANT N:FD... | running |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
@@ -845,13 +845,25 @@ memory_test() {
 	RUN_TEST_PASS=$test run_test memory "^${test}\$" "$@"
 }
 
-# The tests of test-btrfs-integration, on the VM's kernel.
+# The tests of test-btrfs-integration, on the VM's kernel. With
+# LINUXIO_VM_BTRFS_REBUILD_DISKS=scsi the rebuild tests take the SCSI disks
+# (scsi-attach) in place of vdc, vdd and vde, and the disks go afterwards.
 suite_btrfs() {
-	local name
+	local name links
+	local -a vars=(LINUXIO_RUN_BTRFS_INTEGRATION=1)
+	case ${LINUXIO_VM_BTRFS_REBUILD_DISKS:-} in
+	"") ;;
+	scsi)
+		links="$(scsi_attach)"
+		vars+=("LINUXIO_REBUILD_DISKS=${links}")
+		;;
+	*) die "unknown BTRFS_REBUILD_DISKS '${LINUXIO_VM_BTRFS_REBUILD_DISKS}' (scsi, or none for vdc, vdd and vde)" ;;
+	esac
 	for name in btrfs storage; do
 		push_test "$1" "$name"
-		run_test "$name" "${LINUXIO_VM_BTRFS_RUN:?mk/vm.mk sets it}" 20m LINUXIO_RUN_BTRFS_INTEGRATION=1
+		run_test "$name" "${LINUXIO_VM_BTRFS_RUN:?mk/vm.mk sets it}" 20m "${vars[@]}"
 	done
+	[[ -z ${LINUXIO_VM_BTRFS_REBUILD_DISKS:-} ]] || scsi_detach
 }
 
 # The memory suite (backend/bridge/handlers/memory, docs/memory.md "Tests"):
@@ -1384,6 +1396,69 @@ nic_detach() {
 	done
 }
 
+# Three more data disks, on a SCSI bus, which the btrfs suite attaches for the
+# rebuild tests (scsi-attach, scsi-detach): a virtio-scsi controller and three
+# 8 GiB volumes, made new at each attach so they are blank, each disk a target
+# of its own with LUN 0, as a SATA port or a SAS disk is. The guest names them
+# sdX and udev reads each one's WWN (wwn_of) and serial from the disk, as a
+# SAS disk's. They are attached live only, as the second network card is, so
+# a shutdown or a revert to clean leaves the VM without them, and the revert,
+# vm-destroy and scsi-detach delete the volumes. The controller takes the
+# domain's one free PCIe root port, the one the second network card takes:
+# the two do not go on one VM at once.
+readonly SCSI_VOLS=("${DOMAIN}-scsi1.qcow2" "${DOMAIN}-scsi2.qcow2" "${DOMAIN}-scsi3.qcow2")
+# libvirt's names of the disks, which the guest's need not be.
+readonly SCSI_DEVS=(sda sdb sdc)
+readonly SCSI_CONTROLLER="<controller type='scsi' index='0' model='virtio-scsi'/>"
+# NAA 5 (IEEE registered) under QEMU's OUI 52:54:00, one for each disk.
+wwn_of() { echo "5525400e2000000$1"; }
+
+scsi_attached() { v dumpxml "$DOMAIN" | grep -q "<controller type='scsi'"; }
+
+# Prints the guest's names of the disks, udev's links of their WWNs, once udev
+# has processed them: what the rebuild tests take (LINUXIO_REBUILD_DISKS).
+scsi_attach() {
+	local i path links=""
+	scsi_detach
+	connect
+	v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<<"$SCSI_CONTROLLER"
+	for i in 1 2 3; do
+		v vol-create-as "$POOL" "${SCSI_VOLS[i - 1]}" 8G --format qcow2 >/dev/null
+		path="$(v vol-path --pool "$POOL" "${SCSI_VOLS[i - 1]}")"
+		v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<EOF
+<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap'/><source file='${path}'/><target dev='${SCSI_DEVS[i - 1]}' bus='scsi'/><wwn>$(wwn_of "$i")</wwn><serial>linuxio-scsi${i}</serial><address type='drive' controller='0' bus='0' target='$((i - 1))' unit='0'/></disk>
+EOF
+		links+="/dev/disk/by-id/wwn-0x$(wwn_of "$i") "
+	done
+	vm_ssh "udevadm wait --settle --timeout=60 ${links}" </dev/null >&2 ||
+		die "${DOMAIN} did not show its SCSI disks within 60 seconds"
+	echo "${links% }"
+}
+
+# Nothing to detach when the domain is off; the volumes go either way. The
+# guest releases the controller after virsh returns, so this waits until it
+# has.
+scsi_detach() {
+	local dev vol deadline=$((SECONDS + 30))
+	if [[ "$(domain_state)" == running ]]; then
+		for dev in "${SCSI_DEVS[@]}"; do
+			if v domblklist "$DOMAIN" | awk -v dev="$dev" '$1 == dev { found = 1 } END { exit !found }'; then
+				v detach-disk "$DOMAIN" "$dev" --live >/dev/null
+			fi
+		done
+		if scsi_attached; then
+			v detach-device "$DOMAIN" /dev/stdin --live >/dev/null <<<"$SCSI_CONTROLLER"
+			while scsi_attached; do
+				((SECONDS < deadline)) || die "${DOMAIN} did not release its SCSI controller within 30 seconds"
+				sleep 1
+			done
+		fi
+	fi
+	for vol in "${SCSI_VOLS[@]}"; do
+		if vol_exists "$vol"; then v vol-delete --pool "$POOL" "$vol" >/dev/null; fi
+	done
+}
+
 # Shut the domain down in order when it runs, keeping its disks as they are:
 # the test targets end with this, so no VM runs unused.
 stop() {
@@ -1398,6 +1473,7 @@ reset() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
 	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 	v snapshot-revert "$DOMAIN" "$SNAPSHOT"
+	scsi_detach
 	disk_serials
 	guest_os
 	rm -f "${STATE}/installed"
@@ -1480,7 +1556,7 @@ destroy() {
 		if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 		v undefine "$DOMAIN" --snapshots-metadata >/dev/null
 	fi
-	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}"; do
+	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"; do
 		if vol_exists "$vol"; then v vol-delete --pool "$POOL" "$vol" >/dev/null; fi
 	done
 	rm -f "${STATE}/known_hosts" "${STATE}/installed"
@@ -1845,6 +1921,8 @@ throttle) throttle "${2:-}" "${3:-}" ;;
 nic-attach) nic_attach ;;
 nic-detach) nic_detach ;;
 nic-mac) echo "$NIC_MAC" ;;
+scsi-attach) scsi_attach ;;
+scsi-detach) scsi_detach ;;
 stop) stop ;;
 reset) reset ;;
 update) update ;;
@@ -1873,5 +1951,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac

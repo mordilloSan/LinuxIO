@@ -22,17 +22,18 @@ import (
 // TestBtrfsAutoRebuildIntegration runs the automatic rebuild's own code path
 // (CheckHealth deciding, Rebuild acting, Resync making the pool whole) on the
 // test VM's kernel, with the proof's rig: virtio data disks pulled off the
-// PCI bus and plugged back. The disks carry serials (packaging/vm), which is
-// the identity the rebuild checks. It rebuilds a raid1 pool onto its
-// returned disk in the state an older kernel keeps a dropped member in and
-// in the state a degraded mount leaves; refuses a clone of the member on
-// another disk, by its identity, and two disks that both claim the member;
-// replaces the member onto the pool's hot spare; and, when the returned disk
-// dies again during the rebuild, keeps the record, fails loudly, and lets
-// LinuxIO's own mount erase the disk the kernel would otherwise "resume"
-// past every extent, after which a person's replace makes the pool whole;
-// the same when the replace is followed by a later run rather than watched
-// by the run that started it.
+// PCI bus and plugged back, or with LINUXIO_REBUILD_DISKS SCSI disks deleted
+// from their SCSI host and scanned back. The disks carry serials, and the
+// SCSI disks a WWN (packaging/vm), the identity the rebuild checks. It
+// rebuilds a raid1 pool onto its returned disk in the state an older kernel
+// keeps a dropped member in and in the state a degraded mount leaves;
+// refuses a clone of the member on another disk, by its identity, and two
+// disks that both claim the member; replaces the member onto the pool's hot
+// spare; and, when the returned disk dies again during the rebuild, keeps
+// the record, fails loudly, and lets LinuxIO's own mount erase the disk the
+// kernel would otherwise "resume" past every extent, after which a person's
+// replace makes the pool whole; the same when the replace is followed by a
+// later run rather than watched by the run that started it.
 func TestBtrfsAutoRebuildIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_BTRFS_INTEGRATION") != "1" {
 		t.Skip("set LINUXIO_RUN_BTRFS_INTEGRATION=1 and run as root")
@@ -79,15 +80,17 @@ type autoRig struct {
 	*rebuildRig
 }
 
-// requireSerials skips the test on disks without the serial the rebuild
-// recognises them by: a VM defined before the rig gave them one, until its
-// next make vm-reset.
+// requireSerials skips the test on disks without the WWN or serial the
+// rebuild recognises them by: a VM defined before the rig gave the virtio
+// disks a serial, until its next make vm-reset. It logs what udev read.
 func (a *autoRig) requireSerials() {
 	disks, err := wholeDisks()
 	a.must("whole disks", err)
-	for _, name := range []string{"vdc", "vdd", "vde"} {
-		if disk, ok := diskOf("/dev/"+name, disks); !ok || !disk.named() {
-			a.t.Skipf("/dev/%s has no serial (%+v): run make vm-reset, which gives the rig's data disks one", name, disk)
+	for _, d := range a.disks {
+		disk, ok := diskOf(d.dev, disks)
+		a.t.Logf("%s: WWN %q, serial %q", d.dev, disk.WWN, disk.Serial)
+		if !ok || !disk.named() {
+			a.unusable("%s has no WWN or serial (%+v): run make vm-reset, which gives the rig's data disks a serial", d.dev, disk)
 		}
 	}
 }

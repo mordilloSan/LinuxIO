@@ -118,6 +118,11 @@ RELAY_ROOT_RUN := ^Test(Bridge(Forwards|Fails|Watch|Events|Reports)|PrivilegedBr
 # systemd's zram-generator, the Fedora and RHEL path, on a VM without
 # zram-tools (run make vm-reset first). docs/memory.md, "Tests".
 ZRAM_PROVIDER ?=
+# BTRFS_REBUILD_DISKS=scsi runs the btrfs suite's rebuild tests on three SCSI
+# disks with a WWN, attached for the suite (scsi-attach in the script), in
+# place of the virtio disks vdc, vdd and vde. docs/development.md, "Test VM".
+BTRFS_REBUILD_DISKS ?=
+export LINUXIO_VM_BTRFS_REBUILD_DISKS := $(BTRFS_REBUILD_DISKS)
 export LINUXIO_VM_BTRFS_RUN := $(BTRFS_INTEGRATION_RUN)
 export LINUXIO_VM_FILEBROWSER_RUN := $(FILEBROWSER_ROOT_RUN)
 export LINUXIO_VM_RELAY_RUN := $(RELAY_ROOT_RUN)

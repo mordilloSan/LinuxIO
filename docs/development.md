@@ -211,6 +211,22 @@ A VM created before the disks had serials gets them at its next
 to `clean` brings back the definition the snapshot kept; `make vm-update`
 takes the snapshot again with them.
 
+The rig's `scsi-attach` adds three more data disks to the running domain for
+the btrfs rebuild tests (`BTRFS_REBUILD_DISKS=scsi`, below): a virtio-scsi
+controller and three new, blank 8 GiB volumes, `linuxio-e2e…-scsi1.qcow2` to
+`-scsi3.qcow2`, each disk a SCSI target of its own with a WWN
+(`0x5525400e20000001` to `…3`) and a serial (`linuxio-scsi1` to `-scsi3`).
+The guest names them `sda` to `sdc` and udev reads them as a SAS disk's:
+`ID_WWN` and `ID_WWN_WITH_EXTENSION` are the WWN, `ID_SERIAL` is udev's
+`3` followed by the WWN (from the disk's device identification page), and the
+serial is `ID_SCSI_SERIAL`; it prints `/dev/disk/by-id/wwn-0x…` for each once
+udev has them. They are attached live only, never to the definition, so a
+shutdown or a revert to `clean` leaves the VM without them; `scsi-detach`,
+which the suite runs once its tests pass, the revert and `make vm-destroy`
+delete the volumes, and the next `scsi-attach` makes them new. The
+controller takes the domain's one free PCIe root port, which `nic-attach`
+(below) also takes, so the two are not used on one VM at once.
+
 The domain also carries LinuxIO's own libvirt metadata, `os="ubuntu"` or
 `os="fedora"`, the element a VM created in LinuxIO has, so the dashboard and
 VM pages show the distribution's logo and not a plain screen. A VM created
@@ -794,7 +810,27 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
 - `vm-test-btrfs-integration` builds the `common/btrfs` and
   `bridge/handlers/storage` test binaries on the host,
   prints the VM's kernel version and runs the same tests as
-  `test-btrfs-integration`, as root in the VM.
+  `test-btrfs-integration`, as root in the VM. With `BTRFS_REBUILD_DISKS=scsi`
+  it first attaches the SCSI disks (`scsi-attach`, above), and the rebuild
+  tests take them in place of `vdc`, `vdd` and `vde` (`LINUXIO_REBUILD_DISKS`,
+  their WWN links), failing rather than skipping when one is missing, not
+  blank or without a WWN or serial. They pull such a disk by deleting its SCSI
+  device in the guest (`/sys/bus/scsi/devices/H:C:T:L/delete`, the SCSI
+  layer's `scsi_remove_device`, which libata and the SAS transport also end
+  in when a disk's link goes) and bring it back with a scan of its address
+  (`/sys/class/scsi_host/hostH/scan`), as a hot-plug scan does. The
+  hypervisor's own detach and attach (`virsh detach-disk` and
+  `attach-device --live`) end in the same remove and add in the guest, the
+  disk being gone already when the guest flushes its cache
+  (`Synchronize Cache(10) failed: ... DID_BAD_TARGET`), as on a real pull; it
+  was run by hand under a mounted pool, while only the guest can pull a disk
+  at the moment a test needs it, mid-copy. `TestBtrfsRebuildProofIntegration`
+  takes them too, but was not run on them, and its reboot phases need the
+  virtio disks, since a shutdown removes the SCSI ones.
+  `BTRFS_INTEGRATION_RUN` applies to the storage test binary too, and the
+  rig fails a pattern that matches none of a binary's tests, so a run
+  narrowed to the rebuild names one of the storage tests as well:
+  `make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
 - `vm-test-memory-integration` builds the `bridge/handlers/memory` test binary
   on the host and runs the memory suite (`suite_memory` in
   `packaging/vm/linuxio-vm.sh`) as root in the VM: the swap files LinuxIO
