@@ -273,6 +273,7 @@ func MountOfflinePool(ctx context.Context, pool BtrfsOfflinePool, mountpoint str
 		return fmt.Errorf("%w: %s. %s", ErrUnclearDisks, plan.reason, plan.wayOut)
 	}
 	pool = erased
+	asked := degraded
 	degraded = degraded || plan.degraded || missingDisks(pool) > missing
 	for _, l := range pool.legs {
 		// ENOENT: the kernel never registered it. A path is never empty
@@ -288,6 +289,10 @@ func MountOfflinePool(ctx context.Context, pool BtrfsOfflinePool, mountpoint str
 	}
 	if err := MountPool(ctx, pool.Devices[0], mountpoint, options, degraded); err != nil {
 		return err
+	}
+	if degraded && !asked {
+		// The caller's own line can only say what it asked for.
+		slog.Warn("btrfs pool mounted degraded without its replace target", "uuid", pool.UUID, "mountpoint", mountpoint)
 	}
 	settleUnverifiedRebuild(ctx, pool.UUID, mountpoint)
 	settleUnfinishedReplaces(ctx, pool.UUID, mountpoint)

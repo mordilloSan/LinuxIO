@@ -429,7 +429,7 @@ func MountBtrfsPool(ctx context.Context, req apischema.BtrfsPoolMountRequest) (b
 			return btrfs.BtrfsFilesystem{}, fmt.Errorf("pool %s is mounted but could not be added to /etc/fstab: %w", pool.UUID, err)
 		}
 	}
-	slog.Info("btrfs pool mounted", "uuid", pool.UUID, "mountpoint", mountpoint, "degraded", req.Degraded)
+	slog.Info("btrfs pool mounted", "uuid", pool.UUID, "mountpoint", mountpoint, "degradedAsked", req.Degraded)
 	return btrfs.FindFilesystem(ctx, pool.UUID)
 }
 
