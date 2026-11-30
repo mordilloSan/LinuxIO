@@ -81,6 +81,11 @@ the [backlog](./backlog.md).
   checked by hand on kernel 7.0 (the scrub was interrupted, issued again and
   finished); a frozen cgroup and a frozen filesystem are tested.
 
+- Reporting the two kernel bugs a replace hits when its target disk drops
+  out ([Btrfs](../btrfs.md#known-limits)) to linux-btrfs. Decided
+  2026-11-30: the owner does not send the reports. LinuxIO's cancel of such
+  a replace and its restart message stay as they are.
+
 ## One thing named in many places, with no silent consequence
 
 Convert one when touching its file:

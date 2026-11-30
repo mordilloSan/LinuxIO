@@ -1114,8 +1114,10 @@ once it is fixed repairs what it missed.
   again, and both with `btrfs` and `mount` alone on `scsi_debug` disks, on
   7.3.4 and on 7.4-rc4; without `slub_debug` two of five runs of the root
   tests ended with the guest crashed. An upstream bug, as is the count of
-  writable disks the cancel leaves one short (above). After the finish only
-  a restart of the server puts the kernel right. After the cancel the count
+  writable disks the cancel leaves one short (above); neither is reported
+  to linux-btrfs ([Rejected](./TODO/rejected.md#storage-and-jobs)). After
+  the finish only a restart of the server puts the kernel right. After the
+  cancel the count
   is right again once the kernel forgets the pool: a restart, or, with the
   pool unmounted, `btrfs device scan --forget` (7.3.4 and 7.4-rc4; the file
   written after the cancel read back intact), which LinuxIO does not do: it

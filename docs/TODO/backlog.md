@@ -42,31 +42,6 @@ btrfs-progs do, gets an independent review, and adds a root test on loop
 devices (`make test-btrfs-integration`, and `make vm-test-btrfs-integration`
 after a change that issues ioctls).
 
-- Since 7.1 a replace whose target disk drops out mid-copy leaves the
-  kernel corrupting its own memory ([Btrfs](../btrfs.md#known-limits)): the
-  finish onto the missing disk leaves one more disk on the pool's
-  allocation list than it counts writable, and every recalculation of free
-  space then writes 32 bytes past an array (`alloc_virtual_chunk`); after
-  an unmount, a scan of the returned disk frees a device still on that
-  list. Seen with `slub_debug` on Fedora's 7.3.4 in the test VM, during
-  LinuxIO's degraded mount in `TestBtrfsAutoRebuildIntegration` ("dies
-  again") and with `btrfs` and `mount` alone, there and on 7.4-rc4; two of
-  five runs without it ended with the guest crashed. The automatic rebuild
-  reaches it when its disk drops out again, and so does a replace from the
-  pool details. LinuxIO now cancels such a replace within two seconds, and
-  says to restart the server after the cancel too: on these kernels it
-  leaves the kernel's count of the pool's writable disks one short, so the
-  pool gets no new chunk and cannot be mounted read-write again until the
-  kernel forgets it (`btrfs_remove_bdev` takes a replace target off a count
-  it was never in). Open: neither bug is reported upstream. Both are
-  reproduced on `scsi_debug` disks (the steps are `btrfs replace start`,
-  the target removed from its bus mid-copy, then for the first `umount`,
-  the disk back and scanned, `mount`, and for the second `btrfs replace
-  cancel`, `umount`, `mount`), and no report or fix was found in the
-  linux-btrfs patchwork; the two reports are written for the owner to send
-  to linux-btrfs. Once sent, their links go under Btrfs's Known limits and
-  this item is deleted. **checked**
-
 ## Visible bugs
 
 - A `swapoff` can wake the OOM killer inside a memory-limited cgroup (a
