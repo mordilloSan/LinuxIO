@@ -265,12 +265,8 @@ const BtrfsSubvolumesCard = ({
               <AppTypography style={{ fontWeight: 600 }} variant="body2">
                 {path.split("/").pop()}
               </AppTypography>
-              {isDefault && (
-                <AppChip label="Default" size="small" variant="soft" />
-              )}
-              {readOnly && (
-                <AppChip label="Read-only" size="small" variant="soft" />
-              )}
+              {isDefault && <AppChip label="Default" variant="soft" />}
+              {readOnly && <AppChip label="Read-only" variant="soft" />}
             </div>
             <AppTypography color="text.secondary" noWrap variant="caption">
               {hostPaths.get(path) ?? path}
@@ -326,7 +322,6 @@ const BtrfsSubvolumesCard = ({
                 color={use === "Docker" ? "primary" : "success"}
                 key={use}
                 label={use}
-                size="small"
                 variant="soft"
               />
             ))}

@@ -281,7 +281,6 @@ const BtrfsDevicesCard = ({ filesystem }: { filesystem: BtrfsFilesystem }) => {
               <AppChip
                 color="error"
                 label={row.original.droppedOut ? "Dropped out" : "Missing"}
-                size="small"
                 variant="soft"
               />
             )}

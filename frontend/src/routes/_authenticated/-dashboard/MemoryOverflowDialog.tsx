@@ -160,20 +160,10 @@ const ModeRow = ({
         </span>
         <span className="memory-row__chips" id={`${id}-chips`}>
           {row.recommended ? (
-            <AppChip
-              color="primary"
-              label="Recommended"
-              size="small"
-              variant="soft"
-            />
+            <AppChip color="primary" label="Recommended" variant="soft" />
           ) : null}
           {row.current ? (
-            <AppChip
-              color="default"
-              label="Current"
-              size="small"
-              variant="outlined"
-            />
+            <AppChip color="default" label="Current" variant="outlined" />
           ) : null}
         </span>
       </span>

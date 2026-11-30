@@ -117,14 +117,12 @@ export default function VMListTable({
             <AppChip
               color="info"
               label={ACTION_PROGRESS_LABEL[pendingAction]}
-              size="small"
               variant="soft"
             />
           ) : (
             <AppChip
               color={stateChipColor(row.original.state)}
               label={normalizeState(row.original.state)}
-              size="small"
               variant="soft"
             />
           );

@@ -358,12 +358,7 @@ const StorageOverview = () => {
                 >
                   <AppTypography variant="body2">{path}</AppTypography>
                   {protocols.map((protocol) => (
-                    <AppChip
-                      key={protocol}
-                      label={protocol}
-                      size="small"
-                      variant="soft"
-                    />
+                    <AppChip key={protocol} label={protocol} variant="soft" />
                   ))}
                 </li>
               ))}

@@ -127,19 +127,14 @@ const BtrfsReplicationCard = ({ uuid }: { uuid: string }) => {
         if (lastError) {
           return (
             <AppTooltip title={lastError}>
-              <AppChip
-                color="error"
-                label="Error"
-                size="small"
-                variant="soft"
-              />
+              <AppChip color="error" label="Error" variant="soft" />
             </AppTooltip>
           );
         }
         return enabled ? (
-          <AppChip color="success" label="OK" size="small" variant="soft" />
+          <AppChip color="success" label="OK" variant="soft" />
         ) : (
-          <AppChip label="Disabled" size="small" variant="soft" />
+          <AppChip label="Disabled" variant="soft" />
         );
       },
     },

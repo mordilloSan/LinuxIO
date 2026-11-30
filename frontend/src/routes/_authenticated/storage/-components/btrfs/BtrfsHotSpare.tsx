@@ -374,12 +374,7 @@ const BtrfsHotSpare = ({
         <AppTypography variant="body2">Hot spare</AppTypography>
         {spare && state ? (
           <>
-            <AppChip
-              color={state.color}
-              label={state.label}
-              size="small"
-              variant="soft"
-            />
+            <AppChip color={state.color} label={state.label} variant="soft" />
             <AppTypography color="text.secondary" variant="caption">
               {[
                 spare.device || "Not connected",

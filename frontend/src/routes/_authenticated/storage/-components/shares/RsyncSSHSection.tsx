@@ -39,7 +39,6 @@ export default function RsyncSSHSection({ status }: { status: RsyncStatus }) {
         subtitle="TOS encryption mode through a Linux account"
         titleAdornment={
           <AppChip
-            size="small"
             variant="soft"
             color={checked ? (available ? "success" : "warning") : "default"}
             label={

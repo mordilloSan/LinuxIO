@@ -144,7 +144,6 @@ const CompressionControl = ({
             ? "Kept after a restart"
             : "Until the next restart"
         }
-        size="small"
         variant="soft"
       />
     </div>

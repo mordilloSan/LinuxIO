@@ -135,7 +135,6 @@ const UpdateHistory = () => {
         <AppChip
           color="success"
           label={row.original.upgrades.length}
-          size="small"
           style={{
             minWidth: 40,
           }}

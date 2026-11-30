@@ -153,7 +153,6 @@ const MdRaidDetails = ({ array }: { array: MDArray }) => {
               }
               key={word}
               label={MEMBER_STATE[word] ?? word}
-              size="small"
               variant="soft"
             />
           ))}
@@ -328,7 +327,6 @@ const MdRaidDetails = ({ array }: { array: MDArray }) => {
                   ? `Degraded (${array.degraded} missing)`
                   : "Healthy"
               }
-              size="small"
               variant="soft"
             />
             <AppTypography color="text.secondary" variant="caption">

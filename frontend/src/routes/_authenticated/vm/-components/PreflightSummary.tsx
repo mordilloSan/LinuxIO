@@ -38,7 +38,6 @@ export default function PreflightSummary({
           color={ok ? "success" : ok === false ? "warning" : "default"}
           key={label}
           label={label}
-          size="small"
           variant="soft"
         />
       ))}

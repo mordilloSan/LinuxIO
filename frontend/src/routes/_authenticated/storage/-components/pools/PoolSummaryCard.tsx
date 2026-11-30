@@ -98,7 +98,6 @@ const PoolSummaryCard = ({
             <AppChip
               key={disk.key}
               label={`${disk.name} · ${formatFileSize(disk.sizeBytes)}`}
-              size="small"
               variant="soft"
             />
           ))}

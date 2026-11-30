@@ -175,12 +175,7 @@ const DockerAutoUpdateSettingsSection = ({
                   gap: "var(--app-space-4)",
                 }}
               >
-                <AppChip
-                  color="warning"
-                  label={name}
-                  size="small"
-                  variant="soft"
-                />
+                <AppChip color="warning" label={name} variant="soft" />
                 <AppTypography color="text.secondary" variant="body2">
                   {reason}
                 </AppTypography>
@@ -263,16 +258,10 @@ const DockerAutoUpdateSettingsSection = ({
             label={
               serverState?.timer_enabled ? "Timer enabled" : "Timer disabled"
             }
-            size="small"
             variant="soft"
           />
           {serverState?.timer_active && (
-            <AppChip
-              color="info"
-              label="Timer active"
-              size="small"
-              variant="soft"
-            />
+            <AppChip color="info" label="Timer active" variant="soft" />
           )}
           <AppSwitch
             aria-label="Enable scheduled update checks"
@@ -601,7 +590,6 @@ const DockerAutoUpdateSettingsSection = ({
                 color="warning"
                 key={name}
                 label={name}
-                size="small"
                 title="Selected container is not currently present"
                 variant="soft"
               />

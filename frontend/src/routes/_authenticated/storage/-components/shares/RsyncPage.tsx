@@ -217,7 +217,6 @@ export default function RsyncPage() {
               <AppChip
                 label={status.active ? "Running" : "Stopped"}
                 color={status.active ? "success" : "default"}
-                size="small"
                 variant="soft"
               />
             }

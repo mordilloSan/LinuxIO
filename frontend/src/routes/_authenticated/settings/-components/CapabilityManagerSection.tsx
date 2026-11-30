@@ -608,7 +608,6 @@ const CapabilityManagerSection = () => {
                     <AppChip
                       color={status.color}
                       label={status.label}
-                      size="small"
                       variant="soft"
                     />
                   </div>
