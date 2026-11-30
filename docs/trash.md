@@ -162,9 +162,9 @@ a trash for them:
   index keeps sizes for, where the folder's own details would count every
   entry below it. It answers `size`, `pending` as a folder's size does, and
   `partial` when the index holds nothing for a trash in use (an excluded
-  path, a network mount, a trash not indexed yet) or when a trash opens but
-  cannot be read (a failing disk): `size` is then a lower bound and the page
-  says "at least". Such a trash is left out with a Debug line rather than
+  path, a trash not indexed yet), when a trash opens but cannot be read (a
+  failing disk) or when the home trash is on a network mount and is not
+  looked at: `size` is then a lower bound and the page says "at least". Such a trash is left out with a Debug line rather than
   failing the route, which every folder view asks for, so one bad disk does
   not take the size away from the others. A trash made since the last scan, as
   by the first move into it, has rows in the index for its items and none
@@ -182,8 +182,12 @@ a trash for them:
   looks for trashes on local mounts only (`localMountPoints`): not on a
   network filesystem, which blocks whoever touches it while its server does
   not answer, and not on an automount point with nothing mounted on it, which
-  looking at would mount. The index's own rule says which filesystems are
-  network ones (`ExternalFilesystem` in `backend/indexer/api`).
+  looking at would mount. That holds for the home trash and for a disk
+  mounted inside such a mount, whose paths go through it, and a shared
+  `.Trash` that is a link is no trash, as the trash specification has it:
+  anyone can make one on a mount all may write to, and it would lead the
+  look into the mount it names. The index's own rule says which filesystems
+  are network ones (`ExternalFilesystem` in `backend/indexer/api`).
 
 Listing the Trash tells the indexer to refresh the `files/` folder of each
 trash it read an item from (`refreshTrashesInIndexer`), as listing a folder
@@ -491,8 +495,16 @@ Open work on the Trash is in the [backlog](./TODO/backlog.md).
   say nothing for a trash on a path the index leaves out, where the total
   reads "at least".
 - A trash on a network mount is listed in the Trash and not counted in the
-  Trash's total, also where the index is set to include network mounts; the
-  total does not say so.
+  Trash's total, also where the index is set to include network mounts. The
+  total says "at least" when that trash is the home trash and says nothing
+  for another one. A home that is a link into a network mount is not
+  recognised as one, and a local disk an automounter mounts below its own
+  mount point (an indirect autofs map) is left out as well.
+- Which mount is on top of a mount point is read from the order of
+  `/proc/self/mountinfo`, so a network mount moved onto a local one made
+  after it (`mount --move`) counts as local.
+- A shared `.Trash` swapped for a link between the check and the look into
+  it is still followed, by a lookup that reads no file.
 - The size in the delete question and its toast is the size the page held
   when the delete was asked for, a file's as listed and a folder's as
   indexed; it is left out when one of the items has none.

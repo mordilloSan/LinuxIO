@@ -475,6 +475,10 @@ func ListTrash(ctx context.Context, home string, uid int) ([]TrashItem, error) {
 // whether the trash holds anything. A test makes it fail as a failing disk does.
 var readTrashNames = func(files *os.File) ([]string, error) { return files.Readdirnames(1) }
 
+// readMountinfo reads this mount namespace's mounts. A variable so a test can
+// put a home on a network mount.
+var readMountinfo = func() ([]byte, error) { return os.ReadFile("/proc/self/mountinfo") }
+
 // TrashFilesInUse returns the files folder of each of the user's trashes
 // that holds an item, by the real path of the handle it was reached through,
 // as ListTrash reaches it: a trash that cannot be opened safely is left out,
@@ -493,15 +497,18 @@ func TrashFilesInUse(ctx context.Context, home string, uid int) ([]string, bool,
 		return nil, false, err
 	}
 	defer root.Close()
-	var points []string
-	if data, err := os.ReadFile("/proc/self/mountinfo"); err == nil {
-		points = localMountPoints(string(data))
+	var points, away []string
+	if data, err := readMountinfo(); err == nil {
+		points, away = localMountPoints(string(data))
 	}
 
 	owner := Owner{UID: uint32(uid), Set: os.Geteuid() == 0}
 	var inUse []string
-	unread := false
-	for _, trash := range trashDirsOn(root, filepath.Clean(home), uid, points) {
+	// The home trash is on the list whatever the home is on. Left out, what
+	// it holds is not known.
+	unread := under(homeTrashDir(filepath.Clean(home)), away)
+	trashes := slices.DeleteFunc(trashDirsOn(root, filepath.Clean(home), uid, points), func(trash string) bool { return under(trash, away) })
+	for _, trash := range trashes {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
@@ -1198,11 +1205,17 @@ func trashDirs(root *fsroot.FSRoot, home string, uid int) []string {
 // trashDirsOn is trashDirs for the given mount points.
 func trashDirsOn(root *fsroot.FSRoot, home string, uid int, points []string) []string {
 	dirs := []string{homeTrashDir(home)}
+	id := strconv.Itoa(uid)
 	for _, point := range points {
-		for _, candidate := range []string{
-			filepath.Join(point, ".Trash", strconv.Itoa(uid)),
-			filepath.Join(point, ".Trash-"+strconv.Itoa(uid)),
-		} {
+		var candidates []string
+		// A linked .Trash is no trash (the trash spec says so), and anyone can
+		// make one on /dev/shm that leads the look below into another mount.
+		// shortcut: a folder swapped for a link after this check is still
+		// followed by the Lstat below; walk by handle if that ever matters.
+		if info, err := root.Root.Lstat(relPath(filepath.Join(point, ".Trash"))); err == nil && info.IsDir() {
+			candidates = append(candidates, filepath.Join(point, ".Trash", id))
+		}
+		for _, candidate := range append(candidates, filepath.Join(point, ".Trash-"+id)) {
 			if slices.Contains(dirs, candidate) {
 				continue
 			}
@@ -1237,9 +1250,10 @@ func mountPoints() []string {
 // filesystem, which blocks whoever touches it while its server does not
 // answer, and not an automount point with nothing mounted on it, which
 // looking at would mount. Mounts stack, and the last one named for a mount
-// point is the one on top, which decides.
-func localMountPoints(mountinfo string) []string {
-	var points []string
+// point is the one on top, which decides. A local mount below one that is
+// left out is left out too, since its path goes through that one. The
+// second result is the mount points left out for what they are.
+func localMountPoints(mountinfo string) (points, away []string) {
 	local := map[string]bool{}
 	for line := range strings.SplitSeq(mountinfo, "\n") {
 		pre, post, ok := strings.Cut(line, " - ")
@@ -1254,7 +1268,19 @@ func localMountPoints(mountinfo string) []string {
 		fsType, source := strings.ToLower(after[0]), strings.ToLower(after[1])
 		local[point] = fsType != "autofs" && !indexerapi.ExternalFilesystem(fsType, source)
 	}
-	return slices.DeleteFunc(points, func(point string) bool { return !local[point] })
+	for _, point := range points {
+		if !local[point] {
+			away = append(away, point)
+		}
+	}
+	return slices.DeleteFunc(points, func(point string) bool { return under(point, away) }), away
+}
+
+// under reports whether path is one of dirs or inside one.
+func under(path string, dirs []string) bool {
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, "/")+"/")
+	})
 }
 
 // trashedEntry checks that path is an item directly inside one of uid's trash
