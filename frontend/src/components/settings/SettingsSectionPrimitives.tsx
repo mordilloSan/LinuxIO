@@ -303,7 +303,6 @@ export const ToggleCard = ({
         </AppTypography>
         <AppTypography
           color="text.secondary"
-          noWrap
           style={{ lineHeight: 1.35 }}
           variant="caption"
         >

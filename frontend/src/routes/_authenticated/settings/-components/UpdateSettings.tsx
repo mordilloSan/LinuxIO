@@ -630,6 +630,7 @@ const ExtraOriginsField = ({
                   ),
               )
             }
+            size="small"
           />
         }
         key={pattern}

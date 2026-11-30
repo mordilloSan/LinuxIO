@@ -703,15 +703,10 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
             marginTop: "auto",
           }}
         >
-          <AppButton disabled={saving} onClick={onClose} size="small">
+          <AppButton disabled={saving} onClick={onClose}>
             Cancel
           </AppButton>
-          <AppButton
-            disabled={saving}
-            onClick={handleSave}
-            size="small"
-            variant="contained"
-          >
+          <AppButton disabled={saving} onClick={handleSave} variant="contained">
             {saving ? "Saving…" : "Apply Configuration"}
           </AppButton>
         </div>
