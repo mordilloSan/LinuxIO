@@ -181,8 +181,14 @@ test("searches the output and opens a link in it", async ({
   await field.fill("nowhere");
   await expect(page.getByRole("status")).toHaveText("No match");
 
-  // A URL in the output opens in a tab of its own.
-  const link = await rows.getByText("https://example.com/guide").boundingBox();
+  // A URL in the output opens in a tab of its own. Clearing the selection for
+  // the failed search redraws every row on the next frame, which can replace
+  // the span between finding and measuring it, so measure until it holds.
+  const linkText = rows.getByText("https://example.com/guide");
+  let link = await linkText.boundingBox();
+  await expect
+    .poll(async () => (link = await linkText.boundingBox()))
+    .not.toBeNull();
   if (!link) throw new Error("the link is not on the screen");
   const opening = page.waitForEvent("popup");
   await page.mouse.move(link.x + link.width - 40, link.y + link.height / 2);
