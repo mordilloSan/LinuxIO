@@ -33,7 +33,7 @@ done
 # (c) the index maps code to docs: every doc in docs/ has a row in docs/README.md, and
 # every row names code that exists, or "-" for a doc that covers none.
 index=$(bash scripts/docs-for.sh --rows)
-for f in docs/*.md; do
+for f in docs/*.md docs/development/*.md; do
 	[ "$f" = docs/README.md ] && continue
 	grep -qF "$f"$'\t' <<<"$index" || report docs/README.md index "a row for $f"
 done

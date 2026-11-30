@@ -64,6 +64,8 @@ input is converted with an explicit format so QEMU never probes it. The
 requested disk size only grows the image. An OVF descriptor without EFI
 firmware defines the VM with BIOS boot.
 
+## Tests
+
 Automated unit tests use local HTTP fixtures and real filesystem locks, with
 QEMU/XZ command doubles. Real libvirt VM creation remains a host integration
 check.

@@ -235,11 +235,6 @@ package updates on the Updates page rather than updating itself; a `claude`
 the user installed another way satisfies it as well. See
 [Capabilities](./capabilities.md#claude-code-and-the-assistant-agents).
 
-`make test-assistant-agent-integration` installs all three agents with the
-real npm into a temporary home and starts each far enough to answer
-`initialize`. It needs Node.js, network access and `claude` on the PATH. Its
-output is also kept in `.cache/test-logs/test-assistant-agent-integration.log`.
-
 ## Client behavior
 
 The browser uses `@agentclientprotocol/sdk` (`frontend/src/api/acp/`: a
@@ -829,35 +824,11 @@ The form is unstable, so a new adapter pin can change it. What follows was
 read from the source of `claude-agent-acp` (`dist/acp-agent.js`,
 `native-subagents.js`, `subagent-replay.js`) and checked against a chat
 with the real adapter, recorded with every update it sent (the adapter's
-version and the date are at the top of the unit test below): two subagents
+version and the date are at the top of the unit test, see
+[Recording a subagent chat](#recording-a-subagent-chat)): two subagents
 started at once, one of them in the background and starting one of its own,
 a `SendMessage` to a finished one, a subagent stopped with `session/cancel`,
-and the same chat loaded again. The recording is
-`frontend/src/test/assistantSubagentTrace.json`, with paths and session ids
-replaced. A unit test replays it through the store
-(`-components/subagentTrace.test.ts`) and the browser spec through the page
-(`test/browser/assistant.spec.ts`), so a new pin is checked by recording the
-chat again with `make record-subagent-trace`
-(`frontend/scripts/record-subagent-trace.mjs`). It installs the pinned
-adapter in `.cache/subagent-trace/agent`, leaving the copy the installed
-LinuxIO runs at that release's pin, starts it with the Assistant's profile
-(which holds the sign-in) and client capabilities, reads every
-message off the wire, stops the Sleeper a few seconds into its work as the
-Stop button would, and loads the chat in a second adapter. It replaces the
-recording and moves the test's header only when the sessions, marks and the
-stopped subagent are what the tests replay and nothing asked for permission;
-otherwise it leaves the recording in `.cache/subagent-trace/trace.json`.
-The tests still hold the rows, calls, wording and times of one recording,
-and the model differs from chat to chat (a `sleep` where it once scheduled
-a wakeup, `echo` where it once used Write), so a new recording is followed
-by updating them, each change checked against the recording.
-Since it is a chat on the owner's Claude login, the owner runs it. The
-recording runs in the `auto` mode on Sonnet, whatever the profile's default
-model is (`MODEL=` names another of the adapter's models), and asks nothing; a permission request from
-a subagent was seen in a chat set to Manual on 2026-11-13, with two subagents
-asking at once. No chat has shown whether a
-subagent Claude Code moves to the background by itself gets its launch note
-as a report.
+and the same chat loaded again.
 
 What the adapter sends:
 
@@ -1138,6 +1109,43 @@ deliberately holds no vendor credentials; the CLI keeps its own login.
 
 The chosen agent starts only when its own capability is available, and
 `claude` also needs `claude_code`. See [Capabilities](./capabilities.md).
+
+## Tests
+
+`make test-assistant-agent-integration` installs all three agents with the
+real npm into a temporary home and starts each far enough to answer
+`initialize`. It needs Node.js, network access and `claude` on the PATH. Its
+output is also kept in `.cache/test-logs/test-assistant-agent-integration.log`.
+
+### Recording a subagent chat
+
+The [Subagent sessions](#subagent-sessions) above rest on one recorded chat.
+The recording is
+`frontend/src/test/assistantSubagentTrace.json`, with paths and session ids
+replaced. A unit test replays it through the store
+(`-components/subagentTrace.test.ts`) and the browser spec through the page
+(`test/browser/assistant.spec.ts`), so a new pin is checked by recording the
+chat again with `make record-subagent-trace`
+(`frontend/scripts/record-subagent-trace.mjs`). It installs the pinned
+adapter in `.cache/subagent-trace/agent`, leaving the copy the installed
+LinuxIO runs at that release's pin, starts it with the Assistant's profile
+(which holds the sign-in) and client capabilities, reads every
+message off the wire, stops the Sleeper a few seconds into its work as the
+Stop button would, and loads the chat in a second adapter. It replaces the
+recording and moves the test's header only when the sessions, marks and the
+stopped subagent are what the tests replay and nothing asked for permission;
+otherwise it leaves the recording in `.cache/subagent-trace/trace.json`.
+The tests still hold the rows, calls, wording and times of one recording,
+and the model differs from chat to chat (a `sleep` where it once scheduled
+a wakeup, `echo` where it once used Write), so a new recording is followed
+by updating them, each change checked against the recording.
+Since it is a chat on the owner's Claude login, the owner runs it. The
+recording runs in the `auto` mode on Sonnet, whatever the profile's default
+model is (`MODEL=` names another of the adapter's models), and asks nothing; a permission request from
+a subagent was seen in a chat set to Manual on 2026-11-13, with two subagents
+asking at once. No chat has shown whether a
+subagent Claude Code moves to the background by itself gets its launch note
+as a report.
 
 ## Out of scope in v1
 

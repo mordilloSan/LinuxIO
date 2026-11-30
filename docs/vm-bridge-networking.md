@@ -359,7 +359,7 @@ stable, Ubuntu LTS, current and previous Fedora):
   NICs that already carry a NetworkManager auto-profile.** Revisit only when a
   real host needs them.
 
-## Verification
+## Tests
 
 Automated coverage includes:
 

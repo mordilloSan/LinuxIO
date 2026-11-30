@@ -313,10 +313,7 @@ created. Create, Format, Delete and Initialize hold the lock systemd-udevd
 honours on the whole disk
 ([block device locking](https://systemd.io/BLOCK_DEVICE_LOCKING/)), so until
 they finish udev neither probes the disk nor re-reads its table, which would
-briefly remove every unused partition. `make test-btrfs-integration` checks
-these refusals against the real kernel on a loop device, and that Format,
-Delete and Initialize refuse an md member udev has not probed
-(`TestPartitionMemberIntegration`); it needs sudo.
+briefly remove every unused partition.
 
 ### Known limits
 
@@ -421,3 +418,10 @@ freezes the streams in place, and reduced motion removes the animation while
 keeping the lines and the numbers. The Docker topology draws its edges with
 the same component: live for running containers, with the container's rx
 and tx rates.
+
+## Tests
+
+`make test-btrfs-integration` checks the refusals of
+[Partition management](#partition-management) against the real kernel on a
+loop device, and that Format, Delete and Initialize refuse an md member udev
+has not probed (`TestPartitionMemberIntegration`); it needs sudo.

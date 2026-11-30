@@ -220,7 +220,7 @@ ifneq ($(shell if test "$(VITE_DEV_PORT)" -ge 1 2>/dev/null && test "$(VITE_DEV_
 $(error VITE_DEV_PORT must be an integer from 1 to 65535)
 endif
 
-# The variables a command line may set: the overrides of docs/development.md
+# The variables a command line may set: the overrides of docs/development/development.md
 # and the inputs of particular targets, including those a recipe passes to
 # $(MAKE). Any other fails before a target runs, so a misspelt
 # PLAYWRIGHT_ARG= or VMs= stops instead of the target running unnarrowed.
@@ -291,7 +291,7 @@ help-full:
 
 ##@ Run / Clean|red
 help-overrides: ## Show documented Make variables and overrides
-	@$(PRINTC) "$(COLOR_BLUE)  Override reference: docs/development.md$(COLOR_RESET)"
+	@$(PRINTC) "$(COLOR_BLUE)  Override reference: docs/development/development.md$(COLOR_RESET)"
 	@$(PRINTC) "$(COLOR_CYAN)  Example: make check-backend-quiet quiet_failure_lines=80$(COLOR_RESET)"
 	@echo "  Variables a command line may set:"
 	@echo "$(command_line_vars)" | fold -s -w 76 | sed 's/^/    /'

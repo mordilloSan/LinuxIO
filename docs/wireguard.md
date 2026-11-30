@@ -371,7 +371,7 @@ and the peer folder.
   so it does not stay listed as a failure for an interface that no longer
   exists. Neither stops the removal when it fails; it is logged.
 
-## Testing
+## Tests
 
 `frontend/src/test/vm/wireguard.spec.ts` runs the routes against the installed
 package in the test VM, on Ubuntu with wg-quick's AppArmor profile loaded:

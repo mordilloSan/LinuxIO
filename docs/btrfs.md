@@ -22,35 +22,8 @@ boot-time service, a resync service and a rebuild service (see
 [Missing disks](#missing-disks)) and the replication service each snapshot pass starts (see
 [Replication](#replication)).
 
-`make test-btrfs-integration` runs every one of these operations against the
-real kernel on loop devices, loses and returns disks of a mirror to check
-the missing-disk handling, cuts a resync by a power loss mid-scrub and
-continues it from what the disks and the state kept, fails a disk's writes
-during a resync through a device-mapper error target, exercises
-[partition management](./storage-disks.md#partition-management), checks
-that **Force** never takes a disk of an unmounted pool
-(`TestBtrfsMemberIntegration` in `backend/bridge/handlers/storage`) nor
-zeroes a disk mounted or held after the checks (`TestBtrfsAddWipeIntegration`),
-that no writer touches a device claimed after its checks and that md and LVM2
-signatures are read as libblkid reads them (`TestPartitionClaimIntegration`),
-that a pool whose top level a read mounted can be destroyed, its record
-with it (`TestBtrfsDestroyIntegration`), and, acting as other accounts, that the
-kernel decides by a [shared folder](./shared-folders.md)'s ACL, keeps its
-snapshots root's alone until its earlier versions open them, and that the
-recycle bin's emptying keeps a folder new to the bin and leaves a subvolume
-inside it alone (`TestBtrfsSharedFolderIntegration`); it needs sudo.
-
 Parsing command output is avoided because `btrfs-progs` prints JSON for only a
-few commands, and no Go btrfs library covers balance, scrub and devices. A new
-storage feature therefore starts from the ioctl or syscall, and each kernel
-struct is pinned by the request-number test in `ioctl_test.go`, because the
-request number encodes the struct size. A bug here can lose data, and the unit
-tests run against a fake kernel that has missed real ones. Work on degraded
-mounts, resync, replace or split brain therefore starts from what the kernel,
-`btrfs-progs`, mdadm and systemd do, gets an independent review, and adds a
-case to `make test-btrfs-integration`. Only that target, or
-`make vm-test-btrfs-integration` in the test VM, counts as kernel-level
-verification.
+few commands, and no Go btrfs library covers balance, scrub and devices.
 
 ## Capability and privileges
 
@@ -335,12 +308,7 @@ cannot tell an episode, since every commit moves it, with a disk missing or
 not. A pool left unmounted while a disk is missing takes no writes and keeps
 its episode, so its resync continues once the disk is back. The continuation
 refuses a pool that lacks a disk. A disk under a device ID that the record
-names with another UUID starts from 0. `jobs-phase3.spec.ts` cuts a resync
-this way in the test VM: a disk drops out on the guest's PCI bus, the boot
-check mounts the pool degraded, the writes made meanwhile fill holes in
-every data chunk, and a power loss cuts the resync past half its scrub; the
-next run reads less than nine tenths of a full scrub, still corrects stale
-copies, and the returned disk alone then holds every file and scrubs clean.
+names with another UUID starts from 0.
 
 **A disk that drops out of a mounted pool**, unplugged or off its bus, has
 its block device deleted. Since 7.1 the kernel then marks the member missing
@@ -778,51 +746,6 @@ then is not trusted: the pool is not called whole, the error says what
 happened and to unmount the pool and mount it again from the overview, which
 erases the disk and mounts degraded, then replace the device; a ready hot
 spare replaces that member at once, reading the other mirror.
-
-`make vm-test-btrfs-integration` runs this path on the test VM's kernel
-(`TestBtrfsAutoRebuildIntegration`; it skips on a host, since it pulls the
-VM's virtio disks off the PCI bus): a rebuild onto the returned disk with the
-member dropped out, the same with the disk the mount names as its source,
-and with the member missing after a degraded mount, a
-clone of the member on another disk refused by its identity and left as it
-was, two disks claiming the member refused, a replace onto the hot spare, and
-the returned disk pulled again mid-rebuild, after which the rebuild cancels
-its replace and fails with its record kept, LinuxIO's degraded mount erases
-the disk, and a replace from the pool details makes the pool whole, once
-with the replace watched by the run that started it and twice followed by a
-later run while the run that started it is held still, as one that died,
-the disk pulled once while the later run follows and once before it starts;
-each ends whole by the same checks as the proof. `TestBtrfsResumeIntegration`
-(`replacePowerCut`, on loop devices) checks that the kernel links the target
-of a replace it continued at a mount, which the follow watches.
-
-With `BTRFS_REBUILD_DISKS=scsi` the same test runs on three SCSI disks the rig
-attaches on a virtio-scsi controller
-([Development](./development.md#test-vm)), which the guest names `sda` to
-`sdc`. udev reads each one as a SAS disk: `ID_WWN` and
-`ID_WWN_WITH_EXTENSION` are its WWN (`0x5525400e20000002`), `ID_SERIAL` is
-`scsi_id`'s `3` and the WWN (`35525400e20000002`), from the disk's device
-identification page, and the serial the disk was given is only
-`ID_SCSI_SERIAL`, so LinuxIO records the WWN twice and never that serial
-(Ubuntu 26.04 with systemd 259 and kernel 7.0.0-44, Fedora 45 with systemd
-262 and kernel 7.3.4, alike). A disk is pulled by deleting its SCSI device in
-the guest and comes back by a scan of its address; while the mounted pool
-still held the dead `sdb` it came back as `sdd`, the next free name, and on
-7.3.4 the kernel had already said "btrfs device id 2 has gone missing". The
-rebuild found the disk by its WWN and serial under its new name. On 7.0 the
-pool goes read-only at the target's delete, before the rebuild's cancel
-(above), in all three legs where the returned disk dies again: the leg
-checks the record failed with the way out, the cancel refused, and goes on
-to LinuxIO's mount, which must erase the disk; and the proof's
-`targetFailsMidReplace` does the same for a replace from the pool details.
-The first of those legs plugs the returned disk with udev's event queue
-held (`udevadm control --stop-exec-queue`), so its entry for the device
-number is an earlier disk's (on 7.0 the one the hot spare's replace left;
-on 7.3.4, where none is left there, the leg writes one of the shape seen),
-and the health run must wait for udev rather than refuse the disk. The rig
-itself waits for the disk's own entry (its `disk/by-diskseq` link, no
-`ID_PROCESSING`), not `udevadm wait`, which takes the earlier disk's. Every
-leg passed twice on each kernel (2026-11-30).
 
 **A replace from the pool details** keeps a record too (`replaces` in
 `btrfs-pools.json`, `replace_record.go`), since its new disk can go away
@@ -2500,6 +2423,91 @@ btrfsmaintenance timers.
 | `/etc/fstab` | root | Pool entries LinuxIO creates; compression options of existing entries; `x-systemd.device-bound=false` on the `UUID=` lines of mounted pools (the health run, see [Pools](#pools)) |
 | `/run/mount/utab` | root | libmount's record of mounts' userspace options, written through `mount --fake` by the health run for a pool mount systemd would stop with its disk; gone at the next boot |
 | `/var/lib/linuxio/alerts.json` | `root:root` `0600` | Alerts `btrfs/health-*`, `btrfs/scrub-*`, `btrfs/space-*`, `btrfs/offline-*`, `btrfs/bound-*`, `btrfs/resync-*`, `btrfs/resynced-*`, `btrfs/spare-*`, `btrfs/snapshot-*`, `btrfs/replication-*` |
+
+## Tests
+
+`make test-btrfs-integration` runs every one of these operations against the
+real kernel on loop devices, loses and returns disks of a mirror to check
+the missing-disk handling, cuts a resync by a power loss mid-scrub and
+continues it from what the disks and the state kept, fails a disk's writes
+during a resync through a device-mapper error target, exercises
+[partition management](./storage-disks.md#partition-management), checks
+that **Force** never takes a disk of an unmounted pool
+(`TestBtrfsMemberIntegration` in `backend/bridge/handlers/storage`) nor
+zeroes a disk mounted or held after the checks (`TestBtrfsAddWipeIntegration`),
+that no writer touches a device claimed after its checks and that md and LVM2
+signatures are read as libblkid reads them (`TestPartitionClaimIntegration`),
+that a pool whose top level a read mounted can be destroyed, its record
+with it (`TestBtrfsDestroyIntegration`), and, acting as other accounts, that the
+kernel decides by a [shared folder](./shared-folders.md)'s ACL, keeps its
+snapshots root's alone until its earlier versions open them, and that the
+recycle bin's emptying keeps a folder new to the bin and leaves a subvolume
+inside it alone (`TestBtrfsSharedFolderIntegration`); it needs sudo.
+
+A storage feature starts from the ioctl or syscall, and each kernel
+struct is pinned by the request-number test in `ioctl_test.go`, because the
+request number encodes the struct size. A bug here can lose data, and the unit
+tests run against a fake kernel that has missed real ones. Work on degraded
+mounts, resync, replace or split brain therefore starts from what the kernel,
+`btrfs-progs`, mdadm and systemd do, gets an independent review, and adds a
+case to `make test-btrfs-integration`. Only that target, or
+`make vm-test-btrfs-integration` in the test VM, counts as kernel-level
+verification.
+
+### Losing and returning disks
+
+`jobs-phase3.spec.ts` cuts a resync in the test VM the way
+[Missing disks](#missing-disks) describes: a disk drops out on the guest's PCI bus, the boot
+check mounts the pool degraded, the writes made meanwhile fill holes in
+every data chunk, and a power loss cuts the resync past half its scrub; the
+next run reads less than nine tenths of a full scrub, still corrects stale
+copies, and the returned disk alone then holds every file and scrubs clean.
+
+`make vm-test-btrfs-integration` runs the automatic rebuild of
+[Missing disks](#missing-disks) on the test VM's kernel
+(`TestBtrfsAutoRebuildIntegration`; it skips on a host, since it pulls the
+VM's virtio disks off the PCI bus): a rebuild onto the returned disk with the
+member dropped out, the same with the disk the mount names as its source,
+and with the member missing after a degraded mount, a
+clone of the member on another disk refused by its identity and left as it
+was, two disks claiming the member refused, a replace onto the hot spare, and
+the returned disk pulled again mid-rebuild, after which the rebuild cancels
+its replace and fails with its record kept, LinuxIO's degraded mount erases
+the disk, and a replace from the pool details makes the pool whole, once
+with the replace watched by the run that started it and twice followed by a
+later run while the run that started it is held still, as one that died,
+the disk pulled once while the later run follows and once before it starts;
+each ends whole by the same checks as the proof. `TestBtrfsResumeIntegration`
+(`replacePowerCut`, on loop devices) checks that the kernel links the target
+of a replace it continued at a mount, which the follow watches.
+
+With `BTRFS_REBUILD_DISKS=scsi` the same test runs on three SCSI disks the rig
+attaches on a virtio-scsi controller
+([Development](./development/development.md#test-vm)), which the guest names `sda` to
+`sdc`. udev reads each one as a SAS disk: `ID_WWN` and
+`ID_WWN_WITH_EXTENSION` are its WWN (`0x5525400e20000002`), `ID_SERIAL` is
+`scsi_id`'s `3` and the WWN (`35525400e20000002`), from the disk's device
+identification page, and the serial the disk was given is only
+`ID_SCSI_SERIAL`, so LinuxIO records the WWN twice and never that serial
+(Ubuntu 26.04 with systemd 259 and kernel 7.0.0-44, Fedora 45 with systemd
+262 and kernel 7.3.4, alike). A disk is pulled by deleting its SCSI device in
+the guest and comes back by a scan of its address; while the mounted pool
+still held the dead `sdb` it came back as `sdd`, the next free name, and on
+7.3.4 the kernel had already said "btrfs device id 2 has gone missing". The
+rebuild found the disk by its WWN and serial under its new name. On 7.0 the
+pool goes read-only at the target's delete, before the rebuild's cancel
+(above), in all three legs where the returned disk dies again: the leg
+checks the record failed with the way out, the cancel refused, and goes on
+to LinuxIO's mount, which must erase the disk; and the proof's
+`targetFailsMidReplace` does the same for a replace from the pool details.
+The first of those legs plugs the returned disk with udev's event queue
+held (`udevadm control --stop-exec-queue`), so its entry for the device
+number is an earlier disk's (on 7.0 the one the hot spare's replace left;
+on 7.3.4, where none is left there, the leg writes one of the shape seen),
+and the health run must wait for udev rather than refuse the disk. The rig
+itself waits for the disk's own entry (its `disk/by-diskseq` link, no
+`ID_PROCESSING`), not `udevadm wait`, which takes the earlier disk's. Every
+leg passed twice on each kernel (2026-11-30).
 
 ## Not implemented
 

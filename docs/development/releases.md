@@ -6,7 +6,7 @@ release. `.github/workflows/release.yml` builds and publishes it; nothing a
 release is built from changes unless a commit changes it. How the packages
 themselves are laid out and assembled, and what they do when they are
 installed, upgraded and removed, is in
-[Packages, installation and updates](./packaging.md).
+[Packages, installation and updates](../packaging.md).
 
 ## What a release is built from
 
@@ -147,7 +147,7 @@ and the footers in the shared
 
 `prepare` reads the body once, as it stands when the release run starts, and
 the same text is the packages' changelog
-([Packages](./packaging.md#changelog)) and the GitHub release's notes: an
+([Packages](../packaging.md#changelog)) and the GitHub release's notes: an
 edit made on the PR before `gh release-flow merge` reaches both, one made
 before a later `open-pr` run does not, and one made on the merged PR after
 the release run started reaches neither. An introduction, or a correction,

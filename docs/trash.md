@@ -222,10 +222,6 @@ What the page shows:
 - **In the Trash**, beside its header's actions, how many items it holds and
   what they take ("12 items, 41 GB"), which is what Empty Trash frees.
 
-`frontend/src/test/vm/trash-size.spec.ts` follows all of it on a real host,
-with the daemon answering: `make test-vm-browser VMS=1
-PLAYWRIGHT_ARGS=trash-size.spec.ts`.
-
 ## Restore
 
 By default an item goes back to where it came from, and missing folders on
@@ -457,6 +453,13 @@ one per job in the order the jobs ended, and are asked anywhere in the file
 browser: in another folder, in the Trash, or when the user comes back to the
 file browser after leaving it. Each opens only after the one before has
 faded out, so a quick second click never answers a question not read.
+
+## Tests
+
+`frontend/src/test/vm/trash-size.spec.ts` follows the
+[disk space](#disk-space) a move and the Trash report on a real host,
+with the daemon answering: `make test-vm-browser VMS=1
+PLAYWRIGHT_ARGS=trash-size.spec.ts`.
 
 ## Known limits
 

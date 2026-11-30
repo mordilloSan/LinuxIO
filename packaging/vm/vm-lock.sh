@@ -3,7 +3,7 @@
 # this file and calls vm_lock or vm_keep_lock as its first line, ahead of the
 # trap that stops the VMs, so a refused target stops nothing. They run in the
 # recipe's own shell because the locks are held on descriptors that shell
-# opens: they stay with it for the whole recipe. docs/development.md, "Test VM".
+# opens: they stay with it for the whole recipe. docs/development/development.md, "Test VM".
 #
 # Each VM is locked by its domain's name, so targets on different VMs, of any
 # distribution or release, run side by side, and one on a VM another target

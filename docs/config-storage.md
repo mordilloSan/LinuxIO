@@ -114,26 +114,6 @@ ExecStartPre=-/usr/bin/timeout 30 /usr/bin/sh -c 'until /usr/sbin/ip -o addr sho
   zone, the unspecified address, a loopback address and a duplicate. The
   drop-in is rendered from a second parse of the stored list.
 
-`docker-host-ip-wait.spec.ts` (`frontend/src/test/vm`) is the boot test, in
-the test VM on Ubuntu 26.04 (Docker 29.10.1, Netplan 1.2 rendering for
-networkd) and Fedora 45 (moby-engine 29.9.3, NetworkManager 1.58). A second
-network card holds the address a container publishes a port on, matched by
-its MAC in a Netplan file or a NetworkManager profile, and the VM boots
-without it: wait-online is done before the card exists, and Docker starts
-right after it. Without the setting the card comes after Docker and the
-container stays down with "cannot assign requested address", whatever its
-restart policy. With the drop-in the settings page wrote,
-`systemd-analyze verify docker.service` passes, and the card is attached
-while `docker.service` is in its `ExecStartPre`: Docker is active 1.3 to
-1.9 s after the card came, the line ends with status 0, the container runs
-and its port listens. With the setting and no card, the line ends with
-status 124 after 30 s, Docker is active 31 s after its start and the unit's
-result is `success`. After LinuxIO's bridge handoff (its start and confirm
-routes, through Netplan on Ubuntu and NetworkManager on Fedora) moved the
-address from the card to a bridge, the next boot finds it there: the line
-ends with status 0 at once, and `systemd-analyze blame` gives
-`docker.service` 0.76 to 0.92 s on Ubuntu and 1.07 s on Fedora.
-
 The switch on with an empty list is refused with 400 before the config is
 saved, and a document on disk in that state fails validation. Switching off
 keeps the stored list. An empty list is left out of `config.yaml`.
@@ -261,3 +241,26 @@ filesystem-based repair of Docker folder settings.
 
 See [API Contract](./api-contract.md) for the route and generated-client rules
 that expose these settings.
+
+## Tests
+
+For the [Docker startup settings](#docker-startup-settings),
+`docker-host-ip-wait.spec.ts` (`frontend/src/test/vm`) is the boot test, in
+the test VM on Ubuntu 26.04 (Docker 29.10.1, Netplan 1.2 rendering for
+networkd) and Fedora 45 (moby-engine 29.9.3, NetworkManager 1.58). A second
+network card holds the address a container publishes a port on, matched by
+its MAC in a Netplan file or a NetworkManager profile, and the VM boots
+without it: wait-online is done before the card exists, and Docker starts
+right after it. Without the setting the card comes after Docker and the
+container stays down with "cannot assign requested address", whatever its
+restart policy. With the drop-in the settings page wrote,
+`systemd-analyze verify docker.service` passes, and the card is attached
+while `docker.service` is in its `ExecStartPre`: Docker is active 1.3 to
+1.9 s after the card came, the line ends with status 0, the container runs
+and its port listens. With the setting and no card, the line ends with
+status 124 after 30 s, Docker is active 31 s after its start and the unit's
+result is `success`. After LinuxIO's bridge handoff (its start and confirm
+routes, through Netplan on Ubuntu and NetworkManager on Fedora) moved the
+address from the card to a bridge, the next boot finds it there: the line
+ends with status 0 at once, and `systemd-analyze blame` gives
+`docker.service` 0.76 to 0.92 s on Ubuntu and 1.07 s on Fedora.

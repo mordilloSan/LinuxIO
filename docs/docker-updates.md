@@ -111,11 +111,7 @@ Docker's own packages, Docker 29.10.1 with Compose 5.8.0 and buildx 0.39.1
 (the Ubuntu test VMs), write the Bake form too, and the Docker suite's
 rebuild records the base from it.
 
-Only a whole line of either form counts, and its reference must parse. The
-test VM's Docker suite builds with buildx through Bake (Docker's own buildx
-plugin on the Ubuntu VMs, `docker-buildx` on Debian and Fedora,
-[Development](./development.md#test-vm)); the form without
-buildx is covered by the unit tests' recorded build output only. A step's
+Only a whole line of either form counts, and its reference must parse. A step's
 own output is written behind its number and the seconds since it began
 (`#5 0.183 …`), so nothing a `RUN` step prints can add a base or hide one. A
 stage built `FROM` an earlier stage, `FROM scratch` and the frontend a
@@ -477,6 +473,14 @@ are waiting* on it raises `docker-update/available-<name>`, the key of an
 update waiting, titled *Docker rebuild available*: a base image of its image
 has a newer version, and it is rebuilt from the Containers page. The next
 check that finds no newer base, or a rebuild, clears it.
+
+## Tests
+
+For the base images read from a build's output ([Checking](#checking)), the
+test VM's Docker suite builds with buildx through Bake (Docker's own buildx
+plugin on the Ubuntu VMs, `docker-buildx` on Debian and Fedora,
+[Development](./development/development.md#test-vm)); the form without
+buildx is covered by the unit tests' recorded build output only.
 
 ## Known limits
 

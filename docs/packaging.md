@@ -9,7 +9,7 @@ among the host's other updates on the Updates page.
 
 How a release builds, signs and publishes the packages and the repositories,
 the pinned build images and the signing keys are in
-[Releases](./releases.md). The processes and units the package installs are
+[Releases](./development/releases.md). The processes and units the package installs are
 in [Process & Systemd Architecture](./process-systemd-architecture.md).
 
 ## Installing
@@ -166,14 +166,7 @@ them the `packages.update` job that installs the upgrade, and an old host
 finishes its jobs before the new build takes over
 ([Jobs](./jobs.md#updates)). An upgrade from a shell, the distribution's
 unattended upgrade and the Updates page end the same way, and no
-`linuxio restart` is needed. `package-repository.spec.ts` runs the upgrade
-with a job running both from a shell and through the distribution's own
-unattended service (`apt-daily-upgrade.service` running unattended-upgrades
-allowed the LinuxIO origin, or `dnf5-automatic.service` with
-`apply_updates`). The whole file passed on Debian 13 and Fedora 44, and its
-unattended test on Ubuntu 26.04 and Fedora 45 too (2026-11-24, test VMs);
-the DEB's removal, purge and install again and the RPM's erase and install
-again were checked by hand on Debian 13 and Fedora 44.
+`linuxio restart` is needed.
 
 An upgrade does not restart libvirt's daemon
 ([The libvirt hook](#the-libvirt-hook)).
@@ -494,7 +487,7 @@ beside it and, in the build folder, the programs and their
 `THIRD_PARTY_NOTICES.md`, so a test VM or a release image runs it from a copy
 of those, and each fails with the name of the package to
 install when its tool is missing. A release compiles once and puts the same
-programs in both packages ([Releases](./releases.md)). The RPM has
+programs in both packages ([Releases](./development/releases.md)). The RPM has
 `Release: 1` and no distribution tag, one RPM for every Fedora release.
 
 Both carry one version, `PACKAGE_VERSION`
@@ -503,32 +496,10 @@ Both carry one version, `PACKAGE_VERSION`
 which sorts after that release and before the next in dpkg and rpm.
 `linuxio version` prints the build's version, which is the package's.
 
-`packaging/scripts/tests/package-contents.sh PACKAGE BUILD_DIR` checks a DEB
-or an RPM before it is installed: its files and links are exactly the tree
-`package-root.sh` stages from the build, at the same modes, with what that
-family adds, all owned by root; everything under `/etc` is a configuration
-file; nothing is under `/usr/local`; the nine programs have the build's
-SHA-256; the third-party notices are the build's; and the changelog opens
-with an entry of the package's own version. `make test-packages` runs it on every package in `PACKAGES_DIR`.
-`make test-packaging-scripts`, part of `make test`, runs the host-independent
-fixtures: `package-root-fixtures.sh`, `package-version-fixtures.sh`,
-`third-party-notices-fixtures.sh`, `changelog-entry-fixtures.sh`,
-`repo-fixtures.sh` and `package-files-fixtures.sh`, which checks the files both packages ship (how
-the units relate to `linuxio.target`, the run-record drop-in, the needrestart
-override, the two PAM files, the SELinux policy's file contexts, the icon
-sets the notices name).
-
-`make localinstall` builds this checkout and installs it as a package, and
-the test VMs assemble the package inside the VM, install it, and update it
-from a signed repository of their own
-([Development](./development.md#initial-setup),
-[Test VM](./development.md#test-vm)). The indexer's smoke test installs and
-removes a package under a real systemd ([Indexer](./indexer.md)).
-
 ## Changelog
 
 Each package's changelog is its release's notes, the body `gh release-flow
-open-pr` writes on the release PR ([Releases](./releases.md#release-notes)):
+open-pr` writes on the release PR ([Releases](./development/releases.md#release-notes)):
 the release workflow passes them as `RELEASE_NOTES`, and
 `packaging/scripts/changelog-entry.sh` writes them as plain text into
 `debian/changelog` (installed as `/usr/share/doc/linuxio/changelog.gz`) and
@@ -628,6 +599,40 @@ job in the tar of the programs, so the DEB, the RPM, `make localinstall` and
 the VMs install the same text. `package-contents.sh` holds a package's copy
 to the build's.
 
+## Tests
+
+`packaging/scripts/tests/package-contents.sh PACKAGE BUILD_DIR` checks a DEB
+or an RPM before it is installed: its files and links are exactly the tree
+`package-root.sh` stages from the build, at the same modes, with what that
+family adds, all owned by root; everything under `/etc` is a configuration
+file; nothing is under `/usr/local`; the nine programs have the build's
+SHA-256; the third-party notices are the build's; and the changelog opens
+with an entry of the package's own version. `make test-packages` runs it on
+every package in `PACKAGES_DIR`.
+`make test-packaging-scripts`, part of `make test`, runs the host-independent
+fixtures: `package-root-fixtures.sh`, `package-version-fixtures.sh`,
+`third-party-notices-fixtures.sh`, `changelog-entry-fixtures.sh`,
+`repo-fixtures.sh` and `package-files-fixtures.sh`, which checks the files both packages ship (how
+the units relate to `linuxio.target`, the run-record drop-in, the needrestart
+override, the two PAM files, the SELinux policy's file contexts, the icon
+sets the notices name).
+
+`package-repository.spec.ts` runs the [upgrade](#upgrade)
+with a job running both from a shell and through the distribution's own
+unattended service (`apt-daily-upgrade.service` running unattended-upgrades
+allowed the LinuxIO origin, or `dnf5-automatic.service` with
+`apply_updates`). The whole file passed on Debian 13 and Fedora 44, and its
+unattended test on Ubuntu 26.04 and Fedora 45 too (2026-11-24, test VMs);
+the DEB's removal, purge and install again and the RPM's erase and install
+again were checked by hand on Debian 13 and Fedora 44.
+
+`make localinstall` builds this checkout and installs it as a package, and
+the test VMs assemble the package inside the VM, install it, and update it
+from a signed repository of their own
+([Development](./development/development.md#initial-setup),
+[Test VM](./development/development.md#test-vm)). The indexer's smoke test installs and
+removes a package under a real systemd ([Indexer](./indexer.md)).
+
 ## Known limits
 
 - The notices are written only where Go's own `LICENSE` is in the Go root,
@@ -635,7 +640,7 @@ to the build's.
   package may keep it elsewhere, and the build then fails and says so.
 - amd64 (`x86_64`) only, and a C library of 2.39 or newer, Ubuntu 24.04's:
   RHEL 9 and its rebuilds cannot run it
-  ([Releases](./releases.md#why-the-compile-image-is-the-oldest-supported-system)).
+  ([Releases](./development/releases.md#why-the-compile-image-is-the-oldest-supported-system)).
 - Port 8090 unless a socket drop-in changes it, and the Avahi file then names
   the new port only once it is edited by hand.
 - `apt remove` keeps every configuration file under `/etc` (the Avahi

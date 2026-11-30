@@ -165,7 +165,7 @@ filesystem effects.
 ### What Exists Now
 
 The rig is in place and drives the jobs checks; the other specs are still few.
-See `docs/development.md`, "Test VM", for usage.
+See `docs/development/development.md`, "Test VM", for usage.
 
 - `packaging/vm/linuxio-vm.sh` and `mk/vm.mk` drive one libvirt domain,
   `linuxio-e2e` on `qemu:///system`: 4 vCPU, 4 GiB RAM, a 25 GiB system disk
@@ -187,7 +187,7 @@ See `docs/development.md`, "Test VM", for usage.
   disk's speed so a job outlasts the event. `jobs-phase3.spec.ts` also cuts a
   pool resync, the timer run, by a power loss, after a data disk dropped out
   on the guest's PCI bus. What each spec file covers is in
-  [Jobs](../jobs.md#testing).
+  [Jobs](../jobs.md#tests).
 - `make vm-test-btrfs-integration` runs the root btrfs and partition kernel
   tests (`test-btrfs-integration`) as root in the VM; the kernel-level claims
   of the btrfs resume work rest on that run.
@@ -241,7 +241,7 @@ Built (2026-11-18):
   install. The domain, its volumes and its cache are named per distribution
   (`linuxio-e2e-fedora`, `linuxio-e2e-fedora-*`, `~/.cache/linuxio-vm-fedora`),
   so two exist side by side; Ubuntu keeps the names it had.
-  `docs/development.md`, "Test VM", says how.
+  `docs/development/development.md`, "Test VM", says how.
 - A Fedora 45 profile (Cloud Base image, `user-data-fedora.yaml.in`, `dnf`,
   SELinux enforcing), and these on it, on 2026-11-18 (kernel
   7.3.4-300.fc45):
@@ -283,7 +283,7 @@ those above. The root suites needed three things of the
 rig and none of LinuxIO: `cloud-init status` as root (Fedora's cloud-init
 keeps its state from other users), its default `zram0` switched off the way
 Fedora documents before the memory suite, and a swap file made by btrfs and
-labelled `swapfile_t` (`docs/development.md`, "Test VM"). Signing in needed
+labelled `swapfile_t` (`docs/development/development.md`, "Test VM"). Signing in needed
 two things of LinuxIO: a PAM file of the RHEL family's own
 (`packaging/etc/pam.d/linuxio.rhel`), since the Debian one includes
 `common-*` files the RHEL family does not have, and an SELinux domain for

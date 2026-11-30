@@ -96,7 +96,7 @@ wrapper libraries are needed by `test-auth-pam`; that target skips when they
 are not installed.
 
 The package itself needs only PAM, polkit, PackageKit and systemd
-([Packages](./packaging.md#installing)). Docker and the other optional host
+([Packages](../packaging.md#installing)). Docker and the other optional host
 capabilities are installed after sign-in from LinuxIO Capability Manager;
 Docker's entry runs Docker's convenience script and streams its output.
 
@@ -133,15 +133,32 @@ Vite serves on port `3000` by default and proxies backend requests to port
 `8090`. Go/backend or bridge changes are rebuilt and installed with
 `make localinstall`.
 
-Built binaries land in `build/` (`BIN_DIR`). `make build-go-binaries` builds
-every Go binary (embedding the bridge SHA-256 in the webserver),
-`make build-binaries` adds the C authentication helper and writes
-`build/THIRD_PARTY_NOTICES.md`, the notices the packages install, from the
-programs and the frontend bundle (`make third-party-notices`;
-[Packages](./packaging.md#third-party-notices)), and
-`make print-binaries` lists the shipped-binary names that the release workflow
-and the package tests consume. Only `common/version.Version` is stamped into
-binaries at link time.
+### Build targets
+
+Built binaries land in `build/` (`BIN_DIR`); the recipes are in `mk/go.mk`
+and `mk/auth.mk`:
+
+| Target | Output | Notes |
+|--------|--------|-------|
+| `make build-cli` | `linuxio` | Go |
+| `make build-backend` | `linuxio-webserver` | Go; embeds version + **bridge SHA-256** |
+| `make build-bridge` | `linuxio-bridge` | Go; `CGO_ENABLED=1`, so `os/user` finds SSSD and LDAP users |
+| `make build-auth` | `linuxio-auth` | C; hardened flags (RELRO, PIE, FORTIFY, stack-clash, LTO), links `libpam` + `libsystemd` |
+| `make build-docker-update` | `linuxio-docker-update` | Go; scheduled Docker updater |
+| `make build-indexer` | `linuxio-indexer` | Go + SQLite; FTS5 enabled, extension loading left out |
+| `make build-monitoring` | `linuxio-monitoring` | Go + SQLite; `CGO_ENABLED=1`, plus the `glibc` tag on amd64 for NVML |
+| `make build-worker` | `linuxio-worker` | Go; the timer jobs and unit hooks systemd starts with a word |
+
+`make build-binaries` (used by `make build` and `make fastbuild`) builds all
+eight: `build-go-binaries` builds every Go binary, hashing the freshly built
+`linuxio-bridge` and passing it as `BRIDGE_SHA256` into the webserver build so
+the pin always matches, then `build-auth` builds the C helper, and
+`third-party-notices` writes `build/THIRD_PARTY_NOTICES.md`, the notices the
+packages install, from the programs and the frontend bundle
+([Packages](../packaging.md#third-party-notices)). `make print-binaries` lists
+the shipped-binary names that the release workflow and the package tests
+consume. Only `common/version.Version` is stamped into the binaries that
+report a version, at link time.
 
 `make localinstall` installs this checkout as a package, the way a release
 installs: it runs `make fastbuild`, picks the DEB or the RPM from
@@ -152,7 +169,7 @@ package manager and a closing `systemctl start linuxio.target` run through
 `SUDO` (`sudo` unless overridden). The package restarts LinuxIO when it was
 running and leaves a stopped one stopped; the start brings that one up. The
 package refuses to install over a LinuxIO that the install script of v0.54 or
-earlier put in ([Refusing a script install](./packaging.md#refusing-a-script-install)).
+earlier put in ([Refusing a script install](../packaging.md#refusing-a-script-install)).
 
 `make package-root DESTDIR=<empty folder>` stages the tree both packages
 install, and `make package-deb` and `make package-rpm` assemble the DEB and
@@ -167,7 +184,7 @@ test-packages` (`test-packages-quiet`) checks every LinuxIO package in
 `make test`, runs the host-independent fixtures of the packaging scripts and
 files. What the scripts lay out, what the packages do when they are
 installed, upgraded and removed, and what each check holds them to is in
-[Packages, installation and updates](./packaging.md#how-the-packages-are-built).
+[Packages, installation and updates](../packaging.md#how-the-packages-are-built).
 
 `make repo-apt` and `make repo-rpm` add the packages in `PACKAGES_DIR` to the
 signed repositories a release publishes, `build/repo/apt` and
@@ -179,7 +196,7 @@ public key in `Signed-By`) and `packaging/scripts/repo-rpm.sh` (each RPM
 signed with `rpmsign`, `createrepo_c` metadata with an `updateinfo` advisory
 per package, `repomd.xml.asc`, `RPM-GPG-KEY-linuxio` and `linuxio.repo` with
 `gpgcheck=1` and `repo_gpgcheck=1`); the changelogs are the packages' own
-([Packages](./packaging.md#changelog)). A package
+([Packages](../packaging.md#changelog)). A package
 already there stays, the metadata is made again over all of them, and a
 version already published with other contents is refused. They sign with
 `REPO_SIGNING_KEY`, a key the caller's GnuPG keyring already holds, and never
@@ -234,7 +251,7 @@ before it existed gets it at its next `make vm-reset`, in the same way.
 
 `make test-vm-browser` is the whole browser run in one command. It builds
 LinuxIO and the update build the update checks publish (`vm-update-build`,
-[Jobs](./jobs.md#testing)), picks free VMs (below), creating the ones it
+[Jobs](../jobs.md#tests)), picks free VMs (below), creating the ones it
 needs, reverts each to `clean`, installs the build in each and runs the specs
 on all of them at once. Then it reverts the first
 VM to `clean` again and runs `jobs-update.spec.ts` alone on it, the
@@ -438,7 +455,7 @@ specs run there too (`make vm-install VM_RELEASE=noble`, then
 `make test-vm-browser-rerun VM_RELEASE=noble PLAYWRIGHT_ARGS=...`): sign-in,
 the scheduled-script specs and `package-repository.spec.ts` were run on it,
 and the DEB's removal, purge and install again were checked there by hand
-([Packages](./packaging.md#removal)).
+([Packages](../packaging.md#removal)).
 
 Two more VMs are there for the package on the releases it names besides the
 default ones: `DISTRO=fedora VM_RELEASE=44` selects Fedora 44, the previous
@@ -670,7 +687,7 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   VM and powers it off (the rig's `ssh` starts a domain that is shut off).
   `docker-host-ip-wait.spec.ts` is the boot test of Docker's wait for
   published host IPs
-  ([Bridge Configuration Storage](./config-storage.md#wait-for-published-host-ips)).
+  ([Bridge Configuration Storage](../config-storage.md#wait-for-published-host-ips)).
   It gives the VM a second network card with the rig's `nic-attach` and
   takes it away with `nic-detach` (`nic-mac` prints its MAC): virtio, on the
   first card's `default` network, with a MAC derived from the VM's seed port
@@ -692,7 +709,7 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   run that stops between its save and its last test leaves it on, and the
   next run switches it off first.
   `network-bridge-nm.spec.ts` runs LinuxIO's NetworkManager bridge flows on
-  Fedora ([VM Bridge Networking](./vm-bridge-networking.md#networkmanager))
+  Fedora ([VM Bridge Networking](../vm-bridge-networking.md#networkmanager))
   and skips on Ubuntu. On the same second card, profile and `.link` file it
   hands the address to `e2e-br` and confirms, then reboots; reverts a
   handoff; leaves one unconfirmed for NetworkManager's 90 s rollback; creates
@@ -703,14 +720,14 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   and NetworkManager's checkpoints with `ip`, `nmcli` and `busctl`. It
   detaches the card and removes its files and profiles.
   `docker-shutdown.spec.ts` is the reboot test of stopping containers before
-  shutdown ([Docker Shutdown](./docker-shutdown.md)). It turns live restore
+  shutdown ([Docker Shutdown](../docker-shutdown.md)). It turns live restore
   and the setting on from the page, runs three busybox containers (an
   `unless-stopped` one that ignores SIGTERM and records the stop signal
   Docker sends it, an `always` one and one without a policy) and reboots the
   VM once, then turns the setting off. It puts back the `daemon.json` it
   found and removes the unit and the containers.
   `capability-install.spec.ts` installs zram from Capabilities
-  ([Capabilities](./capabilities.md#zram)), and on Ubuntu cancels a second
+  ([Capabilities](../capabilities.md#zram)), and on Ubuntu cancels a second
   install while apt holds dpkg back for 30 s, through an apt drop-in it
   always removes, to check that the job waits for PackageKit's transaction.
   It reads the distribution from
@@ -721,11 +738,11 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   default `zram0` swapping.
   `shared-folders.spec.ts` and `rsync.spec.ts` read a shared folder over SMB
   and the rsync module from the VM itself
-  ([Shared Folders](./shared-folders.md), [Rsync Backups](./rsync-backups.md)).
+  ([Shared Folders](../shared-folders.md), [Rsync Backups](../rsync-backups.md)).
   Each installs what it needs with the distribution's package manager, and on
   Fedora, where those packages leave Samba, Avahi and wsdd stopped, starts
   them; there each turns its SELinux boolean off before the test and has the
-  page's button turn it on ([SELinux](./shared-folders.md#selinux)). The
+  page's button turn it on ([SELinux](../shared-folders.md#selinux)). The
   shared folder's users and folder are removed; the packages, the boolean
   and the stopped rsync module's configuration stay until the VM is reverted.
   `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file
@@ -734,24 +751,24 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   `indexer.spec.ts` presses Index filesystem and follows the scan unit
   (`linuxio-indexer-index.service`) to its result, which is the one path from
   the page through the bridge and systemd to the scanner and the daemon
-  ([Filesystem Indexer](./indexer.md#full-index)). It then makes a file
+  ([Filesystem Indexer](../indexer.md#full-index)). It then makes a file
   outside LinuxIO, opens its folder and finds the file by search, and renames
   it through LinuxIO. It scans the whole VM, and creates and removes
   `/srv/e2e-indexer`. It also checks that a file made and one deleted in the
   VM appear and go in an open folder without a reload
-  ([File Browser Live Listing](./filebrowser-live-listing.md)).
+  ([File Browser Live Listing](../filebrowser-live-listing.md)).
   `trash-size.spec.ts` moves a folder of the test user's home to the Trash
   through the page and follows what the Trash takes on disk, which is read
   from the index and so needs the daemon: the question and the toast name the
   folder's size, `filebrowser.trash_usage` grows by it, the Trash button and
   the Trash show it, and an emptied Trash takes nothing
-  ([Trash](./trash.md#disk-space)). It scans the whole VM and empties the
+  ([Trash](../trash.md#disk-space)). It scans the whole VM and empties the
   test user's Trash.
   `wireguard.spec.ts` creates an interface `wge2e` through the page's create
   dialog, setting its port, CIDR and NIC under Advanced, checks that the
   first device's QR code opens with `iface` and `qr` in the URL, then calls
   the WireGuard routes for it and checks the link, `wg-quick@wge2e.service` and the kernel log for
-  AppArmor refusals ([WireGuard Interfaces](./wireguard.md#testing)). It
+  AppArmor refusals ([WireGuard Interfaces](../wireguard.md#tests)). It
   installs `wireguard-tools`, runs `wg-quick` by hand for the cases where the
   unit and the interface disagree, reboots the VM once, and removes the
   interface; the package stays installed. It turns IPv4 forwarding off before
@@ -787,7 +804,7 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   what is left of the queue. With more than one VM each one's output is in
   `.cache/test-logs/vm-N-test.log`. The five without a target:
   - `indexer` is the disposable-host smoke test
-    ([Indexer](./indexer.md#disposable-host-smoke-test)). It needs the
+    ([Indexer](../indexer.md#disposable-host-smoke-test)). It needs the
     LinuxIO build, so the target runs `build-nocheck` first; the suite
     copies the checkout's packaging and the build in and assembles the
     package there as `vm-install` does, and the script installs it with apt
@@ -842,7 +859,7 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   back is ready for the tests once udev's entry for its device number
   carries the disk's own `disk/by-diskseq` link and no `ID_PROCESSING`
   (`waitUdevEntry`): `udevadm wait` takes the entry a disk removed earlier
-  left under that number for the new disk's ([Btrfs](./btrfs.md#missing-disks)).
+  left under that number for the new disk's ([Btrfs](../btrfs.md#losing-and-returning-disks)).
   The "dies again" leg plugs its disk with udev's event queue stopped
   (`udevadm control --stop-exec-queue`) and starts it again, in a cleanup
   too, so a failed run never leaves the guest's udev stopped.
@@ -855,7 +872,7 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   `packaging/vm/linuxio-vm.sh`) as root in the VM: the swap files LinuxIO
   creates, resizes, removes and moves, the modes and the drain, through the
   routes' own functions on the real kernel and systemd (see
-  [Memory overflow](./memory.md#tests) for what each test checks). Each test
+  [Memory overflow](../memory.md#tests) for what each test checks). Each test
   the suite names must pass: the rig fails a run whose `-test.run` pattern
   matches no test (go test passes one) and, through `memory_test`, a named
   test that skipped, so a renamed or deleted test never passes silently. With
@@ -1158,7 +1175,7 @@ Run `make update-agent-pins` to move the Assistant's agents (the `Version` of
 each agent in `backend/bridge/internal/acpagents/acpagents.go`) to what the
 ACP registry lists. It saves the release notes in between to
 `.cache/agent-pins/release-notes.md`, shows the diff and prints a commit
-message ([AI Assistant](./AI-assistant.md#agents)).
+message ([AI Assistant](../AI-assistant.md#agents)).
 
 A moved Claude pin is checked by recording the subagent chat again with
 `make record-subagent-trace` (`frontend/scripts/record-subagent-trace.mjs`):
@@ -1169,7 +1186,7 @@ installed LinuxIO runs is untouched. It replaces
 header only when the sessions, marks and stopped subagent are what the tests
 replay; what else the model did differently is then updated in the unit test
 and the browser spec by hand
-([AI Assistant](./AI-assistant.md#subagent-sessions)).
+([AI Assistant](../AI-assistant.md#recording-a-subagent-chat)).
 
 ## Distro and WireGuard icons
 

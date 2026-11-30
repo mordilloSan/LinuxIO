@@ -164,6 +164,26 @@ page shows, for as long as it shows it, held by that session's own bridge:
   an ordinary listing, which asks the indexer to refresh that folder; the
   daemon does that at most once in 30 seconds.
 
+## Tests
+
+- `backend/bridge/handlers/filebrowser/folder_watch_test.go`: real inotify on
+  temporary folders, the events that count and those that do not, the pacing,
+  the folder gone, `watching` first, the inotify limits as refusals, data
+  frames rather than progress, the one shared instance
+  (two tabs on a folder, folders apart, a Channel that reads nothing, an
+  overflow, a failed read and a watch added after it, the instance closed
+  with the last watch and made again), the refusals the listing shares, the
+  cap and the route's binding.
+- `useFolderWatch.test.tsx`, `useListingInvalidation.test.ts` and
+  `FileBrowserPage.test.tsx`: the invalidation, a read not restarted and read
+  once more, the hidden tab, `gone` and the reopens through `404`s after it,
+  the catch-up on `watching` only, the reopen pauses, which refusals stop it,
+  a folder change, a file shown and the Trash,
+  with a fake Channel. `StreamMultiplexer.test.ts` pins that a data frame
+  sends no activity.
+- `frontend/src/test/vm/indexer.spec.ts`: a file made and one deleted in the
+  VM appear and go in an open folder without a reload.
+
 ## Known limits
 
 - A folder deleted while it shows keeps its last listing on screen, with an
@@ -186,23 +206,3 @@ page shows, for as long as it shows it, held by that session's own bridge:
   until the user navigates.
 - A folder above the shown one renamed or moved is not reported: the shown
   folder itself was not deleted or moved, and the watch stays on it.
-
-## Tests
-
-- `backend/bridge/handlers/filebrowser/folder_watch_test.go`: real inotify on
-  temporary folders, the events that count and those that do not, the pacing,
-  the folder gone, `watching` first, the inotify limits as refusals, data
-  frames rather than progress, the one shared instance
-  (two tabs on a folder, folders apart, a Channel that reads nothing, an
-  overflow, a failed read and a watch added after it, the instance closed
-  with the last watch and made again), the refusals the listing shares, the
-  cap and the route's binding.
-- `useFolderWatch.test.tsx`, `useListingInvalidation.test.ts` and
-  `FileBrowserPage.test.tsx`: the invalidation, a read not restarted and read
-  once more, the hidden tab, `gone` and the reopens through `404`s after it,
-  the catch-up on `watching` only, the reopen pauses, which refusals stop it,
-  a folder change, a file shown and the Trash,
-  with a fake Channel. `StreamMultiplexer.test.ts` pins that a data frame
-  sends no activity.
-- `frontend/src/test/vm/indexer.spec.ts`: a file made and one deleted in the
-  VM appear and go in an open folder without a reload.

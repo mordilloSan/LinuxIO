@@ -140,7 +140,7 @@ The editor offers daily and weekly times and hourly, minute and second presets,
 and keeps a custom calendar expression when one is edited. A new schedule
 starts as daily at 03:00 UTC.
 
-## Testing
+## Tests
 
 - Unit tests cover the stored files and their modes, unit rendering (checked
   with `systemd-analyze verify` where it is installed), the admin-only routes,

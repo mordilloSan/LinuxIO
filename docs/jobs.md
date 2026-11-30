@@ -25,11 +25,11 @@ than repeating them:
 | Doc | What it holds |
 |---|---|
 | [API Contract](./api-contract.md#tasks-and-jobs) | Route modes, binding options, the stream frames, every `tasks.*` route with its requests, answers and errors |
-| [Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs) | The job host units, boot and login flow, the update wait and the needrestart override, the scheduled-run hooks |
+| [Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs--the-bridge-connects-to-its-job-host) | The job host units, boot and login flow, the update wait and the needrestart override, the scheduled-run hooks |
 | [Alerts](./alerts.md) | Who raises which alert at which level, the notification settings, delivery, the notice at sign-in |
 | [Btrfs](./btrfs.md#shutdown-and-resume) | What the four resumable storage routes do on cancel, stop and resume |
 | [Frontend Task State](./frontend-task-state-unification.md) | The tray's task cache and the upload and download engines |
-| [Development](./development.md#test-vm) | The test VM the host-event checks run in |
+| [Development](./development/development.md#test-vm) | The test VM the host-event checks run in |
 
 Open work is in the [backlog](./TODO/backlog.md).
 
@@ -990,7 +990,7 @@ The record itself is the quickest evidence: as root,
 `/var/lib/linuxio/jobs/<uid>/<id>.json` shows its state, reason, executor and
 `cancel_requested`.
 
-## Testing
+## Tests
 
 | Level | Make target | Files | What |
 |---|---|---|---|
@@ -1022,7 +1022,7 @@ The record itself is the quickest evidence: as root,
 | Test VM | `make test-vm-browser` runs it last, on a VM reverted to clean | `frontend/src/test/vm/jobs-update.spec.ts` | Package A installed from the VM's signed repository, B published and installed from the Updates page while two root jobs and a plain user's job run: the banner naming B, the update job across the package's restart of `linuxio.target`, the wait banner and `tasks.host`, `tasks.watch`, `tasks.cancel` and `tasks.output` during the wait, uploads, the update proceeding after the last job, the older host's records and the update job read by the new one; on Fedora B's SELinux module, `linuxio-auth`'s type and no denial, after the update and after a reboot |
 
 Run each VM spec file on a fresh install, with `login.spec.ts`
-([Development](./development.md#test-vm)). The VM signs in as a sudo user, so
+([Development](./development/development.md#test-vm)). The VM signs in as a sudo user, so
 its jobs run in the root host, except where a check creates a user without
 sudo. The evidence is the record, read over SSH, and the host's journal.
 
@@ -1036,7 +1036,7 @@ the plain build whose Go binaries are built again.
 `make test-vm-browser` builds it and passes it in `LINUXIO_VM_UPDATE_BUILD`;
 without it both checks are skipped. They publish it in the VM's signed
 repository as the next package version (`linuxio-vm.sh repo-publish`,
-[Development](./development.md#test-vm)) and install it from there, as an
+[Development](./development/development.md#test-vm)) and install it from there, as an
 administrator does. The update banner check in `jobs-phase5a.spec.ts` does
 so with apt or dnf and leaves it installed for the files after it on that
 VM, a build that differs only in the version. By hand:

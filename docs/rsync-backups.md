@@ -114,7 +114,7 @@ files does not guarantee an application-consistent backup; use that
 application's export or snapshot before the scheduled pull. Avoid selecting
 virtual filesystems such as `/proc`, `/sys`, `/dev` or `/run`.
 
-## Verification
+## Tests
 
 The automated checks cover absent/present detection, login persistence,
 installation UI, module setup, credentials, service controls, rejected input,
@@ -124,6 +124,8 @@ the encryption-mode readiness flag, and API authorization metadata. In the
 test VM, `rsync.spec.ts` reads a module from the VM itself, on Fedora once
 the page's **Allow rsync** let the daemon in. Mocked service tests do not establish interoperability with a real TNAS or verify host firewall rules.
 
-References: [TerraMaster Centralized Backup](https://help.terra-master.com/docs/TOS7/backup/centralized-backup/),
+## References
+
+[TerraMaster Centralized Backup](https://help.terra-master.com/docs/TOS7/backup/centralized-backup/),
 the [rsync daemon manual](https://download.samba.org/pub/rsync/rsyncd.conf.5),
 and [rsync over remote shells](https://download.samba.org/pub/rsync/rsync.1).

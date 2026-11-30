@@ -830,7 +830,7 @@ a root bridge, so all admin logins share the root host, `linuxio-jobs@0`; any
 other login gets a host running as that user. The root host runs each admin's
 jobs with handlers acting for that admin and their config store, as their
 bridge would, while same-target admission spans all of them. See
-[Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs)
+[Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs--the-bridge-connects-to-its-job-host)
 for how hosts start.
 
 The host runs each job's handler in a goroutine whose context ends only on

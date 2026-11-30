@@ -487,20 +487,16 @@ The webserver keeps its end of the socket it dialed; it is now wired straight to
 
 ## Build & Install
 
-The `Makefile` (recipes in `mk/go.mk` and `mk/auth.mk`) produces eight release artifacts into `build/` (`BIN_DIR` overrides it):
-
-| Target | Output | Notes |
-|--------|--------|-------|
-| `make build-cli` | `linuxio` | Go |
-| `make build-backend` | `linuxio-webserver` | Go; embeds version + **bridge SHA-256** |
-| `make build-bridge` | `linuxio-bridge` | Go; `CGO_ENABLED=1`, so `os/user` finds SSSD and LDAP users |
-| `make build-auth` | `linuxio-auth` | C; hardened flags (RELRO, PIE, FORTIFY, stack-clash, LTO), links `libpam` + `libsystemd` |
-| `make build-docker-update` | `linuxio-docker-update` | Go; scheduled Docker updater |
-| `make build-indexer` | `linuxio-indexer` | Go + SQLite; FTS5 enabled, extension loading left out |
-| `make build-monitoring` | `linuxio-monitoring` | Go + SQLite; `CGO_ENABLED=1`, plus the `glibc` tag on amd64 for NVML |
-| `make build-worker` | `linuxio-worker` | Go; the timer jobs and unit hooks systemd starts with a word |
-
-`make build-binaries` (used by `make build` and `make fastbuild`) builds all eight: `build-go-binaries` builds every Go binary, hashing the freshly built `linuxio-bridge` and passing it as `BRIDGE_SHA256` into the webserver build so the pin always matches, then `build-auth` builds the C helper, and `third-party-notices` writes the notices of what the programs hold beside them ([Packages](./packaging.md#third-party-notices)). `make print-binaries` prints the shipped-binary manifest that the release workflow and the package tests read. Only `common/version.Version` is stamped into the binaries that report a version. `make localinstall` assembles the DEB or the RPM for the host's family from them and installs it with `apt` or `dnf` ([Development](./development.md)). Where the package puts each file, and what its install, upgrade and removal steps do, is in [Packages, installation and updates](./packaging.md).
+The build produces eight programs. The webserver embeds the SHA-256 of the
+`linuxio-bridge` built in the same run, the pin it checks before it starts a
+bridge (above). `linuxio-bridge` and `linuxio-monitoring` are built with cgo,
+the bridge so that `os/user` finds SSSD and LDAP users, and the monitoring
+daemon with the `glibc` tag on amd64 for NVML. `linuxio-auth` is C, built with
+hardened flags (RELRO, PIE, FORTIFY, stack-clash, LTO) and linked to `libpam`
+and `libsystemd`. The Make targets that build each one are in
+[Development](./development/development.md#build-targets). Where the package puts each
+file, and what its install, upgrade and removal steps do, is in
+[Packages, installation and updates](./packaging.md).
 
 ### Login banner
 

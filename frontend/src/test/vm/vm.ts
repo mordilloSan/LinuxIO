@@ -672,7 +672,7 @@ export async function waitForIdle(unit: string) {
 }
 
 // LinuxIO from the VM's signed package repository (linuxio-vm.sh repo-publish;
-// docs/development.md, "Test VM"): a build is published there as a version,
+// docs/development/development.md, "Test VM"): a build is published there as a version,
 // and apt, dnf or the Updates page install it from there, checking every
 // signature as they would against the published repository.
 

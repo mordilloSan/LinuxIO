@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Disposable LinuxIO test VM on qemu:///system, driven by mk/vm.mk
-# (docs/development.md, "Test VM"). It is hard-wired to the domain linuxio-e2e
+# (docs/development/development.md, "Test VM"). It is hard-wired to the domain linuxio-e2e
 # and its linuxio-e2e-* volumes in the default pool, and never changes or
 # deletes any other domain, volume or network; it reads the names of the
 # running domains only to find the test VMs among them (check_memory). State
@@ -18,7 +18,7 @@
 # Fedora release (linuxio-e2e-fedora44); LINUXIO_VM_DISTRO=debian selects
 # Debian 13 (linuxio-e2e-debian). Both are there for the package's install,
 # upgrade and removal on the releases the package names besides the default
-# ones (docs/development.md, "Test VM").
+# ones (docs/development/development.md, "Test VM").
 #
 # LINUXIO_VM_INDEX=2..9 selects one more VM of the same release, so the browser
 # specs run on several at once: the domain linuxio-e2e-2, its volumes and
@@ -679,7 +679,7 @@ INSTALL
 
 # repo-publish BUILD_DIR VERSION [NOTE] publishes the build in BUILD_DIR as
 # LinuxIO VERSION into the VM's signed package repository, PACKAGE_REPO, the
-# way a release does (docs/releases.md, "Repositories"): the VM assembles the package as install does, and the
+# way a release does (docs/development/releases.md, "Repositories"): the VM assembles the package as install does, and the
 # release's own script (repo-apt.sh or repo-rpm.sh) adds it to the packages
 # already there and signs the metadata. NOTE, when given, is appended as a
 # comment to the copy of packaging/selinux/linuxio.cil the package is

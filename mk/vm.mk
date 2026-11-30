@@ -1,6 +1,6 @@
 # The disposable test VM (linuxio-e2e on qemu:///system) and the tests that run
 # in it. packaging/vm/linuxio-vm.sh does the work; its state lives in
-# ~/.cache/linuxio-vm, never in git. docs/development.md, "Test VM".
+# ~/.cache/linuxio-vm, never in git. docs/development/development.md, "Test VM".
 
 vm_script := $(repo_root)/packaging/vm/linuxio-vm.sh
 # DISTRO=fedora or debian selects the distribution, a profile in the script:
@@ -120,7 +120,7 @@ RELAY_ROOT_RUN := ^Test(Bridge(Forwards|Fails|Watch|Events|Reports)|PrivilegedBr
 ZRAM_PROVIDER ?=
 # BTRFS_REBUILD_DISKS=scsi runs the btrfs suite's rebuild tests on three SCSI
 # disks with a WWN, attached for the suite (scsi-attach in the script), in
-# place of the virtio disks vdc, vdd and vde. docs/development.md, "Test VM".
+# place of the virtio disks vdc, vdd and vde. docs/development/development.md, "Test VM".
 BTRFS_REBUILD_DISKS ?=
 export LINUXIO_VM_BTRFS_REBUILD_DISKS := $(BTRFS_REBUILD_DISKS)
 export LINUXIO_VM_BTRFS_RUN := $(BTRFS_INTEGRATION_RUN)

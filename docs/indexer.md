@@ -850,6 +850,35 @@ LinuxIO, move `/var/lib/linuxio/indexer/indexer.db*` to a separate directory,
 start LinuxIO, and run a full index. Move rather than delete the files so the
 old cache remains available for inspection.
 
+## Tests
+
+### Disposable-host smoke test
+
+The repository includes an opt-in systemd smoke test
+(`packaging/scripts/tests/systemd-indexer-smoke.sh`). It installs a LinuxIO
+package with apt or dnf, checks the indexer's socket activation, idle exit
+and index timer, and removes the package again, checking that the removal
+stops the indexer and keeps `/var/lib/linuxio` and the index in it. It
+requires the package, root, systemd as PID 1, and a disposable host with no
+LinuxIO on it; at the end it purges what the package left and deletes
+`/etc/linuxio` and `/var/lib/linuxio`. The test VM is one:
+`make test-vm-backend SUITES=indexer` builds LinuxIO, creates the VM when it
+is missing, reverts it, assembles the package in the VM as `make vm-install`
+does and runs the script there with `LINUXIO_SMOKE_PACKAGE` naming it. On
+another disposable host:
+
+```bash
+make build package-deb   # or package-rpm
+sudo LINUXIO_SYSTEMD_SMOKE=1 \
+  LINUXIO_SYSTEMD_SMOKE_CONFIRM=disposable-linuxio-host \
+  LINUXIO_SMOKE_PACKAGE="$(echo build/packages/linuxio*)" \
+  packaging/scripts/tests/systemd-indexer-smoke.sh
+```
+
+`make test-indexer-systemd-integration` runs the same script with the
+variables of its environment. Without `LINUXIO_SYSTEMD_SMOKE=1`, the script
+exits without changing the host.
+
 ## Known limits
 
 - Every start of the index timer brings a full scan 15 minutes later,
@@ -975,30 +1004,3 @@ old cache remains available for inspection.
   per-link `lstat` stubbed out and without the hardlink snapshot taken when
   the reindex begins (`BenchmarkReconcileHardlinksAfterReindex` in
   `backend/indexer/internal/storage/hardlinks_bench_test.go`).
-
-## Disposable-host smoke test
-
-The repository includes an opt-in systemd smoke test
-(`packaging/scripts/tests/systemd-indexer-smoke.sh`). It installs a LinuxIO
-package with apt or dnf, checks the indexer's socket activation, idle exit
-and index timer, and removes the package again, checking that the removal
-stops the indexer and keeps `/var/lib/linuxio` and the index in it. It
-requires the package, root, systemd as PID 1, and a disposable host with no
-LinuxIO on it; at the end it purges what the package left and deletes
-`/etc/linuxio` and `/var/lib/linuxio`. The test VM is one:
-`make test-vm-backend SUITES=indexer` builds LinuxIO, creates the VM when it
-is missing, reverts it, assembles the package in the VM as `make vm-install`
-does and runs the script there with `LINUXIO_SMOKE_PACKAGE` naming it. On
-another disposable host:
-
-```bash
-make build package-deb   # or package-rpm
-sudo LINUXIO_SYSTEMD_SMOKE=1 \
-  LINUXIO_SYSTEMD_SMOKE_CONFIRM=disposable-linuxio-host \
-  LINUXIO_SMOKE_PACKAGE="$(echo build/packages/linuxio*)" \
-  packaging/scripts/tests/systemd-indexer-smoke.sh
-```
-
-`make test-indexer-systemd-integration` runs the same script with the
-variables of its environment. Without `LINUXIO_SYSTEMD_SMOKE=1`, the script
-exits without changing the host.

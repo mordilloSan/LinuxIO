@@ -1555,7 +1555,7 @@ a row with Resize and Remove.
 - The root tests change `/etc`, swap and zram on the machine they run on, and
   put it back only through their own cleanup, so they are for the disposable
   test VM only. `make vm-test-memory-integration` runs them
-  ([Test VM](./development.md#test-vm) has what the suite sets up and in
+  ([Test VM](./development/development.md#test-vm) has what the suite sets up and in
   which order; `suite_memory` in `packaging/vm/linuxio-vm.sh`). They drive
   the routes' own functions (`CreateSwapFile`, `ResizeSwapFile`,
   `RemoveSwapFile`, `MoveSwapFile`, `SetSwapMode`, `DrainSwap`,
