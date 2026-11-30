@@ -235,7 +235,6 @@ const DockerHostIPWaitSetting = () => {
                       handleRowChange(index, event.target.value)
                     }
                     placeholder="192.168.1.66"
-                    size="small"
                     style={{ flex: 1 }}
                     value={row}
                   />

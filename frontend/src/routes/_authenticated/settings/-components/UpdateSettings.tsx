@@ -863,7 +863,6 @@ const UpdateSettings = ({
             onChange={(event) => setExcludeInputOverride(event.target.value)}
             placeholder="e.g. linux-headers-*, docker-ce"
             shrinkLabel
-            size="small"
             value={currentExcludeInput}
           />
           <AppTypography

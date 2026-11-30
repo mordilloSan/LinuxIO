@@ -88,7 +88,6 @@ function RsyncForm({
       />
       <SettingsGrid>
         <AppTextField
-          size="small"
           fullWidth
           label="Module name"
           value={config.module}
@@ -100,7 +99,6 @@ function RsyncForm({
           }
         />
         <AppTextField
-          size="small"
           fullWidth
           label="Module port"
           helperText="Default: 873. Choose a free port."
@@ -115,7 +113,6 @@ function RsyncForm({
       </SettingsGrid>
       <StatusGroupLabel>NAS access</StatusGroupLabel>
       <AppTextField
-        size="small"
         fullWidth
         label="TNAS IP address"
         value={config.nas_address}
@@ -129,7 +126,6 @@ function RsyncForm({
       />
       <SettingsGrid>
         <AppTextField
-          size="small"
           fullWidth
           label="Backup username"
           value={config.username}
@@ -142,7 +138,6 @@ function RsyncForm({
           }
         />
         <AppTextField
-          size="small"
           fullWidth
           label="Backup password"
           type="password"

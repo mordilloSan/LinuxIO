@@ -167,7 +167,6 @@ const PathPickerField = ({
           required={required}
           role={editable ? undefined : "combobox"}
           shrinkLabel={!editable}
-          size="small"
           style={editable ? undefined : { cursor: "pointer" }}
           value={value}
         />

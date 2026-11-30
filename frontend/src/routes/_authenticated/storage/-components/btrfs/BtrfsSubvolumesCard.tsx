@@ -478,7 +478,6 @@ const BtrfsSubvolumesCard = ({
                 label="Subvolume path"
                 onChange={(event) => setNewPath(event.target.value)}
                 placeholder="data/photos"
-                size="small"
                 value={newPath}
               />
             ) : (
@@ -509,7 +508,6 @@ const BtrfsSubvolumesCard = ({
                   label="Name"
                   onChange={(event) => setNewName(event.target.value)}
                   placeholder="photos"
-                  size="small"
                   value={newName}
                 />
               </>
@@ -577,7 +575,6 @@ const BtrfsSubvolumesCard = ({
             helperText="Leave empty for no limit"
             label="Max referenced (GiB)"
             onChange={(event) => setLimitGiB(event.target.value)}
-            size="small"
             type="number"
             value={limitGiB}
           />

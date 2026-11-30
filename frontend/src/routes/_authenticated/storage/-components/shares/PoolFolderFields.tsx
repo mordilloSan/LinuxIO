@@ -88,7 +88,6 @@ const PoolFolderFields = ({
         }
         label="Folder name"
         onChange={(event) => onChange({ ...folder, name: event.target.value })}
-        size="small"
         value={folder.name}
       />
       <AppTextField
@@ -98,7 +97,6 @@ const PoolFolderFields = ({
         onChange={(event) =>
           onChange({ ...folder, limitGiB: event.target.value })
         }
-        size="small"
         type="number"
         value={folder.limitGiB}
       />

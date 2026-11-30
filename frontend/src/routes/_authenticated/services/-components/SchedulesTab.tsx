@@ -601,13 +601,11 @@ function ScheduleDialog({
       <AppDialogContent>
         <div className="app-dialog-fields">
           <AppTextField
-            size="small"
             label="Name"
             value={value.name}
             onChange={(e) => set("name", e.target.value)}
           />
           <AppTextField
-            size="small"
             label="Bash script"
             rows={8}
             multiline
@@ -626,7 +624,6 @@ function ScheduleDialog({
             ))}
           </AppSelect>
           <AppTextField
-            size="small"
             label="Arguments (one per line)"
             rows={3}
             multiline
@@ -670,7 +667,6 @@ function ScheduleDialog({
           )}
           {(timing.frequency === "daily" || timing.frequency === "weekly") && (
             <AppTextField
-              size="small"
               label="Time"
               type="time"
               shrinkLabel
@@ -682,7 +678,6 @@ function ScheduleDialog({
           )}
           {timing.frequency === "custom" && (
             <AppTextField
-              size="small"
               label="Calendar expression"
               helperText="Advanced systemd calendar syntax. Daily and weekly schedules use the controls above."
               value={timing.custom}
@@ -697,13 +692,11 @@ function ScheduleDialog({
             </AppTypography>
           )}
           <AppTextField
-            size="small"
             label="Timezone (defaults to UTC)"
             value={value.timezone}
             onChange={(e) => set("timezone", e.target.value)}
           />
           <AppTextField
-            size="small"
             label="Timeout seconds"
             type="number"
             value={value.timeout_seconds}

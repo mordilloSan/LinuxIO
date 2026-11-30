@@ -234,7 +234,6 @@ const ComposeEditorDialog = ({
                 label="Stack Name"
                 onChange={handleStackNameChange}
                 placeholder="my-stack"
-                size="small"
                 value={stackName}
               />
             ) : (

@@ -54,7 +54,6 @@ export default function DialogGalleryPage() {
         helperText="Choose an unused port and try again."
         label="Port"
         readOnly
-        size="small"
         value="51821"
       />
       <AppSelect fullWidth label="Protocol" value="udp">

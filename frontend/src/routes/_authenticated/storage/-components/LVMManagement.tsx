@@ -157,7 +157,6 @@ const CreateLVDialog = ({
             label="Logical Volume Name"
             onChange={(e) => setLvName(e.target.value)}
             placeholder="e.g., data, backup"
-            size="small"
             value={lvName}
           />
           <AppTextField
@@ -166,7 +165,6 @@ const CreateLVDialog = ({
             label="Size"
             onChange={(e) => setSize(e.target.value)}
             placeholder="e.g., 10G, 500M"
-            size="small"
             value={size}
           />
           {validationError && (
@@ -265,7 +263,6 @@ const ResizeLVDialog = ({
             label="New Size"
             onChange={(e) => setNewSize(e.target.value)}
             placeholder="e.g., 20G, 1T"
-            size="small"
             value={newSize}
           />
           {validationError && (

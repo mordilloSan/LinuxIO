@@ -356,7 +356,6 @@ function MarketplacesTab({
           helperText="A GitHub repository (owner/repo) or an https URL."
           onChange={(event) => setSource(event.target.value)}
           placeholder="owner/repo"
-          size="small"
           value={source}
         />
         <AppButton

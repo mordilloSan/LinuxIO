@@ -301,7 +301,6 @@ const IndexerSettingsSection = () => {
                 updateDraft("exclude_paths", event.target.value)
               }
               rows={4}
-              size="small"
               value={draft.exclude_paths}
             />
           </AppTooltip>
@@ -329,7 +328,6 @@ const IndexerSettingsSection = () => {
           helperText={errors.interval ?? "Use 0 to disable recurring scans."}
           label="Timer interval"
           onChange={(event) => updateDraft("interval", event.target.value)}
-          size="small"
           value={draft.interval}
         />
         {timerError ? (

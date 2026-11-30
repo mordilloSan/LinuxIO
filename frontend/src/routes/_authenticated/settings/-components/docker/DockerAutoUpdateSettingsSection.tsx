@@ -474,7 +474,6 @@ const DockerAutoUpdateSettingsSection = ({
             label="Daily time"
             onChange={(event) => updateDraft("time", event.target.value)}
             shrinkLabel
-            size="small"
             type="time"
             value={currentOptions.time}
           />
@@ -570,7 +569,6 @@ const DockerAutoUpdateSettingsSection = ({
           }
           placeholder="Off"
           shrinkLabel
-          size="small"
           style={{ width: 120 }}
           type="number"
           value={currentOptions.min_free_gib || ""}

@@ -120,7 +120,6 @@ const NFSOptionsDropdown = ({
             setAnchorEl(anchorRef.current);
             setOpen(true);
           }}
-          size="small"
           style={{ cursor: "pointer" }}
           value={nfsOptionsSummary(options)}
         />

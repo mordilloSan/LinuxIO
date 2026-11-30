@@ -121,7 +121,6 @@ const NetworkOptions = ({ smb, onChange, value }: NetworkOptionsProps) => (
         onChange={(event) =>
           onChange({ ...value, timeMachineGiB: event.target.value })
         }
-        size="small"
         type="number"
         value={value.timeMachineGiB}
       />

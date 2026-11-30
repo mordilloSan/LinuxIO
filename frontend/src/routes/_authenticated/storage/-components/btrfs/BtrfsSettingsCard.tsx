@@ -116,7 +116,6 @@ const CompressionControl = ({
           onChange={(event) =>
             setEdited({ ...draft, level: event.target.value })
           }
-          size="small"
           type="number"
           value={draft.level}
         />

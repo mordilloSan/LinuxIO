@@ -299,7 +299,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
                     label={i === 0 ? "NTP server" : undefined}
                     onChange={(e) => updateServer(i, e.target.value)}
                     placeholder="e.g. time.cloudflare.com"
-                    size="small"
                     value={server}
                     variant="outlined"
                   />
@@ -329,7 +328,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
               fullWidth
               label="Date &amp; Time"
               onChange={(e) => setManualTime(e.target.value)}
-              size="small"
               type="datetime-local"
               value={manualTime}
               variant="outlined"

@@ -106,7 +106,6 @@ const DeleteSharedFolderDialog = ({
             fullWidth
             label={`Type ${folder.name} to confirm`}
             onChange={(event) => setTyped(event.target.value)}
-            size="small"
             value={typed}
           />
           {problem && <AppAlert severity="error">{problem}</AppAlert>}

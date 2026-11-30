@@ -72,7 +72,6 @@ export default function RsyncSSHSection({ status }: { status: RsyncStatus }) {
             <SettingsGrid>
               <AppTextField
                 label="SSH port"
-                size="small"
                 fullWidth
                 type="number"
                 required

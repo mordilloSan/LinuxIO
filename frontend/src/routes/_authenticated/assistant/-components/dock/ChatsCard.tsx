@@ -238,7 +238,6 @@ function ChatTitleField({
           end(false, true);
         }
       }}
-      size="small"
       value={draft}
     />
   );

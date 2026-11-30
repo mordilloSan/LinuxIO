@@ -422,7 +422,6 @@ export default function Composer({
               aria-label="Message"
               disabled={disabled}
               fullWidth
-              size="small"
               helperText={
                 hint ?? (offered ? "Tab to use the suggestion" : undefined)
               }

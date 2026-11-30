@@ -115,7 +115,6 @@ const AppHeaderSearch = ({
       onFocus={() => setIsFocused(true)}
       onKeyDown={handleKeyDown}
       placeholder={placeholder}
-      size="small"
       startAdornment={
         <Icon
           height={20}

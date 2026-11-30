@@ -243,7 +243,6 @@ const SharedFolderDialog = ({
                   helperText="The name people connect to. The folder keeps its place on the pool."
                   label="Share name"
                   onChange={(event) => setShareName(event.target.value)}
-                  size="small"
                   value={shareName}
                 />
               ) : pools.length > 0 ? (
@@ -296,7 +295,6 @@ const SharedFolderDialog = ({
                     helperText="Hosts or networks, separated by commas; * is any."
                     label="NFS clients"
                     onChange={(event) => setNFSClients(event.target.value)}
-                    size="small"
                     style={{ flex: 1, minWidth: 220 }}
                     value={nfsClients}
                   />

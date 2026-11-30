@@ -83,7 +83,7 @@ for (const scheme of ["dark", "light"] as const) {
       ).toBeFocused();
       await expect(page.getByLabel("Outside dialog")).toHaveCSS(
         "font-size",
-        "16px",
+        "13px",
       );
     });
   }
