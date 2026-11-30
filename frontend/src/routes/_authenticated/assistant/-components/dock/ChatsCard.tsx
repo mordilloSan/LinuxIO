@@ -91,7 +91,6 @@ export default function ChatsCard({
             ariaLabel="Close Chats"
             icon="mdi:close"
             onClick={onClose}
-            size="small"
             tooltip={false}
           />
         </header>
@@ -157,7 +156,6 @@ export default function ChatsCard({
                                 button.focus();
                               }
                             }}
-                            size="small"
                             tooltip={false}
                           />
                         ) : null}
@@ -170,7 +168,6 @@ export default function ChatsCard({
                             onClick={() =>
                               onDelete({ sessionId: session.sessionId, label })
                             }
-                            size="small"
                             tooltip={false}
                           />
                         ) : null}

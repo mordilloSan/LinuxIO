@@ -150,7 +150,6 @@ export default function DockPanel({
                 // The card goes inert; its tab is where it went.
                 tabRef.current?.focus();
               }}
-              size="small"
               tooltip={false}
             />
           </header>

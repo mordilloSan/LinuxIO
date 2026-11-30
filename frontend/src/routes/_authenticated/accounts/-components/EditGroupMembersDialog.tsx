@@ -128,13 +128,12 @@ const EditGroupMembersDialog = ({
         </div>
       </AppDialogContent>
       <AppDialogActions>
-        <AppButton disabled={isPending} onClick={onClose} size="small">
+        <AppButton disabled={isPending} onClick={onClose}>
           Cancel
         </AppButton>
         <AppButton
           disabled={isPending}
           onClick={handleSubmit}
-          size="small"
           variant="contained"
         >
           {isPending ? "Saving..." : "Save"}

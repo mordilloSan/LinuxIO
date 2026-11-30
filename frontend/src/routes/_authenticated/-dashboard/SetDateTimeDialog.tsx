@@ -303,6 +303,7 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
                   <AppIconButton
                     aria-label="Add NTP server"
                     onClick={addServer}
+                    size="small"
                     style={{ marginTop: i === 0 ? "var(--app-space-4)" : 0 }}
                     title="Add server"
                   >
@@ -311,6 +312,7 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
                   <AppIconButton
                     aria-label="Remove NTP server"
                     onClick={() => removeServer(i)}
+                    size="small"
                     style={{ marginTop: i === 0 ? "var(--app-space-4)" : 0 }}
                     title="Remove server"
                   >
