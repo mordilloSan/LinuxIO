@@ -22,6 +22,7 @@ import (
 const (
 	nvmlSuccess               int    = 0
 	nvmlErrorInsufficientSize int    = 7
+	nvmlErrorGPUIsLost        int    = 15 // off the bus, or otherwise inaccessible
 	nvmlValueNotAvailable     uint64 = ^uint64(0)
 )
 
@@ -251,80 +252,118 @@ func (c *nvmlCollector) startProcesses(ctx context.Context) {
 }
 
 func (c *nvmlCollector) collectProcesses() {
-	c.gm.Lock()
-	defer c.gm.Unlock()
+	// The library is read before the manager's lock is taken, as in collect.
 	processesByDevice := make(map[string][]ProcessSample, len(c.devices))
 	for i, device := range c.devices {
 		id := fmt.Sprintf("%d", i)
 		processesByDevice[id] = c.collectProcessSamples(id, c.names[i], device)
+	}
+	c.gm.Lock()
+	defer c.gm.Unlock()
+	c.gm.replaceGPUProcessSourceLocked(string(collectorSourceNVML), processesByDevice, true)
+}
+
+// nvmlReading is one poll of one GPU.
+type nvmlReading struct {
+	processes []ProcessSample
+	// lost: the library says the GPU is off the bus, and its entry goes.
+	lost bool
+	// sampled: utilization, temperature and power were read; a suspended or
+	// unreadable GPU gives no sample.
+	sampled                   bool
+	usage, temperature, power float64
+	// memoryTotal is 0 when the memory was not read.
+	memoryUsed, memoryTotal float64
+}
+
+// collect reads every GPU from the library and then takes the manager's lock
+// to store what it read: a library call that is slow (a GPU waking up, a
+// driver that hangs) must not hold up the readers of the manager. The
+// collector's own state is touched by its one goroutine only.
+func (c *nvmlCollector) collect() {
+	readings := make([]nvmlReading, len(c.devices))
+	for i := range c.devices {
+		readings[i] = c.read(i)
+	}
+
+	c.gm.Lock()
+	defer c.gm.Unlock()
+	processesByDevice := make(map[string][]ProcessSample, len(c.devices))
+	for i, r := range readings {
+		id := fmt.Sprintf("%d", i)
+		if r.lost {
+			// Its handle stays lost until the library is initialized again,
+			// so the entry would otherwise show a GPU that is gone for good.
+			delete(c.gm.GpuDataMap, id)
+			continue
+		}
+		processesByDevice[id] = r.processes
+		gpu, ok := c.gm.GpuDataMap[id]
+		if !ok {
+			if c.names[i] == "" {
+				continue
+			}
+			gpu = &systemmodel.GPUData{Name: c.names[i]}
+			c.gm.GpuDataMap[id] = gpu
+		}
+		gpu.Address = hwprobe.NormalizePCIAddress(c.bdfs[i])
+		if !r.sampled {
+			gpu.Temperature = 0
+			gpu.MemoryUsed = 0
+			continue
+		}
+		if r.memoryTotal > 0 {
+			gpu.MemoryUsed = r.memoryUsed
+			gpu.MemoryTotal = r.memoryTotal
+		}
+		gpu.Temperature = r.temperature
+		gpu.Usage += r.usage
+		gpu.Power += r.power
+		gpu.Count++
 	}
 	c.gm.replaceGPUProcessSourceLocked(string(collectorSourceNVML), processesByDevice, true)
 }
 
-func (c *nvmlCollector) collect() {
-	c.gm.Lock()
-	defer c.gm.Unlock()
-
-	processesByDevice := make(map[string][]ProcessSample, len(c.devices))
-	for i, device := range c.devices {
-		id := fmt.Sprintf("%d", i)
-		bdf := c.bdfs[i]
-		processesByDevice[id] = c.collectProcessSamples(id, c.names[i], device)
-
-		// Update GPUDataMap
-		if _, ok := c.gm.GpuDataMap[id]; !ok {
-			if c.names[i] == "" {
-				continue
-			}
-			c.gm.GpuDataMap[id] = &systemmodel.GPUData{Name: c.names[i]}
-		}
-		gpu := c.gm.GpuDataMap[id]
-		gpu.Address = hwprobe.NormalizePCIAddress(bdf)
-
-		if bdf != "" && !c.isGPUActive(bdf) {
-			slog.Debug("GPU is suspended, skipping", "component", "nvml", "bdf", bdf)
-			gpu.Temperature = 0
-			gpu.MemoryUsed = 0
-			continue
-		}
-
-		// Utilization
-		var utilization nvmlUtilization
-		if ret := nvmlDeviceGetUtilizationRates(device, &utilization); ret != nvmlReturn(nvmlSuccess) {
-			slog.Debug("utilization failed, GPU likely suspended", "component", "nvml", "bdf", bdf, "ret", ret)
-			gpu.Temperature = 0
-			gpu.MemoryUsed = 0
-			continue
-		}
-
-		slog.Debug("collecting data for GPU", "component", "nvml", "bdf", bdf)
-
-		// Temperature
-		var temp uint32
-		nvmlDeviceGetTemperature(device, 0, &temp) // 0 is NVML_TEMPERATURE_GPU
-
-		// Memory: only poll if GPU is active to avoid leaving D3cold state (#1522)
-		if utilization.Gpu > 0 {
-			usedMem, totalMem := c.readMemory(device, bdf)
-			if totalMem > 0 {
-				gpu.MemoryUsed = float64(usedMem) / 1024 / 1024 / mebibytesInAMegabyte
-				gpu.MemoryTotal = float64(totalMem) / 1024 / 1024 / mebibytesInAMegabyte
-			}
-		} else {
-			slog.Debug("skipping memory info, utilization is 0", "component", "nvml", "bdf", bdf)
-		}
-
-		// Power
-		var power uint32
-		nvmlDeviceGetPowerUsage(device, &power)
-
-		gpu.Temperature = float64(temp)
-		gpu.Usage += float64(utilization.Gpu)
-		gpu.Power += float64(power) / 1000.0
-		gpu.Count++
-		slog.Debug("data collected", "component", "nvml", "gpu", gpu)
+// read polls GPU i through the library, with the manager unlocked.
+func (c *nvmlCollector) read(i int) nvmlReading {
+	device, bdf := c.devices[i], c.bdfs[i]
+	r := nvmlReading{processes: c.collectProcessSamples(fmt.Sprintf("%d", i), c.names[i], device)}
+	if bdf != "" && !c.isGPUActive(bdf) {
+		slog.Debug("GPU is suspended, skipping", "component", "nvml", "bdf", bdf)
+		return r
 	}
-	c.gm.replaceGPUProcessSourceLocked(string(collectorSourceNVML), processesByDevice, true)
+
+	var utilization nvmlUtilization
+	switch ret := nvmlDeviceGetUtilizationRates(device, &utilization); ret {
+	case nvmlReturn(nvmlSuccess):
+	case nvmlReturn(nvmlErrorGPUIsLost):
+		slog.Debug("GPU is lost", "component", "nvml", "bdf", bdf)
+		return nvmlReading{lost: true}
+	default:
+		slog.Debug("utilization failed, GPU likely suspended", "component", "nvml", "bdf", bdf, "ret", ret)
+		return r
+	}
+
+	var temp uint32
+	nvmlDeviceGetTemperature(device, 0, &temp) // 0 is NVML_TEMPERATURE_GPU
+
+	// Memory: only poll if GPU is active to avoid leaving D3cold state (#1522)
+	if utilization.Gpu > 0 {
+		usedMem, totalMem := c.readMemory(device, bdf)
+		r.memoryUsed = float64(usedMem) / 1024 / 1024 / mebibytesInAMegabyte
+		r.memoryTotal = float64(totalMem) / 1024 / 1024 / mebibytesInAMegabyte
+	} else {
+		slog.Debug("skipping memory info, utilization is 0", "component", "nvml", "bdf", bdf)
+	}
+
+	var power uint32
+	nvmlDeviceGetPowerUsage(device, &power)
+
+	r.sampled = true
+	r.temperature = float64(temp)
+	r.usage = float64(utilization.Gpu)
+	r.power = float64(power) / 1000.0
+	return r
 }
 
 // readMemory returns the used and total memory of device in bytes, or zeros

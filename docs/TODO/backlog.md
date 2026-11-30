@@ -83,13 +83,14 @@ after a change that issues ioctls).
   where the disk may go and come several times or come back before the
   kernel has removed it, rather than one clean remove and scan.
 
-- The monitoring daemon's NVIDIA paths, inherited from Beszel: the library is
-  called under the GPU manager's lock (whether a slow call holds readers up),
-  NVML memory is read only above 0% utilisation (kept so an idle laptop GPU
-  can stay in D3cold, so an idle GPU shows the memory of its last busy read),
-  an entry is never removed, and the size of the process list entry is
-  unchecked against the driver's header
-  (`backend/monitoring/internal/collector/gpu/nvml.go`). **needs a host**
+- The monitoring daemon's NVIDIA library collector, inherited from Beszel
+  (`backend/monitoring/internal/collector/gpu/nvml.go`,
+  [Monitoring](../monitoring.md#known-limits)), has not run on a host with
+  an NVIDIA GPU: whether the library answers `NVML_ERROR_GPU_IS_LOST` for a
+  GPU that went off the bus, on which its entry is removed, and whether one
+  plugged back is read again without a restart of the daemon; and the size
+  of the process list entry, unchecked against the driver's header.
+  **needs a host**
 
 ## Later, no plan yet
 
