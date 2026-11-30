@@ -59,6 +59,10 @@ type rigDisk struct {
 	fn   string // the disk's PCI function, or its SCSI address
 	port string // the PCIe root port above it, or its SCSI host, which a rescan brings it back under
 	dev  string // its /dev path while plugged in, "" while pulled
+	// holdUdev has the next plug stop udev's event queue before the scan and
+	// return once the kernel made the disk's node, its add unprocessed;
+	// releaseUdev starts the queue again.
+	holdUdev bool
 }
 
 // rigDisks is what LINUXIO_REBUILD_DISKS names, three disks or their links,
@@ -165,6 +169,14 @@ func (d *rigDisk) rescan() error {
 		value = strings.Join(strings.Split(d.fn, ":")[1:], " ") // channel target lun
 		blocks = filepath.Join("/sys/bus/scsi/devices", d.fn, "block", "*")
 	}
+	held := d.holdUdev
+	if held {
+		d.holdUdev = false
+		if out, err := exec.Command("udevadm", "control", "--stop-exec-queue").CombinedOutput(); err != nil {
+			return fmt.Errorf("stop udev's event queue: %w: %s", err, out)
+		}
+		d.t.Cleanup(startUdevQueue)
+	}
 	if err := sysWrite(scan, value); err != nil {
 		return fmt.Errorf("rescan %s: %w", d.port, err)
 	}
@@ -174,19 +186,78 @@ func (d *rigDisk) rescan() error {
 		if len(m) == 1 {
 			dev := "/dev/" + filepath.Base(m[0])
 			if _, err := os.Stat(dev); err == nil {
+				d.dev = dev
+				if held {
+					return nil
+				}
 				// The disk's add event follows its partition scan, so a settle
 				// can return before udev has read the disk: wait for udev's
 				// entry, where a health run reads the disk's identity.
-				if out, err := exec.Command("udevadm", "wait", "--settle", "--timeout=60", dev).CombinedOutput(); err != nil {
-					return fmt.Errorf("udevadm wait %s: %w: %s", dev, err, out)
-				}
-				d.dev = dev
-				return nil
+				return waitUdevEntry(dev)
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("%s did not come back under %s", d.fn, d.port)
+}
+
+// releaseUdev starts udev's event queue that a held plug stopped and waits
+// until udev processed the disk.
+func (d *rigDisk) releaseUdev() {
+	d.t.Helper()
+	startUdevQueue()
+	if err := waitUdevEntry(d.dev); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// startUdevQueue starts udev's event queue, which a held plug stopped; it is
+// the same when it runs.
+func startUdevQueue() { _ = exec.Command("udevadm", "control", "--start-exec-queue").Run() }
+
+// udevEntry returns the path of udev's database entry for the block device
+// at dev, by its device number, and the by-diskseq link line an entry of
+// that disk carries, "" for a disk without a sequence number.
+func udevEntry(dev string) (entry, ownLink string, err error) {
+	name := filepath.Base(dev)
+	num, err := os.ReadFile(filepath.Join("/sys/class/block", name, "dev"))
+	if err != nil {
+		return "", "", err
+	}
+	if seq, err := os.ReadFile(filepath.Join("/sys/class/block", name, "diskseq")); err == nil {
+		ownLink = "S:disk/by-diskseq/" + strings.TrimSpace(string(seq)) + "\n"
+	}
+	return filepath.Join(udevDataDir, "b"+strings.TrimSpace(string(num))), ownLink, nil
+}
+
+// waitUdevEntry waits until udev processed the disk at dev: its entry
+// carries the disk's own by-diskseq link and is not being processed
+// (ID_PROCESSING). udevadm wait --settle is not enough: it takes an entry an
+// earlier disk of the device number left, which udev rewrites only once it
+// processes this disk's add (docs/btrfs.md, Missing disks). A disk without a
+// sequence number is left to udevadm wait.
+func waitUdevEntry(dev string) error {
+	entry, ownLink, err := udevEntry(dev)
+	if err != nil {
+		return err
+	}
+	if ownLink == "" {
+		if out, err := exec.Command("udevadm", "wait", "--settle", "--timeout=60", dev).CombinedOutput(); err != nil {
+			return fmt.Errorf("udevadm wait %s: %w: %s", dev, err, out)
+		}
+		return nil
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		data, _ := os.ReadFile(entry)
+		if strings.Contains(string(data), ownLink) && !strings.Contains(string(data), "E:ID_PROCESSING=1\n") {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("udev did not process %s within a minute: its entry is %q", dev, data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // diskIdentity is what a disk's own primary superblock says it is.
@@ -1019,8 +1090,13 @@ func (r *rebuildRig) replaceAndPull(label string, d *rigDisk, avoided bool) stri
 	_ = sysWrite(speed, "0")
 	r.kernelLog(label + ": target pulled")
 	t.Logf("%s: Replace = %v", label, replaceErr)
-	if !errors.Is(replaceErr, ErrReplaceTargetGone) || !strings.Contains(replaceErr.Error(), "LinuxIO keeps a record of that disk") {
-		t.Fatalf("%s: Replace = %v, want the new disk gone and the next mount's erase said", label, replaceErr)
+	// Where the kernel does not mark the target missing (7.0) and member 2 is
+	// missing too, the pull fails a commit on both and the kernel forces the
+	// pool read-only before the cancel (ErrReplaceReadOnly): the record is
+	// kept, marked, all the same.
+	gone, forced := errors.Is(replaceErr, ErrReplaceTargetGone), errors.Is(replaceErr, ErrReplaceReadOnly)
+	if !gone && !forced || !strings.Contains(replaceErr.Error(), "LinuxIO keeps a record of that disk") {
+		t.Fatalf("%s: Replace = %v, want the new disk gone, or the pool forced read-only, and the next mount's erase said", label, replaceErr)
 	}
 	if recs := r.replaces(); len(recs) != 1 || recs[0].Ended == "" {
 		t.Fatalf("%s: records after the failure = %+v, want the replace kept, marked", label, recs)
@@ -1028,7 +1104,13 @@ func (r *rebuildRig) replaceAndPull(label string, d *rigDisk, avoided bool) stri
 	readOnly, err := poolReadOnly(r.mnt)
 	r.must("statfs", err)
 	state, _, _, err := replaceStatusOf(r.mnt)
-	t.Logf("%s: after the cancel the pool is read-only %v, replace state %d (%v)", label, readOnly, state, err)
+	t.Logf("%s: after the failure the pool is read-only %v, replace state %d (%v)", label, readOnly, state, err)
+	if forced && (!readOnly || state != replaceStateStarted || replaceTargetMarkedMissing(r.uuid)) {
+		t.Fatalf("%s: forced read-only, yet the pool is read-only %v, replace state %d, the target marked missing %v", label, readOnly, state, replaceTargetMarkedMissing(r.uuid))
+	}
+	if said := strings.Contains(replaceErr.Error(), "the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2"); said != readOnly {
+		t.Fatalf("%s: Replace = %v; want the way out said exactly when the pool is read-only (%v)", label, replaceErr, readOnly)
+	}
 	r.observe(label + ": after the cancel")
 	r.unmount()
 	if strings.Contains(replaceErr.Error(), "restart the server") {

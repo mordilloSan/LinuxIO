@@ -179,14 +179,29 @@ func rebuildOnto(ctx context.Context, fs BtrfsFilesystem, plan rebuildPlan, rest
 		slog.Info("erased the returned disk of a missing btrfs device to rebuild onto it", "uuid", uuid, "devid", m.ID, "device", target)
 	}
 	if err := replaceDevice(ctx, fs, m.ID, target, true, report); err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(err, ErrReplaceReadOnly) {
 			// The cancel destroyed the target: the next rebuild starts again.
+			// On a pool forced read-only no cancel was taken, and the
+			// failure is where the way out is said.
 			markRestart(ctx, uuid, rec)
 			return err
 		}
-		return failRebuild(ctx, fs, rec, fmt.Sprintf("the replace of device %d onto %s failed: %v", m.ID, target, err))
+		return failRebuild(ctx, fs, rec, replaceFailed(uint64(m.ID), target, fs.Mountpoints[0].Mountpoint, err))
 	}
 	return finishRebuild(ctx, fs, rec)
+}
+
+// replaceFailed words why the rebuild's replace of device id onto target, in
+// the pool mounted at mnt, failed, err being the replace's failure. On a pool
+// the kernel forced read-only it says the way out: LinuxIO's next mount,
+// which first erases what the replace left on target (eraseUnverifiedTarget,
+// as for every rebuild on record), then a replace of the device.
+func replaceFailed(id uint64, target, mnt string, err error) string {
+	reason := fmt.Sprintf("the replace of device %d onto %s failed: %v", id, target, err)
+	if endedReadOnly(err, mnt) {
+		reason += fmt.Sprintf("; when LinuxIO next mounts the pool with %s connected, it first erases what the replace left on it; %s", target, readOnlyWayOut(target, int(id), true))
+	}
+	return reason
 }
 
 // refuseTarget refuses plan's target for the episode, for reason, what its
@@ -648,7 +663,7 @@ func followRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, r
 	case ctx.Err() == nil && errors.Is(err, ErrReplaceUnverified):
 		return failRebuild(ctx, fs, rec, err.Error())
 	case ctx.Err() == nil && errors.Is(err, ErrReplaceTargetGone):
-		return failRebuild(ctx, fs, rec, fmt.Sprintf("the replace of device %d onto %s failed: %v", rec.ID, rec.Device, err))
+		return failRebuild(ctx, fs, rec, replaceFailed(rec.ID, rec.Device, fs.Mountpoints[0].Mountpoint, err))
 	}
 	return err
 }

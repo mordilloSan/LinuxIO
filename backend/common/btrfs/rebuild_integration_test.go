@@ -33,7 +33,12 @@ import (
 // the record, fails loudly, and lets LinuxIO's own mount erase the disk the
 // kernel would otherwise "resume" past every extent, after which a person's
 // replace makes the pool whole; the same when the replace is followed by a
-// later run rather than watched by the run that started it.
+// later run rather than watched by the run that started it. On 7.0 with the
+// SCSI disks the kernel forces the pool read-only at the disk's delete,
+// before the cancel; the record, the way out and LinuxIO's mount are checked
+// the same. The first of those legs plugs the returned disk with udev's
+// event queue held over an entry an earlier disk left, and the health run
+// waits for udev rather than refusing the disk.
 func TestBtrfsAutoRebuildIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_BTRFS_INTEGRATION") != "1" {
 		t.Skip("set LINUXIO_RUN_BTRFS_INTEGRATION=1 and run as root")
@@ -424,10 +429,13 @@ func (a *autoRig) targetDiesMidRebuild(watch rebuildWatch) {
 }
 
 // rebuildCanceledForItsDisk starts a rebuild of member 2 onto its returned
-// disk and pulls that disk mid-copy: the rebuild cancels its replace and
-// fails with its record kept. It returns the disk's path as it was and
-// whether the failure asks for a restart, as it does where the kernel
-// marked the target missing and now miscounts the pool's disks.
+// disk and pulls that disk mid-copy: the rebuild cancels its replace, or on
+// 7.0 with SCSI disks finds the pool forced read-only first, and fails with
+// its record kept (failedForItsDisk). It returns the disk's path as it was
+// and whether the failure asks for a restart, as it does where the kernel
+// marked the target missing and now miscounts the pool's disks. The leg the
+// run that started the replace watches first plugs the returned disk with
+// udev's queue held (waitsForUdev).
 //
 // When a later run follows the replace, the run that started it stops
 // watching it at its first progress, as a run that died leaves the kernel
@@ -442,7 +450,11 @@ func (a *autoRig) rebuildCanceledForItsDisk(watch rebuildWatch) (returned string
 	a.write("before", 4, 32<<20)
 	a.writeNocow("nocow.bin", 64<<20)
 	a.health("whole")
+	vdd.holdUdev = watch == watchedByItsRun
 	_, returned = a.dropout(vdd, 2, label)
+	if watch == watchedByItsRun {
+		a.waitsForUdev(vdd, label)
+	}
 	a.rebuildStarts(label)
 	speed := filepath.Join(sysFSBtrfs, a.uuid, "devinfo", "2", "scrub_speed_max")
 	a.must("throttle the replace", sysWrite(speed, strconv.Itoa(16<<20)))
@@ -477,29 +489,57 @@ func (a *autoRig) rebuildCanceledForItsDisk(watch rebuildWatch) (returned string
 	_ = sysWrite(speed, "0")
 	a.kernelLog(label + ": target pulled")
 	a.t.Logf("%s: Rebuild = %v", label, err)
-	// The cancel removed the kernel's entry for the target, whose mark of it
-	// missing would otherwise cancel every later replace at its first poll
-	// (cancelIfGone).
-	if _, statErr := os.Stat(filepath.Join(sysFSBtrfs, a.uuid, "devinfo", "0")); !errors.Is(statErr, os.ErrNotExist) {
-		a.t.Fatalf("%s: the kernel's devinfo/0 after the cancel: %v, want it gone", label, statErr)
-	}
 	if !scheduledrun.AllReported(err) {
 		a.t.Fatalf("Rebuild with its target pulled = %v, want a reported failure", err)
 	}
+	return returned, a.failedForItsDisk(watch, returned)
+}
+
+// failedForItsDisk checks what the rebuild onto returned, whose disk was
+// pulled mid-copy, left: canceled, or, on a kernel that does not mark the
+// disk missing, the pool forced read-only before the cancel; its record kept
+// as failed, saying the way out when the pool is read-only, which refuses a
+// cancel; the rebuild's error alert, no resync, and the health alert's advice
+// for a failed rebuild. It returns whether the failure asks for a restart,
+// as it does where the kernel marked the target missing and now miscounts
+// the pool's disks.
+func (a *autoRig) failedForItsDisk(watch rebuildWatch, returned string) bool {
+	label := watch.String()
 	st := a.poolState()
-	a.canceledForItsDisk(watch, st.Rebuild, returned)
+	readOnly, roErr := poolReadOnly(a.mnt)
+	a.must("statfs", roErr)
+	state, _, _, statusErr := replaceStatusOf(a.mnt)
+	a.must("replace status", statusErr)
+	if forced := readOnly && state == replaceStateStarted; forced {
+		// 7.0 with the SCSI disks: the disk's delete fails a commit on it and
+		// on the member that dropped out, and the kernel forces the pool
+		// read-only before the rebuild sees the disk go. The kernel still
+		// holds the replace, and its target, which it does not mark missing.
+		if replaceTargetMarkedMissing(a.uuid) {
+			a.t.Fatalf("%s: the pool forced read-only with the target marked missing, which only 7.1 and later do, and they keep the pool writable", label)
+		}
+		a.forcedReadOnly(watch, st.Rebuild, returned)
+	} else {
+		// The cancel removed the kernel's entry for the target, whose mark of
+		// it missing would otherwise cancel every later replace at its first
+		// poll (cancelIfGone).
+		if _, statErr := os.Stat(filepath.Join(sysFSBtrfs, a.uuid, "devinfo", "0")); !errors.Is(statErr, os.ErrNotExist) {
+			a.t.Fatalf("%s: the kernel's devinfo/0 after the cancel: %v, want it gone", label, statErr)
+		}
+		a.canceledForItsDisk(watch, st.Rebuild, returned)
+	}
 	// Canceled before the kernel could install the dead target. 7.0 still
 	// forces the pool read-only: the dead target fails the cancel's commit.
 	// A kernel that marked the target missing (7.1) keeps the pool writable
 	// and miscounts its disks until it forgets the pool, so the failure
 	// asks for a restart.
-	miscounted = strings.Contains(st.Rebuild.Failed, "restart the server")
-	readOnly, roErr := poolReadOnly(a.mnt)
-	a.must("statfs", roErr)
-	state, _, _, statusErr := replaceStatusOf(a.mnt)
-	a.t.Logf("%s: after the cancel the pool is read-only %v, replace state %d (%v), a restart asked %v", label, readOnly, state, statusErr, miscounted)
-	if statusErr != nil || state != replaceStateCanceled || miscounted && readOnly {
-		a.t.Fatalf("after the target was pulled: pool read-only %v, replace state %d (%v); want the replace canceled, and a writable pool where the kernel marked the target missing", readOnly, state, statusErr)
+	miscounted := strings.Contains(st.Rebuild.Failed, "restart the server")
+	a.t.Logf("%s: after the failure the pool is read-only %v, replace state %d, a restart asked %v", label, readOnly, state, miscounted)
+	if state != replaceStateCanceled && (!readOnly || state != replaceStateStarted) || miscounted && readOnly {
+		a.t.Fatalf("after the target was pulled: pool read-only %v, replace state %d; want the replace canceled, or the pool forced read-only, and a writable pool where the kernel marked the target missing", readOnly, state)
+	}
+	if way := "the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2"; strings.Contains(st.Rebuild.Failed, way) != readOnly {
+		a.t.Fatalf("%s: record = %+v; want the way out said exactly when the pool is read-only (%v)", label, st.Rebuild, readOnly)
 	}
 	if readOnly {
 		// The kernel refuses a cancel on a read-only pool with -EROFS in the
@@ -516,7 +556,71 @@ func (a *autoRig) rebuildCanceledForItsDisk(watch rebuildWatch) (returned string
 	if slices.Contains(a.health("after the failure").Resync, a.uuid) {
 		a.t.Fatal("the health run started a resync after the failed rebuild")
 	}
-	return returned, miscounted
+	if obs, ok := a.alert("health-" + a.uuid); !ok || strings.Contains(obs.Message, "rebuilds the pool onto it") || !strings.Contains(obs.Message, "automatic rebuild of device 2 failed") {
+		a.t.Fatalf("health alert = %+v, %v; want the failed rebuild's advice", obs, ok)
+	}
+	return miscounted
+}
+
+// forcedReadOnly checks the record rec of a rebuild onto returned that
+// failed because the kernel forced the pool read-only: kept, failed with
+// what happened and the way out, which LinuxIO's next mount is. The run that
+// started the replace has its ioctl end with EROFS (ErrReplaceReadOnly); a
+// run that follows it sees the disk gone and the cancel refused.
+func (a *autoRig) forcedReadOnly(watch rebuildWatch, rec *rebuildRecord, returned string) {
+	a.t.Helper()
+	if rec == nil {
+		a.t.Fatalf("%s: no record, want it kept as failed on the pool forced read-only", watch)
+	}
+	// The run that started the replace mostly has its ioctl end first; a
+	// poll that sees the disk gone before that has the cancel refused. A
+	// follow has the cancel refused, and the run it took over from, stopped
+	// once let go, writes its ioctl's end over that: either is on record.
+	ioctl := fmt.Sprintf("the replace of device 2 onto %s failed: replace of device 2: %s", returned, ErrReplaceReadOnly)
+	refused := fmt.Sprintf("the replace of device 2 onto %s failed: replace of device 2 onto %s not canceled: %s (the kernel refused the cancel: read-only file system)", returned, returned, ErrReplaceTargetGone)
+	next := "when LinuxIO next mounts the pool with " + returned + " connected, it first erases what the replace left on it"
+	ended := strings.HasPrefix(rec.Failed, refused) || strings.HasPrefix(rec.Failed, ioctl)
+	if !ended || !strings.Contains(rec.Failed, next) {
+		a.t.Fatalf("%s: record = %+v, want it failed as %q or %q, saying %q", watch, rec, ioctl, refused, next)
+	}
+}
+
+// waitsForUdev: the returned disk was plugged with udev's queue held, so
+// udev's entry for its device number is not the disk's own but the one a disk
+// gone left there, or none. A health run then waits for udev, with no
+// refusal, no sighting and no alert, where it read an entry left by a disk
+// gone as a disk with no WWN or serial and refused it. udev leaves such an
+// entry when the kernel sends a change event for a disk already removed
+// (seen on 7.0 and 7.3.4 at the end of a replace from or onto a pulled
+// disk); where none was left, the leg writes one of the shape seen.
+func (a *autoRig) waitsForUdev(d *rigDisk, label string) {
+	a.t.Helper()
+	entry, ownLink, err := udevEntry(d.dev)
+	a.must("udev entry of "+d.dev, err)
+	if ownLink == "" {
+		d.releaseUdev()
+		a.t.Logf("%s: %s has no disk sequence number to tell an earlier disk's entry by", label, d.dev)
+		return
+	}
+	data, err := os.ReadFile(entry)
+	switch {
+	case err == nil && !strings.Contains(string(data), ownLink):
+		a.t.Logf("%s: udev's entry for %s, unprocessed, is an earlier disk's: %q", label, d.dev, data)
+	case errors.Is(err, os.ErrNotExist):
+		a.t.Logf("%s: no earlier disk left an entry for %s; writing one", label, d.dev)
+		a.must("write an earlier disk's entry", os.WriteFile(entry, []byte("S:disk/by-diskseq/1\nI:30153469\nE:ID_SCSI=1\nE:ID_BUS=scsi\n"), 0o644))
+	default:
+		d.releaseUdev()
+		a.t.Fatalf("%s: udev's entry for %s while its add is held: %q, %v; want an earlier disk's or none", label, d.dev, data, err)
+	}
+	started := slices.Contains(a.health(label+", udev's queue held").Rebuild, a.uuid)
+	st := a.poolState()
+	obs, alerted := a.alert("rebuild-" + a.uuid)
+	if started || st.RebuildRefusal != "" || st.Returned != nil || alerted {
+		d.releaseUdev()
+		a.t.Fatalf("%s: with an earlier disk's entry, started %v, refusal %q, sighting %+v, rebuild alert %+v; want the disk waited for, unseen", label, started, st.RebuildRefusal, st.Returned, obs)
+	}
+	d.releaseUdev()
 }
 
 // canceledForItsDisk checks the record rec of a rebuild onto returned that
@@ -555,7 +659,13 @@ func (a *autoRig) followReplace(label string, done chan<- error) {
 		select {
 		case <-reported: // it followed, and ended already
 		default:
-			a.t.Fatalf("%s: the second run ended without following the replace: %v", label, err)
+			// A follow on a pool the kernel forced read-only (7.0) sends its
+			// cancel, which the pool refuses, and ends at once.
+			readOnly, roErr := poolReadOnly(a.mnt)
+			if roErr != nil || !readOnly || !strings.Contains(err.Error(), "the kernel refused the cancel: read-only file system") {
+				a.t.Fatalf("%s: the second run ended without following the replace: %v", label, err)
+			}
+			a.t.Logf("%s: the second run ended at once on the read-only pool: %v", label, err)
 		}
 	case <-time.After(time.Minute):
 		a.t.Fatalf("%s: the second run did not follow the replace within a minute", label)

@@ -42,48 +42,6 @@ btrfs-progs do, gets an independent review, and adds a root test on loop
 devices (`make test-btrfs-integration`, and `make vm-test-btrfs-integration`
 after a change that issues ioctls).
 
-- On kernel 7.0 a rebuild whose returned disk drops off a SCSI bus again
-  mid-copy ends on a read-only pool instead of LinuxIO's cancel. At the
-  disk's delete, before sd logs its own cache flush, a commit fails its
-  superblock writes on the pulled target (`-19`) and on the dead source the
-  pool still holds (`-5`): "2 errors while writing supers", "forced
-  readonly", "Transaction aborted (error -5)", 5 ms after the first failed
-  flush to the target. The rebuild looks at its target every two seconds
-  (`progressInterval`), so the replace ioctl ends first, with `EROFS`, and
-  the rebuild fails with "the replace of device 2 onto /dev/sdd failed:
-  replace device 2: read-only file system" rather than with
-  `ErrReplaceTargetGone`; the kernel still lists the replace target
-  (`devinfo/0`). What the rebuild's record then says, and whether LinuxIO's
-  next mount erases the disk, which carries the target's superblock and which
-  7.0 would continue the replace onto from its cursor, were not run. Seen in
-  all four runs that reached it in the test VM (Ubuntu 26.04, 7.0.0-44,
-  `TestBtrfsAutoRebuildIntegration` "dies again" with
-  `BTRFS_REBUILD_DISKS=scsi`); on virtio disks the cancel comes first, and on
-  7.3.4, where the kernel marks a pulled disk missing, the cancel worked on
-  the SCSI disks too. A real SAS or SATA disk that drops out goes through the
-  same SCSI-layer remove. **not verified**
-
-- A health run can take a disk that came back for one with no identity and
-  refuse to rebuild onto it ("/dev/sdd has no WWN or serial number to
-  recognise it by"), raising the rebuild's error alert, "Pool … was not
-  rebuilt automatically", which says to replace the disk; the next run sees
-  its WWN, resolves the alert and counts its sightings from one again, so the
-  rebuild also starts a run later. The run takes the disk's identity from one
-  read of udev's database (`wholeDisks`) and whether udev has reported the
-  disk at all (`probed`, which makes the run wait instead) from a later one
-  (`devicesOfPool`), so a refusal means the first read found no WWN or serial
-  and the second found an entry. Seen in four of nine runs on the rig's SCSI
-  disks (Ubuntu 26.04 with 7.0.0-44 twice, Fedora 45 with 7.3.4 twice), each
-  at the first sighting of a "dies again" leg, never in the five legs before
-  it, and never on the virtio disks; the rig had waited for the disk with
-  `udevadm wait --settle` in three of them. The run after it read
-  `ID_WWN=0x5525400e20000002` and `ID_SERIAL=35525400e20000002`. A run that
-  polled the disk's database entry every 0.2 ms through the first sighting
-  saw it present with the WWN throughout, and the refusal did not happen:
-  what changes udev's entry after the disk is settled is not known. With the
-  timer's runs ten minutes apart, a server meets it only when a run falls in
-  that moment. **not verified**
-
 ## Visible bugs
 
 - A `swapoff` can wake the OOM killer inside a memory-limited cgroup (a

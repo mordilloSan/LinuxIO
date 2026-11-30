@@ -342,8 +342,9 @@ func waitOp(ctx context.Context, done <-chan error, cancel func() (taken bool), 
 //
 // The replace is recorded before it starts (recordReplace), learns its
 // target once it runs (learnTarget), and a replace that fails settles its
-// record (endReplace): one whose new disk went away keeps it, marked, and
-// its failure says what LinuxIO's next mount of the pool does with that disk.
+// record (endReplace): one whose new disk went away, or that the kernel ended
+// by forcing the pool read-only, keeps it, marked, and its failure says what
+// LinuxIO's next mount of the pool does with that disk (endedFailure).
 func Replace(ctx context.Context, uuid string, id int, newDevice string, report func(float64)) error {
 	fs, err := FindFilesystem(ctx, uuid)
 	if err != nil {
@@ -370,16 +371,67 @@ func Replace(ctx context.Context, uuid string, id int, newDevice string, report 
 		report = rec.learningReport(ctx, uuid, fs.Mountpoints[0].Mountpoint, report)
 	}
 	err = replaceDevice(ctx, fs, id, newDevice, avoid, report)
-	if err != nil && recorded && endReplace(ctx, uuid, rec, err) && errors.Is(err, ErrReplaceTargetGone) {
+	if err != nil {
+		err = endedFailure(err, fs.Mountpoints[0].Mountpoint, newDevice, id, recorded && endReplace(ctx, uuid, rec, err))
+	}
+	return err
+}
+
+// endedFailure adds to err, the failure of a replace from the pool details of
+// device id onto newDisk in the pool mounted at mnt, what LinuxIO's next
+// mount does with that disk when its record stays marked with its target
+// learned (marked, endReplace) and the disk went away or the kernel forced
+// the pool read-only, and, on a pool forced read-only, how the pool gets
+// writable again.
+func endedFailure(err error, mnt, newDisk string, id int, marked bool) error {
+	if marked && (errors.Is(err, ErrReplaceTargetGone) || errors.Is(err, ErrReplaceReadOnly)) {
 		err = clearedAtNextMount(err)
+	}
+	if endedReadOnly(err, mnt) {
+		err = fmt.Errorf("%w; %s", err, readOnlyWayOut(newDisk, id, marked))
 	}
 	return err
 }
 
 // clearedAtNextMount adds to err, the failure of a replace whose new disk
-// went away and whose record stays marked, what LinuxIO does with that disk.
+// may carry its target's superblock and whose record stays marked, what
+// LinuxIO does with that disk.
 func clearedAtNextMount(err error) error {
 	return fmt.Errorf("%w; LinuxIO keeps a record of that disk: when it next mounts the pool with the disk connected, it first erases the superblock the replace left on it, if the pool still holds the copy the replace was made from", err)
+}
+
+// endedReadOnly reports whether err ends a replace that ran on a pool the
+// kernel forced read-only, the pool mounted at mnt: the ioctl's own EROFS
+// mid-copy (ErrReplaceReadOnly), or a new disk that went away whose cancel the
+// read-only pool refused, or whose cancel's own commit failed on it (7.0 with
+// another disk of the pool missing).
+func endedReadOnly(err error, mnt string) bool {
+	if errors.Is(err, ErrReplaceReadOnly) {
+		return true
+	}
+	if !errors.Is(err, ErrReplaceTargetGone) {
+		return false
+	}
+	readOnly, roErr := poolReadOnly(mnt)
+	return roErr == nil && readOnly
+}
+
+// readOnlyWayOut is how a pool the kernel forced read-only during the replace
+// of device id onto newDisk gets writable again: only a mount, LinuxIO's.
+// With erases, that mount first erases what the replace left on newDisk and
+// cancels the replace the kernel then suspends (a rebuild's record, or a
+// marked replace record that learned its target: eraseUnverifiedTarget,
+// settleUnfinishedReplaces); without, the disk is disconnected first, since
+// mounted with it the kernel would continue the replace onto it past the
+// writes it missed, and the replace the kernel suspends is canceled by hand.
+// With no record LinuxIO's mount does not ask for degraded by itself, which
+// the kernel wants while a started replace's target is away.
+// newDisk is the node the disk had, which may name another disk by now.
+func readOnlyWayOut(newDisk string, id int, erases bool) string {
+	if erases {
+		return fmt.Sprintf("the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device %d", id)
+	}
+	return fmt.Sprintf("the pool stays read-only until it is mounted again, and mounted with the disk the replace went onto (it was %s) the kernel would continue the replace onto it past the writes it missed: unmount the pool, disconnect that disk, mount the pool from the Disks page (Storage → Advanced), or by hand with -o degraded if the kernel refuses that mount for the replace's missing disk, cancel the replace the kernel then holds suspended (btrfs replace cancel on the pool's mount point), then replace device %d", newDisk, id)
 }
 
 // replaceDevice is Replace on fs, reading the source only when no other copy
@@ -391,6 +443,9 @@ func replaceDevice(ctx context.Context, fs BtrfsFilesystem, id int, newDevice st
 		return fmt.Errorf("device path too long: %s", newDevice)
 	}
 	target := watchReplaceTarget(uuid, mnt, id, newDevice)
+	// The start time of the kernel's last replace before this one: a
+	// refusal leaves it, as a replace the kernel starts does not.
+	_, _, prior, priorErr := replaceStatusOf(mnt)
 	putU64(args.Params[:], replaceSrcDevID, uint64(id))
 	if avoidSource {
 		putU64(args.Params[:], replaceContReading, replaceReadAvoid)
@@ -435,6 +490,8 @@ func replaceDevice(ctx context.Context, fs BtrfsFilesystem, id int, newDevice st
 			return target.failure(err)
 		case errors.Is(err, unix.ECANCELED):
 			return fmt.Errorf("replace of device %d canceled", id)
+		case errors.Is(err, unix.EROFS) && priorErr == nil && startedSince(mnt, prior):
+			return fmt.Errorf("replace of device %d: %w (%w)", id, ErrReplaceReadOnly, err)
 		}
 		return fmt.Errorf("replace device %d: %w", id, err)
 	}
@@ -651,6 +708,28 @@ var ErrReplaceTargetGone = errors.New("the new disk went away during the replace
 // disk is not working in the pool (see verifyReplaced).
 var ErrReplaceUnverified = errors.New("the replace did not leave a working disk")
 
+// ErrReplaceReadOnly is a replace whose ioctl ended with EROFS while the
+// kernel still holds it as started: a commit mid-copy failed and the kernel
+// forced the pool read-only. On a kernel that does not mark a disk that went
+// away missing (7.0 as Ubuntu builds it, without CONFIG_BTRFS_EXPERIMENTAL's
+// btrfs_remove_bdev), a member that dropped out, or is missing, already fails
+// every commit's superblock write, and write_all_supers tolerates one failure
+// in a pool of two: the new disk going away is the second, and the commit
+// that del_gendisk's own sync makes aborts before the disk's link goes, so
+// no watch of the link cancels first (docs/btrfs.md, Missing disks).
+var ErrReplaceReadOnly = errors.New("the kernel forced the pool read-only during the replace (see dmesg), as it does when the new disk goes away while another disk of the pool is missing")
+
+// startedSince reports whether the kernel holds the pool's replace as
+// started with another start time than prior, the one it reported before
+// LinuxIO asked for the replace: that replace ran, and the kernel still holds
+// it after a commit that aborted mid-copy. A replace the kernel refused, as
+// on a pool read-only already, leaves the start time of the last one, which
+// after such an abort the kernel still holds as started too.
+func startedSince(mnt string, prior time.Time) bool {
+	state, _, started, err := replaceStatusOf(mnt)
+	return err == nil && state == replaceStateStarted && !started.Equal(prior)
+}
+
 // poolReadOnly reports whether the filesystem mounted at mnt is read-only, as
 // a transaction abort forces it; a var so tests can fake it.
 var poolReadOnly = func(mnt string) (bool, error) {
@@ -852,7 +931,8 @@ func checkReplaceSource(mnt, uuid string, id int) error {
 // not be read.
 func ResumeReplace(ctx context.Context, uuid string, id int, since time.Time, report func(float64)) error {
 	rec, ok := inFlightReplace(uuid, id, func(r replaceRecord) bool { return r.Started >= since.Unix() })
-	if mnt, err := mountpointFor(ctx, uuid); ok && err == nil {
+	mnt, mntErr := mountpointFor(ctx, uuid)
+	if ok && mntErr == nil {
 		report = rec.learningReport(ctx, uuid, mnt, report)
 	}
 	err := resumeReplace(ctx, uuid, id, since, report, true)
@@ -860,10 +940,7 @@ func ResumeReplace(ctx context.Context, uuid string, id int, since time.Time, re
 	if !ok || !over || ctx.Err() != nil {
 		return err
 	}
-	if endReplace(ctx, uuid, rec, err) && errors.Is(err, ErrReplaceTargetGone) {
-		err = clearedAtNextMount(err)
-	}
-	return err
+	return endedFailure(err, mnt, rec.Device, id, endReplace(ctx, uuid, rec, err))
 }
 
 // resumeReplace is ResumeReplace; note records the new disk for its devid

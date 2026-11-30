@@ -24,9 +24,10 @@ import (
 // A loop device cannot be deleted while a pool holds it, and a
 // device-mapper error table keeps the block device.
 type scsiDisk struct {
-	t    *testing.T
-	scan string // the scan file of the module's SCSI host
-	dev  string // the disk's block device; "" while it is deleted
+	t      *testing.T
+	scan   string // the scan file of the disk's SCSI host
+	blocks string // the glob of the disk's block device under its host
+	dev    string // the disk's block device; "" while it is deleted
 }
 
 // newSCSIDisk loads scsi_debug with one disk of sizeMB MiB and unloads it
@@ -34,10 +35,23 @@ type scsiDisk struct {
 // already, whose disks are another's.
 func newSCSIDisk(t *testing.T, sizeMB int) *scsiDisk {
 	t.Helper()
+	return newSCSIDisks(t, 1, sizeMB)[0]
+}
+
+// newSCSIDisks loads scsi_debug with n disks of sizeMB MiB, each on a SCSI
+// host and a RAM store of its own (per_host_store), so that each holds what
+// was written to it alone, and unloads it when the test ends. It skips
+// where the module is missing, or loaded already, whose disks are another's.
+func newSCSIDisks(t *testing.T, n, sizeMB int) []*scsiDisk {
+	t.Helper()
 	if _, err := os.Stat("/sys/module/scsi_debug"); err == nil {
 		t.Skip("scsi_debug is loaded already; its disks are another's")
 	}
-	if out, err := exec.Command("modprobe", "scsi_debug", "dev_size_mb="+strconv.Itoa(sizeMB), "num_tgts=1", "max_luns=1").CombinedOutput(); err != nil {
+	args := []string{"scsi_debug", "dev_size_mb=" + strconv.Itoa(sizeMB), "num_tgts=1", "max_luns=1"}
+	if n > 1 {
+		args = append(args, "add_host="+strconv.Itoa(n), "per_host_store=1")
+	}
+	if out, err := exec.Command("modprobe", args...).CombinedOutput(); err != nil {
 		t.Skipf("no scsi_debug module to unplug a disk with: %v: %s", err, out)
 	}
 	t.Cleanup(func() {
@@ -47,12 +61,15 @@ func newSCSIDisk(t *testing.T, sizeMB int) *scsiDisk {
 		}
 	})
 	hosts, err := filepath.Glob("/sys/bus/pseudo/drivers/scsi_debug/adapter*/host*")
-	if err != nil || len(hosts) != 1 {
-		t.Fatalf("scsi_debug hosts = %v, %v; want one", hosts, err)
+	if err != nil || len(hosts) != n {
+		t.Fatalf("scsi_debug hosts = %v, %v; want %d", hosts, err, n)
 	}
-	d := &scsiDisk{t: t, scan: filepath.Join("/sys/class/scsi_host", filepath.Base(hosts[0]), "scan")}
-	d.find()
-	return d
+	disks := make([]*scsiDisk, n)
+	for i, host := range hosts {
+		disks[i] = &scsiDisk{t: t, scan: filepath.Join("/sys/class/scsi_host", filepath.Base(host), "scan"), blocks: filepath.Join(host, "target*", "*", "block", "*")}
+		disks[i].find()
+	}
+	return disks
 }
 
 // find waits for the disk's block device and its node.
@@ -64,19 +81,17 @@ func (d *scsiDisk) find() {
 }
 
 // lookup waits for the disk's block device and its node, and for udev to
-// settle.
+// have processed the disk (waitUdevEntry): an entry a disk deleted earlier
+// left under its device number is not the disk's.
 func (d *scsiDisk) lookup() error {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		blocks, _ := filepath.Glob("/sys/bus/pseudo/drivers/scsi_debug/adapter*/host*/target*/*/block/*")
+		blocks, _ := filepath.Glob(d.blocks)
 		if len(blocks) == 1 {
 			dev := "/dev/" + filepath.Base(blocks[0])
 			if _, err := os.Stat(dev); err == nil {
 				d.dev = dev
-				if out, err := exec.Command("udevadm", "settle").CombinedOutput(); err != nil {
-					return fmt.Errorf("udevadm settle: %w: %s", err, out)
-				}
-				return nil
+				return waitUdevEntry(dev)
 			}
 		}
 		if time.Now().After(deadline) {

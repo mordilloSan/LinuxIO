@@ -201,14 +201,21 @@ func inFlightReplace(uuid string, id int, match func(replaceRecord) bool) (repla
 //
 // A replace the kernel still holds as running or suspended is not over, as
 // after a remount read-only mid-copy, which suspends it and ends the ioctl
-// with success: the record stays in flight. Otherwise the record goes when
+// with success: the record stays in flight. One whose ioctl ended with EROFS
+// while the kernel still holds it as started is over all the same
+// (ErrReplaceReadOnly): the kernel forced the pool read-only mid-copy, so the
+// replace goes no further in this mount, and a mount with the disk back would
+// continue it onto the disk past the writes the disk missed (seen in the test
+// VM on 7.0: a read-only scrub then found tree blocks the disk never got).
+// Otherwise the record goes when
 // the new disk is known not to carry the replace's target superblock:
 // verified in the pool, never written because the kernel never started the
 // replace, or connected and read without it, as a cancel or a failure
 // leaves a disk the kernel could still reach. Every other record of that
 // disk goes with it, unless the kernel never started this replace. It stays,
 // marked with err, when the new disk went away (ErrReplaceTargetGone, the
-// cancel taken or refused), when the kernel finished the replace and the
+// cancel taken or refused), when the kernel forced the pool read-only
+// mid-copy (ErrReplaceReadOnly), when the kernel finished the replace and the
 // check after it failed (ErrReplaceUnverified, which a finish onto a disk
 // that went away is), and when the replace ended otherwise and the disk
 // could not be read clean. A marked record replaces the other records of the
@@ -224,6 +231,8 @@ func endReplace(ctx context.Context, uuid string, rec replaceRecord, err error) 
 	default:
 		state, started, known := kernelReplace(ctx, uuid)
 		switch {
+		case known && rec.ours(started) && state == replaceStateStarted && errors.Is(err, ErrReplaceReadOnly):
+			ended = err.Error()
 		case known && rec.ours(started) && (state == replaceStateStarted || state == replaceStateSuspended):
 			return false
 		case known && !rec.ours(started):

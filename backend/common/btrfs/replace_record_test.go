@@ -244,6 +244,16 @@ func TestReplaceRecordFollowsHowTheReplaceEnded(t *testing.T) { //nolint:gocogni
 			// The kernel suspends the replace, and the ioctl succeeds.
 			return h.copiesUntil(replaceStateSuspended, nil)
 		}, "in flight", "suspended", nil},
+		{"the pool forced read-only mid-copy", func(h *rebuildHost, _ context.CancelFunc) func(float64) {
+			// 7.0, the new disk gone while another member is missing: a
+			// commit aborts, the ioctl ends with EROFS, and the kernel still
+			// holds the replace as started.
+			h.k.devices[0] = &fakeDevice{path: "/dev/sdd", uuid: devUUID(9)}
+			return h.copiesUntil(replaceStateStarted, unix.EROFS)
+		}, ErrReplaceReadOnly.Error(), "LinuxIO keeps a record of that disk: when it next mounts the pool with the disk connected, it first erases the superblock the replace left on it, if the pool still holds the copy the replace was made from; the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2", nil},
+		{"the pool forced read-only before its target was learned", func(h *rebuildHost, _ context.CancelFunc) func(float64) {
+			return h.copiesUntil(replaceStateStarted, unix.EROFS)
+		}, ErrReplaceReadOnly.Error(), "the pool stays read-only until it is mounted again, and mounted with the disk the replace went onto (it was /dev/sdd) the kernel would continue the replace onto it past the writes it missed: unmount the pool, disconnect that disk, mount the pool from the Disks page (Storage → Advanced), or by hand with -o degraded if the kernel refuses that mount for the replace's missing disk, cancel the replace the kernel then holds suspended", nil},
 		{"failed, its disk not read clean", func(h *rebuildHost, _ context.CancelFunc) func(float64) {
 			return h.copiesUntil(replaceStateCanceled, unix.EIO)
 		}, "input/output error", "input/output error", nil},
@@ -299,6 +309,26 @@ func TestReplaceRecordFollowsHowTheReplaceEnded(t *testing.T) { //nolint:gocogni
 				}
 			}
 		})
+	}
+}
+
+// A replace the kernel refuses to start on a pool read-only already never
+// wrote its disk: its record goes, and its failure says nothing of a replace
+// the kernel forced read-only, nor of a way out, also when the kernel still
+// holds an earlier replace as started, as after a commit that aborted.
+func TestReplaceRefusedOnAReadOnlyPool(t *testing.T) {
+	for _, earlier := range []uint64{replaceStateFinished, replaceStateStarted} {
+		h := newRebuildHost(t)
+		h.plug("sdd", "SD", Superblock{})
+		h.replace.Store(earlier)
+		h.k.replaceStart = func(*devReplaceArgs) error { return unix.EROFS }
+		err := Replace(context.Background(), dataUUID, 2, "/dev/sdd", func(float64) {})
+		if !errors.Is(err, unix.EROFS) || errors.Is(err, ErrReplaceReadOnly) || strings.Contains(err.Error(), "stays read-only") {
+			t.Fatalf("earlier replace %s: replace = %v, want the refusal alone", replaceStateName(earlier), err)
+		}
+		if recs := h.state().Replaces; len(recs) != 0 {
+			t.Fatalf("earlier replace %s: records = %+v, want none", replaceStateName(earlier), recs)
+		}
 	}
 }
 
@@ -413,6 +443,34 @@ func TestResumeReplaceSettlesTheRecord(t *testing.T) { //nolint:gocognit // a ta
 				t.Fatalf("ResumeReplace = %v; want the next mount said only for a gone disk", err)
 			}
 		})
+	}
+}
+
+// A follow whose new disk goes away on a pool the kernel forced read-only
+// sends the cancel once, which the pool refuses, and ends at once: the record
+// stays marked, and the failure says what LinuxIO's next mount does with the
+// disk and how the pool gets writable again.
+func TestResumeReplaceOnAPoolForcedReadOnly(t *testing.T) {
+	now := time.Now().Unix()
+	h := newRebuildHost(t)
+	h.plug("sdd", "SD", targetSuper(100))
+	h.setReplaces(replaceOnto("/dev/sdd", sdDisk, devUUID(9), now-60, ""))
+	h.k.replaceStarted = uint64(now - 50)
+	h.k.trees.items = []treeItem{replaceItem(2)}
+	h.k.devices[0] = &fakeDevice{path: "/dev/sdd", uuid: devUUID(9)}
+	disk := h.targetLink("sdd")
+	h.replace.Store(replaceStateStarted)
+	h.k.readOnly = true
+	refusal := -int64(unix.EROFS)
+	h.k.replaceCancel = func() uint64 { return uint64(refusal) }
+	err := ResumeReplace(context.Background(), dataUUID, 2, time.Unix(now-120, 0), func(float64) { _ = os.Remove(disk) })
+	if !errors.Is(err, ErrReplaceTargetGone) || !errors.Is(err, unix.EROFS) ||
+		!strings.Contains(err.Error(), "LinuxIO keeps a record of that disk") ||
+		!strings.Contains(err.Error(), "the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2") {
+		t.Fatalf("ResumeReplace = %v, want the disk gone, the cancel refused, the next mount and the way out said", err)
+	}
+	if recs := h.state().Replaces; len(recs) != 1 || recs[0].Ended == "" {
+		t.Fatalf("records = %+v, want the one marked", recs)
 	}
 }
 

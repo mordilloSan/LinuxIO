@@ -825,8 +825,15 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   (`Synchronize Cache(10) failed: ... DID_BAD_TARGET`), as on a real pull; it
   was run by hand under a mounted pool, while only the guest can pull a disk
   at the moment a test needs it, mid-copy. `TestBtrfsRebuildProofIntegration`
-  takes them too, but was not run on them, and its reboot phases need the
-  virtio disks, since a shutdown removes the SCSI ones.
+  takes them too, and passes on them on Ubuntu's 7.0; its reboot phases need
+  the virtio disks, since a shutdown removes the SCSI ones. A disk plugged
+  back is ready for the tests once udev's entry for its device number
+  carries the disk's own `disk/by-diskseq` link and no `ID_PROCESSING`
+  (`waitUdevEntry`): `udevadm wait` takes the entry a disk removed earlier
+  left under that number for the new disk's ([Btrfs](./btrfs.md#missing-disks)).
+  The "dies again" leg plugs its disk with udev's event queue stopped
+  (`udevadm control --stop-exec-queue`) and starts it again, in a cleanup
+  too, so a failed run never leaves the guest's udev stopped.
   `BTRFS_INTEGRATION_RUN` applies to the storage test binary too, and the
   rig fails a pattern that matches none of a binary's tests, so a run
   narrowed to the rebuild names one of the storage tests as well:
