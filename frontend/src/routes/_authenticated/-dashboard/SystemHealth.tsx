@@ -392,7 +392,6 @@ const HealthStats = ({ onOpenFailedLogins }: FailedLoginsProps) => {
               label={item.secondaryAction.label}
               loading={item.secondaryAction.loading}
               onClick={item.secondaryAction.onClick}
-              size="small"
             />
           </span>
         ) : item.secondaryAction ? (

@@ -86,6 +86,7 @@ export default function RsyncSSHSection({ status }: { status: RsyncStatus }) {
             </SettingsGrid>
             <div className="rsync-page__actions">
               <AppButton
+                size="small"
                 type="submit"
                 disabled={isFetching || !validPort}
                 variant="outlined"

@@ -228,6 +228,7 @@ const CreateBridgeDialog = ({
                   isCreating || optionsQuery.isPending || optionsQuery.isError
                 }
                 onClick={onHandoff}
+                size="small"
                 variant="outlined"
               >
                 Use host network interface

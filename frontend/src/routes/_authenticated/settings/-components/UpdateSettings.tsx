@@ -841,7 +841,6 @@ const UpdateSettings = ({
                   download_only: event.target.checked,
                 }))
               }
-              size="small"
             />
           </div>
         </div>

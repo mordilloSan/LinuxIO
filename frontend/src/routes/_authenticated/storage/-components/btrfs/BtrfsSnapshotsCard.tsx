@@ -440,6 +440,7 @@ const BtrfsSnapshotsCard = ({ uuid }: { uuid: string }) => {
                   <KeyValues items={snapshotFacts(selected)} />
                   <AppButton
                     onClick={() => handleBrowse(selected)}
+                    size="small"
                     startIcon={
                       <Icon
                         height={18}
@@ -454,6 +455,7 @@ const BtrfsSnapshotsCard = ({ uuid }: { uuid: string }) => {
                   <AppButton
                     color="warning"
                     onClick={() => openRollback(selected)}
+                    size="small"
                     startIcon={
                       <Icon height={18} icon="mdi:backup-restore" width={18} />
                     }
@@ -467,6 +469,7 @@ const BtrfsSnapshotsCard = ({ uuid }: { uuid: string }) => {
                   <AppButton
                     color="error"
                     onClick={() => setDeleting(selected)}
+                    size="small"
                     startIcon={
                       <Icon height={18} icon="mdi:delete" width={18} />
                     }

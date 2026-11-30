@@ -343,6 +343,7 @@ const IndexerSettingsSection = () => {
       <AppButton
         disabled={busy || isIndexing}
         onClick={handleFullIndex}
+        size="small"
         startIcon={<Icon height={18} icon="mdi:sync" width={18} />}
         variant="outlined"
       >
