@@ -383,6 +383,30 @@ type ZramGeneratorDevice struct {
 	ZramSize     string `json:"zram_size"`
 }
 
+// LimitedCgroup is a memory cgroup that taking swap away may get closed: it
+// has a memory limit (memory.max), data in swap, and what it holds in memory
+// less the page cache the kernel can drop (Memory) plus its swap (Swap) is
+// over the limit, so the kernel's OOM killer can stop its processes as
+// swapoff reads its pages back. Path is the cgroup below /sys/fs/cgroup,
+// Unit the systemd unit its last component names (a service, scope or
+// slice), and ContainerID the full id of the Docker or Podman container it
+// is; each is empty when it is not one. Sizes are bytes.
+type LimitedCgroup struct {
+	ContainerID string `json:"container_id"`
+	Limit       uint64 `json:"limit"`
+	Memory      uint64 `json:"memory"`
+	Path        string `json:"path"`
+	Swap        uint64 `json:"swap"`
+	Unit        string `json:"unit"`
+}
+
+// LimitedCgroups is the cgroups at risk, the most swap first, at most ten;
+// More counts the rest.
+type LimitedCgroups struct {
+	Cgroups []LimitedCgroup `json:"cgroups"`
+	More    int             `json:"more"`
+}
+
 // SwapModePreset is the swappiness choosing a mode applies.
 type SwapModePreset struct {
 	Mode       SwapMode `json:"mode"`
@@ -398,13 +422,15 @@ type SwapModePreset struct {
 // fstab order. Mode is what the host does now; ModeSavedForBoot is false
 // for zswap or disk when what LinuxIO can read of the next start (its own
 // zswap file, then the kernel command line) does not bring zswap up the way
-// Mode has it, and applying Mode again saves it.
+// Mode has it, and applying Mode again saves it. LimitedCgroups is what the
+// dialog warns of before a change that takes swap away.
 type SwapStatus struct {
 	CanDrain              bool                   `json:"can_drain"`
 	Create                SwapFileCreate         `json:"create"`
 	Devices               []SwapDevice           `json:"devices"`
 	DrainBlockedReason    SwapDrainBlockedReason `json:"drain_blocked_reason"`
 	ForeignZramConfig     *ForeignZramConfig     `json:"foreign_zram_config,omitzero"`
+	LimitedCgroups        LimitedCgroups         `json:"limited_cgroups"`
 	MemAvailable          uint64                 `json:"mem_available"`
 	MemTotal              uint64                 `json:"mem_total"`
 	Mode                  SwapMode               `json:"mode"`

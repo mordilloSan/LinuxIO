@@ -887,6 +887,8 @@ suite_btrfs() {
 #   only for the test; it stops swapping when the test ends, passed, failed
 #   or interrupted. A vdb that holds anything but swap is another check's and
 #   is refused.
+# - TestMemoryLimitedCgroupIntegration parks 256 MiB on /swap.img from a
+#   cgroup with a memory limit, which the status must list.
 # - TestMemoryDrainIntegration parks data on /swap.img twice: 768 MiB, then
 #   320 MiB read back at DRAIN_READ_BPS.
 # - Last, the reboots: TestSwapFilesRebootIntegration (create and resize,
@@ -925,6 +927,7 @@ suite_memory() {
 	trap - EXIT
 	vdb_swap_off
 	swap_file
+	memory_test TestMemoryLimitedCgroupIntegration 10m "${drain[@]}"
 	memory_test TestMemoryDrainIntegration 30m "${drain[@]}" LINUXIO_MEMORY_DRAIN_MIB=768
 	memory_test TestMemoryDrainIntegration 30m "${drain[@]}" LINUXIO_MEMORY_DRAIN_MIB=320 \
 		LINUXIO_MEMORY_DRAIN_READ_BPS="$DRAIN_READ_BPS" LINUXIO_MEMORY_DRAIN_MIN_SECONDS=90

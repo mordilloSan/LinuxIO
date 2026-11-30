@@ -32,6 +32,7 @@ import AppRadio from "@/components/ui/AppRadio";
 import AppSlider from "@/components/ui/AppSlider";
 import AppTextField from "@/components/ui/AppTextField";
 import AppTypography from "@/components/ui/AppTypography";
+import { useCapability } from "@/hooks/useCapabilities";
 import {
   MEMORY_DRAIN_FAILED,
   MEMORY_DRAINED,
@@ -58,9 +59,11 @@ import { useActiveTaskRecovery } from "@/tasks/useActiveTaskRecovery";
 import {
   bannerView,
   canApply,
+  cgroupWarning,
   checkSize,
   confirmView,
   createView,
+  drainStepView,
   generatorFilesNote,
   initialSelection,
   isRowMode,
@@ -75,6 +78,7 @@ import {
   type RowView,
   type FileStepKind,
   fileStepView,
+  type StepView,
 } from "./memoryStatusView";
 
 const CAPABILITIES_LINK_TEXT = "Open Capabilities to install zram";
@@ -109,20 +113,22 @@ interface Props {
 /**
  * The step the dialog shows in place of its first one: a change that asks
  * first or needs a size. A change of mode is kept as it was shown when it
- * opened, since its request carries the files the user agreed to remove. A
- * swap file step sends only a path and a size, so it is built from the
- * status on every render and follows the host while it is open.
+ * opened, since its request carries the files the user agreed to remove,
+ * and so is a drain, which asks only while a cgroup is at risk. A swap file
+ * step sends only a path and a size, so it is built from the status on every
+ * render and follows the host while it is open.
  */
 type Step =
   | { kind: "mode"; mode: RowMode; view: ConfirmView }
+  | { kind: "drain"; view: StepView }
   | { kind: FileStepKind; path: string };
 
 /** The control that opened a step, which takes focus when it is left. */
 const stepOpener = (step: Step) =>
   step.kind === "mode"
     ? "apply"
-    : step.kind === "create"
-      ? "create"
+    : step.kind === "drain" || step.kind === "create"
+      ? step.kind
       : `${step.kind}:${step.path}`;
 
 const CapabilitiesLink = () => (
@@ -309,6 +315,17 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
     ...linuxio.memory.get_swap_status,
     enabled: open,
     refetchInterval: 15000,
+  });
+  // The names of the containers a warning lists, read only while the status
+  // lists one; without Docker a container is named by its id.
+  const { isEnabled: dockerAvailable } = useCapability("dockerAvailable");
+  const { data: containers } = useQuery({
+    ...linuxio.docker.list_containers,
+    enabled:
+      open &&
+      dockerAvailable &&
+      (status?.limited_cgroups.cgroups.some((c) => c.container_id !== "") ??
+        false),
   });
 
   // A task, not a call: removing a swap file moves its data back first.
@@ -584,7 +601,7 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
   const generatorNote = generatorFilesNote(status);
 
   const stepView = (current: Step) =>
-    current.kind === "mode"
+    current.kind === "mode" || current.kind === "drain"
       ? current.view
       : fileStepView(status, current.kind, current.path);
   const openStep = (next: Step) => {
@@ -603,6 +620,16 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
       openStep({ kind: "mode", mode, view });
     } else {
       setMode.mutate({ mode });
+    }
+  };
+
+  // The drain asks first only while a memory-limited cgroup is at risk.
+  const requestDrain = () => {
+    const view = drainStepView(status);
+    if (view) {
+      openStep({ kind: "drain", view });
+    } else {
+      drain.mutate();
     }
   };
 
@@ -634,6 +661,9 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
           setMode.mutate(request);
           break;
         }
+        case "drain":
+          drain.mutate();
+          break;
         case "create":
           createFile.mutate({ size: bytes ?? 0 });
           break;
@@ -650,6 +680,9 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
       setReturnFocus("close");
       setStep(null);
     };
+    const warning = view.atRisk
+      ? cgroupWarning(view.atRisk, containers)
+      : undefined;
     return (
       <GeneralDialog {...dialogProps}>
         <AppDialogTitle>{view.title}</AppDialogTitle>
@@ -659,6 +692,16 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
               <li key={item}>{item}</li>
             ))}
           </ul>
+          {warning ? (
+            <AppAlert className="memory-overflow__risk" severity="warning">
+              {warning.text}
+              <ul className="memory-overflow__files">
+                {warning.lines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </AppAlert>
+          ) : null}
           {view.size && size ? (
             <AppTextField
               autoFocus
@@ -704,8 +747,9 @@ const MemoryOverflowDialog = ({ open, onClose }: Props) => {
                   action={banner.action}
                   busy={busy}
                   drainPending={drainRunning}
-                  onDrain={() => drain.mutate()}
+                  onDrain={requestDrain}
                   onSwitchToZram={() => requestMode("zram")}
+                  returnFocus={returnFocus}
                 />
               )
             }
@@ -1000,12 +1044,14 @@ const BannerActionControl = ({
   drainPending,
   onDrain,
   onSwitchToZram,
+  returnFocus,
 }: {
   action: BannerAction;
   busy: boolean;
   drainPending: boolean;
   onDrain: () => void;
   onSwitchToZram: () => void;
+  returnFocus: string | null;
 }) => {
   switch (action.kind) {
     case "enable_zram":
@@ -1025,6 +1071,7 @@ const BannerActionControl = ({
     case "drain":
       return (
         <AppButton
+          autoFocus={returnFocus === "drain"}
           disabled={busy || !action.canDrain}
           onClick={onDrain}
           size="small"

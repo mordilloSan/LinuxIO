@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { SwapFileRow, SwapStatus } from "@/api";
+import type { ContainerInfo, SwapFileRow, SwapStatus } from "@/api";
 import {
   modeResultWarning,
   swapFileDone,
@@ -10,6 +10,7 @@ import {
 import {
   foreignZramConfig,
   generatorDevice,
+  limitedCgroup,
   swapFileCreate,
   swapFileDevice,
   swapFileRow,
@@ -22,11 +23,13 @@ import {
 import {
   bannerView,
   canApply,
+  cgroupWarning,
   checkSize,
   confirmView,
   createLimits,
   createStepView,
   createView,
+  drainStepView,
   type FileStepKind,
   fileStepView,
   generatorFilesNote,
@@ -1191,6 +1194,137 @@ describe("swap file steps", () => {
       ],
       title: "Create a swap file",
     });
+  });
+});
+
+describe("memory-limited cgroups at risk", () => {
+  const atRisk = { cgroups: [limitedCgroup()], more: 0 };
+  const risky = (overrides: Parameters<typeof swapStatus>[0] = {}) =>
+    diskHost({ limited_cgroups: atRisk, ...overrides });
+
+  it("are carried by each step that turns a swap file off", () => {
+    const status = risky();
+    expect(confirmView(status, "zram")?.atRisk).toEqual(atRisk);
+    expect(resizeStepView(status, swapFileRow()).atRisk).toEqual(atRisk);
+    expect(removeStepView(status, swapFileRow()).atRisk).toEqual(atRisk);
+    expect(moveStepView(status, swapFileRow()).atRisk).toEqual(atRisk);
+  });
+
+  it("are not carried by a step that takes no swap away", () => {
+    const off = swapFileRow({ active: false, resize_blocked_reason: "off" });
+    const status = risky({ devices: [], swap_files: [off] });
+    expect(confirmView(status, "zram")?.atRisk).toBeUndefined();
+    expect(resizeStepView(status, off).atRisk).toBeUndefined();
+    expect(removeStepView(status, off).atRisk).toBeUndefined();
+    expect(moveStepView(status, off).atRisk).toBeUndefined();
+    expect(createStepView(status).atRisk).toBeUndefined();
+    // Nothing is at risk: nothing is carried.
+    expect(resizeStepView(diskHost(), swapFileRow()).atRisk).toBeUndefined();
+  });
+
+  it("make leaving zram ask, only while one is at risk", () => {
+    const zramHost = swapStatus({
+      devices: [zramDevice, swapPartitionDevice()],
+    });
+    expect(confirmView(zramHost, "disk")).toBeUndefined();
+    expect(
+      confirmView({ ...zramHost, limited_cgroups: atRisk }, "disk"),
+    ).toEqual({
+      action: "Apply",
+      atRisk,
+      items: [
+        "Compressed memory is turned off, which brings its data back to memory.",
+      ],
+      title: "Switch to disk only?",
+    });
+    // With no provider to stop it, zram stays.
+    expect(
+      confirmView(
+        { ...zramHost, limited_cgroups: atRisk, zram_provider: "" },
+        "zswap",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("make a switch to zram ask when it restarts zram at a new size", () => {
+    const resized = swapStatus({
+      devices: [zramDevice, swapPartitionDevice()],
+      limited_cgroups: atRisk,
+      mode: "mixed",
+      zram_devices: [
+        {
+          compressed_size: 0,
+          disksize: 4 * GIB,
+          mem_used: 0,
+          name: "zram0",
+          original_size: 0,
+        },
+      ],
+    });
+    expect(confirmView(resized, "zram")).toEqual({
+      action: "Turn on compressed memory",
+      atRisk,
+      items: [
+        "Compressed memory is restarted at its new size, which brings its data back to memory.",
+      ],
+      title: "Switch to compressed memory?",
+    });
+    // At the planned size zram is left as it is.
+    expect(
+      confirmView({ ...resized, zram_planned_size: 4 * GIB }, "zram"),
+    ).toBeUndefined();
+  });
+
+  it("make Bring back to memory ask, only while one is at risk", () => {
+    expect(drainStepView(diskHost())).toBeUndefined();
+    expect(drainStepView(risky())).toEqual({
+      action: "Bring back to memory",
+      atRisk,
+      items: [
+        "Each swap file that holds data is turned off and on again, which brings its data back to memory.",
+      ],
+      title: "Bring back to memory?",
+    });
+  });
+
+  it("are named by unit, container and path, with their limit and swap", () => {
+    const id = "ab".repeat(32);
+    const other = "cd".repeat(32);
+    const cgroups = {
+      cgroups: [
+        limitedCgroup(),
+        limitedCgroup({
+          container_id: id,
+          path: `/system.slice/docker-${id}.scope`,
+          swap: 2 * GIB,
+          unit: `docker-${id}.scope`,
+        }),
+        limitedCgroup({
+          container_id: other,
+          path: `/docker/${other}`,
+          unit: "",
+        }),
+        limitedCgroup({ limit: GIB, path: "/my-group", unit: "" }),
+      ],
+      more: 3,
+    };
+    const containers = [
+      { Id: id, Names: ["/web"] },
+    ] as unknown as ContainerInfo[];
+    expect(cgroupWarning(cgroups, containers)).toEqual({
+      lines: [
+        "backup.service: limit 256 MB, 800 MB in swap",
+        "container web: limit 256 MB, 2 GB in swap",
+        "container cdcdcdcdcdcd: limit 256 MB, 800 MB in swap",
+        "/my-group: limit 1 GB, 800 MB in swap",
+        "And 3 more",
+      ],
+      text: "These have a memory limit and data in swap. Bringing that data back can make Linux close them, even though the server has free memory:",
+    });
+    // Without Docker, a container is named by the start of its id.
+    expect(cgroupWarning(cgroups, undefined).lines[1]).toBe(
+      "container abababababab: limit 256 MB, 2 GB in swap",
+    );
   });
 });
 

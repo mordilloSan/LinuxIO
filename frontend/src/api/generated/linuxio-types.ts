@@ -1978,6 +1978,20 @@ export interface JobSettings {
 
 export type KeptReason = string;
 
+export interface LimitedCgroup {
+  container_id: string;
+  limit: number;
+  memory: number;
+  path: string;
+  swap: number;
+  unit: string;
+}
+
+export interface LimitedCgroups {
+  cgroups: LimitedCgroup[];
+  more: number;
+}
+
 export interface LiveCPU {
   percent: number;
   per_core_percent: number[];
@@ -3360,6 +3374,7 @@ export interface SwapModeResult {
   devices: SwapDevice[];
   drain_blocked_reason: SwapDrainBlockedReason;
   foreign_zram_config?: ForeignZramConfig;
+  limited_cgroups: LimitedCgroups;
   mem_available: number;
   mem_total: number;
   mode: SwapMode;
@@ -3399,6 +3414,7 @@ export interface SwapStatus {
   devices: SwapDevice[];
   drain_blocked_reason: SwapDrainBlockedReason;
   foreign_zram_config?: ForeignZramConfig;
+  limited_cgroups: LimitedCgroups;
   mem_available: number;
   mem_total: number;
   mode: SwapMode;

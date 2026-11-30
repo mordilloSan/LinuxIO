@@ -159,6 +159,7 @@ func (h hostRoot) readSwapStatus(provider apischema.ZramProvider) (apischema.Swa
 		ZramAvailable:        zramAvailable,
 		ZramProvider:         provider,
 		ForeignZramConfig:    h.foreignZramConfig(provider),
+		LimitedCgroups:       h.limitedCgroups(),
 		ZramGeneratorDevices: h.zramGeneratorDevices(),
 		Presets:              presetList(),
 	}

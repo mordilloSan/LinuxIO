@@ -919,10 +919,12 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   `TestSwapPartitionIntegration` (`LINUXIO_MEMORY_PARTITION=/dev/vdb`) and
   stopped when it ends, passed, failed or interrupted; a `vdb` that holds
   anything but swap, as after a storage check, is refused: run
-  `make vm-reset` first. `TestMemoryDrainIntegration` then runs twice on
+  `make vm-reset` first. `TestMemoryLimitedCgroupIntegration` then parks
+  256 MiB on `/swap.img` from a cgroup with a memory limit, which the status
+  must list, and `TestMemoryDrainIntegration` runs twice on
   `/swap.img`: once with 768 MiB parked on it, and once with 320 MiB and the
   test's reads from the disk capped at 2 MiB a second, where the drain has to
-  take more than 90 seconds. The drain, resize and partition tests run in a
+  take more than 90 seconds. The drain, limit, resize and partition tests run in a
   cgroup of their own, `/sys/fs/cgroup/linuxio-drain-test`, which they
   remove; the read cap goes on the whole disk under the swap file
   (`io.max` takes no partition). Last come the reboots (the script's

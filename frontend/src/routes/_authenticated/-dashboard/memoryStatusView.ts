@@ -1,4 +1,7 @@
 import type {
+  ContainerInfo,
+  LimitedCgroup,
+  LimitedCgroups,
   SwapDrainBlockedReason,
   SwapFileCreateReason,
   SwapFileLockedReason,
@@ -593,6 +596,11 @@ export function createView(status: SwapStatus): CreateView {
 export interface StepView {
   /** The label of the button that starts the change. */
   action: string;
+  /**
+   * The memory-limited cgroups the change may get closed, when it takes swap
+   * away and the status lists any (see cgroupWarning).
+   */
+  atRisk?: LimitedCgroups;
   /** What the change will do. */
   items: string[];
   /** The size field, when the change makes or resizes a swap file. */
@@ -624,11 +632,39 @@ const replacedConfig = (status: SwapStatus, target: RowMode) => {
     : undefined;
 };
 
+/** The cgroups at risk when swap is taken away, or undefined for none. */
+const atRiskOf = (status: SwapStatus) =>
+  status.limited_cgroups.cgroups.length > 0
+    ? status.limited_cgroups
+    : undefined;
+
+/**
+ * Whether a switch to target stops zram, which brings its data back to
+ * memory: leaving zram stops it while a provider runs it, and a switch to
+ * zram restarts a device that swaps at another size than planned, in whole
+ * MiB as the backend compares them.
+ */
+const stopsZram = (status: SwapStatus, target: RowMode) =>
+  status.devices.some((device) => {
+    if (device.kind !== "zram") return false;
+    if (target !== "zram") return status.zram_provider !== "";
+    const zram = status.zram_devices.find(
+      (z) => `/dev/${z.name}` === device.path,
+    );
+    return (
+      zram !== undefined &&
+      Math.floor(zram.disksize / MIB) !==
+        Math.floor(status.zram_planned_size / MIB)
+    );
+  });
+
 /**
  * What a change to target needs confirmed or sized first, in one step;
  * undefined when it applies at once. A switch to zram removes every swap
  * file LinuxIO acts on and names each; a switch to disk or zswap on a host
- * with no disk swap creates LinuxIO's swap file at a size the user sets.
+ * with no disk swap creates LinuxIO's swap file at a size the user sets. A
+ * switch that takes swap away (turns off a swap file or stops zram) carries
+ * the cgroups at risk, and asks for that alone when any are.
  */
 export function confirmView(
   status: SwapStatus,
@@ -638,6 +674,11 @@ export function confirmView(
   const zram = target === "zram";
   const removed = zram ? removableFiles(status) : [];
   const creates = !zram && diskSwap(status).kind === "create";
+  const zramStops = stopsZram(status, target);
+  const atRisk =
+    removed.some((row) => row.active) || zramStops
+      ? atRiskOf(status)
+      : undefined;
   const items: string[] = [];
   if (zram && (removed.length > 0 || config)) {
     items.push("Compressed memory is turned on.");
@@ -663,6 +704,13 @@ export function confirmView(
       `LinuxIO creates the swap file ${status.create.path}, adds it to /etc/fstab and turns it on.`,
     );
   }
+  if (atRisk && zramStops) {
+    items.push(
+      zram
+        ? "Compressed memory is restarted at its new size, which brings its data back to memory."
+        : "Compressed memory is turned off, which brings its data back to memory.",
+    );
+  }
   if (config) {
     items.push(
       `${config.path} holds zram settings that are not LinuxIO's. It is replaced, and a copy is kept as ${config.copy_path}.`,
@@ -671,6 +719,7 @@ export function confirmView(
   if (items.length === 0) return undefined;
   return {
     action: zram ? "Turn on compressed memory" : "Apply",
+    atRisk,
     items,
     remove: removed.length > 0 ? removed.map((row) => row.path) : undefined,
     replace: config?.path,
@@ -699,6 +748,7 @@ export const resizeStepView = (
   const size = resizeLimits(status, row);
   return {
     action: "Resize",
+    atRisk: row.active ? atRiskOf(status) : undefined,
     items: [
       `${row.path} is ${formatFileSize(row.size)}.`,
       "To change its size, LinuxIO turns the file off and on again. Data parked in it is brought back to memory first.",
@@ -744,7 +794,12 @@ export const removeStepView = (
       "The host then has no swap. If memory runs out, Linux will close programs.",
     );
   }
-  return { action: "Remove", items, title: `Remove ${row.path}?` };
+  return {
+    action: "Remove",
+    atRisk: row.active ? atRiskOf(status) : undefined,
+    items,
+    title: `Remove ${row.path}?`,
+  };
 };
 
 /** The step that asks before a swap file is made again in LinuxIO's folder. */
@@ -753,6 +808,7 @@ export const moveStepView = (
   row: SwapFileRow,
 ): StepView => ({
   action: "Move",
+  atRisk: row.active ? atRiskOf(status) : undefined,
   items: [
     `LinuxIO creates the swap file ${status.create.path}, ${formatFileSize(row.size)}, in a subvolume of its own, adds it to /etc/fstab and turns it on.`,
     row.active
@@ -761,6 +817,61 @@ export const moveStepView = (
   ],
   title: `Move ${row.path}?`,
 });
+
+/**
+ * The step that asks before parked data is brought back, only while a
+ * cgroup is at risk; otherwise the drain starts at once.
+ */
+export function drainStepView(status: SwapStatus): StepView | undefined {
+  const atRisk = atRiskOf(status);
+  if (!atRisk) return undefined;
+  return {
+    action: "Bring back to memory",
+    atRisk,
+    items: [
+      "Each swap file that holds data is turned off and on again, which brings its data back to memory.",
+    ],
+    title: "Bring back to memory?",
+  };
+}
+
+/**
+ * How the warning names a cgroup: a container by its Docker name, or by the
+ * start of its id when Docker does not know it; a unit by its name; anything
+ * else by its path.
+ */
+const cgroupName = (
+  cgroup: LimitedCgroup,
+  containers: ContainerInfo[] | undefined,
+) => {
+  if (cgroup.container_id) {
+    const name = containers?.find((c) => c.Id === cgroup.container_id)
+      ?.Names[0];
+    return `container ${name ? name.replace(/^\//, "") : cgroup.container_id.slice(0, 12)}`;
+  }
+  return cgroup.unit || cgroup.path;
+};
+
+/**
+ * The warning of a step that takes swap away: the kernel charges each page
+ * swapoff reads back to the cgroup that owns it, so one with a memory limit
+ * can have its programs closed although the server has room. One line each,
+ * with its limit and its swap.
+ */
+export function cgroupWarning(
+  atRisk: LimitedCgroups,
+  containers: ContainerInfo[] | undefined,
+): { lines: string[]; text: string } {
+  const lines = atRisk.cgroups.map(
+    (cgroup) =>
+      `${cgroupName(cgroup, containers)}: limit ${formatFileSize(cgroup.limit)}, ${formatFileSize(cgroup.swap)} in swap`,
+  );
+  if (atRisk.more > 0) lines.push(`And ${atRisk.more} more`);
+  return {
+    lines,
+    text: "These have a memory limit and data in swap. Bringing that data back can make Linux close them, even though the server has free memory:",
+  };
+}
 
 /** What a step does to a swap file, or to LinuxIO's new one. */
 export type FileStepKind = "create" | "resize" | "remove" | "move";

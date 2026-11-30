@@ -6,7 +6,9 @@ import { signIn, signOutIfSignedIn, stopAptRuns, vmDistro, vmSsh } from "./vm";
 // Memory overflow dialog (docs/memory.md, "The dialog"), driven through the
 // dialog alone against the bridge of the installed package, with the VM's own
 // state read as root after each step: /proc/swaps, /etc/fstab and the file.
-// Last, with zram-tools installed and its service kept from starting, the
+// Before the file is removed, a unit with a memory limit and data in swap is
+// named in the Remove step's warning. Last, with zram-tools installed and its
+// service kept from starting, the
 // file is made again and a switch to compressed memory removes it.
 //
 // It is written for Ubuntu, whose clean image has an ext4 root and no swap at
@@ -35,10 +37,16 @@ const MODE_FILES = [
   "/etc/tmpfiles.d/linuxio-zswap.conf",
 ];
 
-// Takes away what the tests make, also after a cut run: LinuxIO's swap file
-// and its temporary file off, out of /etc/fstab and deleted, its empty folder
-// removed, and zram-tools purged, whose prerm stops zramswap.service.
+// A unit whose data in swap would not fit back under its memory limit,
+// started and stopped by test 5.
+const LIMITED_UNIT = "linuxio-e2e-limited.service";
+
+// Takes away what the tests make, also after a cut run: the limited unit
+// stopped, LinuxIO's swap file and its temporary file off, out of /etc/fstab
+// and deleted, its empty folder removed, and zram-tools purged, whose prerm
+// stops zramswap.service.
 const CLEAN_UP = String.raw`set -euo pipefail
+systemctl stop ${LIMITED_UNIT} 2>/dev/null || true
 own=${OWN}
 for file in "$own" "$own.linuxio-resize"; do
 	if awk -v f="$file" '$1 == f {found = 1} END {exit !found}' /proc/swaps; then swapoff "$file"; fi
@@ -427,7 +435,47 @@ test.describe
     expect(await procSwaps()).toEqual({ [OWN]: swapKiB(320) });
   });
 
-  test("5. Remove warns of no swap, then takes the file, its line and its swap away", async ({
+  test("5. Remove names a unit whose data in swap would not fit back under its memory limit", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    // 64 MiB of random data, which zswap cannot compress, under a 32 MiB
+    // limit: the kernel keeps the rest in swap, on LinuxIO's file.
+    await vmSsh(
+      `sudo systemd-run --quiet --collect --unit=${LIMITED_UNIT} -p MemoryMax=32M python3 -c 'import os, time; data = os.urandom(64 << 20); time.sleep(3600)'`,
+    );
+    try {
+      const swapCurrent = `/sys/fs/cgroup/system.slice/${LIMITED_UNIT}/memory.swap.current`;
+      await expect
+        .poll(async () => Number((await vmSsh(`cat ${swapCurrent}`)).trim()), {
+          message: `${LIMITED_UNIT}'s swap`,
+          timeout: 30_000,
+        })
+        .toBeGreaterThan(16 * MiB);
+      await openOverflowDialog(page);
+      await ownRow(page)
+        .getByRole("button", { name: `Remove ${OWN}` })
+        .click();
+      const step = page.getByRole("dialog", { name: `Remove ${OWN}?` });
+      const warning = step.getByRole("alert");
+      await expect(warning).toContainText(
+        "These have a memory limit and data in swap. Bringing that data back can make Linux close them, even though the server has free memory:",
+      );
+      await expect(warning).toContainText(
+        new RegExp(`${LIMITED_UNIT}: limit 32 MB, [\\d.]+ MB in swap`),
+      );
+      console.log(`the warning: ${await warning.innerText()}`);
+      await step.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(overflowDialog(page)).toBeVisible();
+    } finally {
+      await vmSsh(`sudo systemctl stop ${LIMITED_UNIT}`);
+    }
+    expect(await procSwaps(), "nothing was turned off").toEqual({
+      [OWN]: swapKiB(320),
+    });
+  });
+
+  test("6. Remove warns of no swap, then takes the file, its line and its swap away", async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -479,7 +527,7 @@ test.describe
     expect(await fstabSwapLines()).toEqual([]);
   });
 
-  test("6. a switch to compressed memory removes the file it lists, and zram swaps", async ({
+  test("7. a switch to compressed memory removes the file it lists, and zram swaps", async ({
     page,
   }) => {
     // stopAptRuns waits up to ten minutes for an apt run in progress, and

@@ -44,19 +44,6 @@ after a change that issues ioctls).
 
 ## Visible bugs
 
-- A `swapoff` can wake the OOM killer inside a memory-limited cgroup (a
-  container, or a unit with a memory limit, whose pages are in swap) although
-  the host has free memory and the room check passes: the kernel charges each
-  page it reads back to the cgroup that owns it, and the room check reads only
-  the host's `MemAvailable`. Seen in the test VM (Ubuntu 26.04, kernel 7.0): a
-  unit with `MemoryMax=256M` and about 800 MB in swap was killed by the memory
-  cgroup's OOM killer the moment `swapoff` started, and `swapoff` itself
-  failed with `Cannot allocate memory` and left the file swapping. It applies
-  to the drain, Resize, Remove and the switch to compressed memory alike, and
-  older releases had it in the drain and the switch too. Decided 2026-11-29:
-  a check per cgroup that names the containers and units at risk, shown as a
-  warning in the confirm. **checked**
-
 ## Tests that are missing
 
 ## Needs the owner
