@@ -212,10 +212,12 @@ EOF`;
 // README's dnf install leaves both in place; make vm-install installed LinuxIO
 // from a file, which left neither, so the test puts them where that install
 // does: the metadata key in dnf's keyring (repo_gpgcheck), the package key in
-// rpm's.
+// rpm's. The run is over when its unit is, not when systemctl start
+// returns: a run that also upgrades systemd re-executes the manager, which
+// ends systemctl's wait with the transaction still going.
 const UNATTENDED_RUN =
   vmDistro === "fedora"
-    ? `set -o pipefail; sudo dnf --repo=linuxio --refresh --assumeyes -q makecache && sudo rpm --import ${PACKAGE_REPO}/RPM-GPG-KEY-linuxio && sudo systemctl start dnf5-automatic.service; sudo journalctl -q -u dnf5-automatic.service -n 20 --no-pager`
+    ? `set -o pipefail; sudo dnf --repo=linuxio --refresh --assumeyes -q makecache && sudo rpm --import ${PACKAGE_REPO}/RPM-GPG-KEY-linuxio && sudo systemctl start dnf5-automatic.service; until systemctl show -P ActiveState dnf5-automatic.service | grep -Eq '^(inactive|failed)$'; do sleep 2; done; sudo journalctl -q -u dnf5-automatic.service -n 20 --no-pager`
     : "set -o pipefail; sudo rm -f /var/lib/apt/periodic/*-stamp && sudo systemctl start apt-daily.service && sudo systemctl start apt-daily-upgrade.service; sudo tail -n 20 /var/log/unattended-upgrades/unattended-upgrades.log";
 const UNATTENDED_TEARDOWN =
   vmDistro === "fedora"
@@ -353,11 +355,12 @@ test.describe
         );
       } else {
         // PackageKit's apt backend fails the refresh itself, and the toast
-        // carries apt's reason.
+        // carries apt's reason, on a later line when another source gave a
+        // warning first.
         await ui(
           page
             .getByText(
-              /RefreshCache error: .*(Hash Sum mismatch|unexpected size)/i,
+              /RefreshCache error: [\s\S]*(Hash Sum mismatch|unexpected size)/i,
             )
             .first(),
         ).toBeVisible(refreshed);

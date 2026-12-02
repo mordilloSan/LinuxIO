@@ -677,6 +677,8 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   its 3 s ping when it pinged it in the last 30 s, which is fast enough for
   the initrd's DHCP client to take the VM's address, and the system then
   gets another, where no spec looks for it. `jobs-phase2.spec.ts`
+  removes its slow package's apt source when it ends (PackageKit fails every
+  refresh while a source without a Release file is there),
   installs Docker's Compose plugin, creates a btrfs pool on `vdb` and `vdc`
   and reboots the VM, so run `vm-reset` and `vm-install` before reusing it
   for other checks. A disk that drops out needs no rig command:
@@ -706,14 +708,20 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   that address, and the VM reboots four times: without the setting, with it
   while the card comes during Docker's `ExecStartPre`, with it and no card,
   and with the card there after LinuxIO's bridge handoff moved the address
-  to `e2e-br`. The spec
+  to `e2e-br`. On Ubuntu it waits 30 s between the handoff and that reboot:
+  Netplan's apply has the first card ask for its lease again, with the DHCP
+  server's ping described above, and a boot within 30 s of it loses the VM's
+  address to the initrd. The spec
   detaches the card and removes its files, the handoff's bridge and
   profiles, the container and the ARP setting, and leaves the setting off; a
   run that stops between its save and its last test leaves it on, and the
   next run switches it off first.
   `network-bridge-nm.spec.ts` runs LinuxIO's NetworkManager bridge flows on
   Fedora ([VM Bridge Networking](../vm-bridge-networking.md#networkmanager))
-  and skips on Ubuntu. On the same second card, profile and `.link` file it
+  and skips on Ubuntu. On the same second card, profile and `.link` file,
+  with the address `192.0.2.20` (the two specs run at the same time on two
+  VMs of one network, and NetworkManager refuses a bridge an address another
+  host answers for), it
   hands the address to `e2e-br` and confirms, then reboots; reverts a
   handoff; leaves one unconfirmed for NetworkManager's 90 s rollback; creates
   a bridge on the card with no profile and deletes the bridge's profiles;

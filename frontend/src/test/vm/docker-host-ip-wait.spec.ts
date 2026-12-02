@@ -428,6 +428,11 @@ test("with the address there at boot, after LinuxIO's bridge handoff moved it to
   // The container's port failed in the boot above (see the second test).
   if (fedora) await runContainer();
   await handOff(page);
+  // Netplan's handoff has the first card ask for its lease again, which the
+  // DHCP server answers after a ping of the address. A boot within 30 s of
+  // that ping lets the initrd take the VM's address (boot_age_left in
+  // packaging/vm/linuxio-vm.sh, which waits out only a young boot).
+  if (!fedora) await new Promise((resolve) => setTimeout(resolve, 30_000));
 
   // A reboot keeps the card: the QEMU process stays.
   await rig(["reboot"]);

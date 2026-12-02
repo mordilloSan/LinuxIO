@@ -21,8 +21,10 @@ import {
 // whose handoff docker-host-ip-wait.spec.ts runs.
 test.skip(vmDistro !== "fedora", "NetworkManager owns the network on Fedora");
 
-// TEST-NET-1: nothing on the VMs' network uses it, and no DHCP is involved.
-const ADDRESS = "192.0.2.10";
+// TEST-NET-1: no DHCP is involved. Not docker-host-ip-wait.spec.ts's
+// 192.0.2.10: the two run at once on two VMs of one network, and
+// NetworkManager refuses a bridge an address another host answers for.
+const ADDRESS = "192.0.2.20";
 // The profile's gateway and a route (TEST-NET-2), which must move with the
 // address: GetSettings returns each twice, and LinuxIO sends one form back.
 const GATEWAY = "192.0.2.1";

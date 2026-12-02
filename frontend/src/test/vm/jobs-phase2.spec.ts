@@ -34,6 +34,15 @@ const HOME = "/home/linuxio-e2e";
 // out; a closed browser does not sign out.
 test.afterEach(({ page }) => signOutIfSignedIn(page));
 
+// The first two tests' apt source fails every PackageKit refresh on the VM,
+// so it goes with this file: package-repository.spec.ts may run next.
+test.afterAll(async () => {
+  await vmSsh(
+    "sudo bash -s remove",
+    await readFile(fixture("slow-package.sh")),
+  );
+});
+
 test("a reload mid package update picks the same job up and completes it", async ({
   page,
 }) => {
