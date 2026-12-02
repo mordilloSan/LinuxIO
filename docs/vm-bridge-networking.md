@@ -338,6 +338,11 @@ or Netplan owns the timeout outside the authenticated session.
   assigned again: Docker waits the full 30 s for it at every boot, and the
   Docker settings mark it as not assigned until it is replaced by hand there
   and in the container's port binding.
+- A WireGuard interface's NAT lines name a network card, and a handoff, its
+  confirmation and its revert leave them alone too. One that names the card
+  the handoff moved passes none of its peers' traffic afterwards: its card on
+  the WireGuard page says so and offers the bridge
+  ([WireGuard Interfaces](./wireguard.md), "A NIC that became a port").
 
 ## Deliberately not done
 

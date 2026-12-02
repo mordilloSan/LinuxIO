@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -29,6 +30,7 @@ import AddPeerDialog from "./AddPeerDialog";
 import CheckConnectionDialog from "./CheckConnectionDialog";
 import EditInterfaceDialog from "./EditInterfaceDialog";
 import InterfaceDetails from "./InterfaceClients";
+import { getEgressMaster, isEgressMissing } from "./wireguardEgressNICs";
 
 const WIREGUARD_TOAST_META = {
   label: "Open WireGuard",
@@ -81,6 +83,15 @@ const WireGuardDashboard = ({ interfaces }: WireGuardDashboardProps) => {
   const checkingInterface = interfaces.find(
     (iface) => iface.name === checkTarget,
   );
+  // Which card is a port of which bridge or bond, for the warning on an
+  // interface whose NIC became one or is gone. Only LinuxIO's own NAT lines
+  // name a NIC. Read as often as the interface list, since a bridge is made
+  // and removed outside this page.
+  const { data: networkData } = useQuery({
+    ...linuxio.network.get_network_info,
+    enabled: interfaces.some((iface) => iface.egressNic !== ""),
+    refetchInterval: 10000,
+  });
   const selectedCardRef = useRef<HTMLDivElement>(null!);
   const interfaceDetailsRef = useRef<HTMLDivElement | null>(null);
 
@@ -137,6 +148,16 @@ const WireGuardDashboard = ({ interfaces }: WireGuardDashboardProps) => {
       "Failed to turn on forwarding",
     ),
   );
+
+  // An interface that is up is restarted, so its old rules are removed.
+  const moveEgress = linuxio.wireguard.update_interface.useMutation({
+    success: (_result, variables) =>
+      toast.success(
+        `WireGuard interface "${variables.name}" now uses ${variables.egressNic}.`,
+      ),
+    error: "Failed to change the NIC",
+    toast: WIREGUARD_TOAST_META,
+  });
 
   // The dialog shows the result and the error itself: no toast.
   const checkConnection = linuxio.wireguard.check_interface.useMutation();
@@ -249,6 +270,12 @@ const WireGuardDashboard = ({ interfaces }: WireGuardDashboardProps) => {
     );
   };
 
+  const handleMoveEgress = (interfaceName: string, nic: string) => {
+    runInterfaceAction(interfaceName, "move", () =>
+      moveEgress.mutateAsync({ name: interfaceName, egressNic: nic }),
+    );
+  };
+
   const runCheck = (interfaceName: string) => {
     checkConnection.reset();
     runInterfaceAction(interfaceName, "check", () =>
@@ -280,10 +307,13 @@ const WireGuardDashboard = ({ interfaces }: WireGuardDashboardProps) => {
             getId={getWireguardInterfaceId}
             renderItem={(iface) => (
               <WireguardInterfaceCard
+                egressMaster={getEgressMaster(networkData, iface.egressNic)}
+                egressMissing={isEgressMissing(networkData, iface.egressNic)}
                 handleAddPeer={handleAddPeer}
                 handleCheck={handleCheck}
                 handleDelete={handleDelete}
                 handleEdit={setEditTarget}
+                handleMoveEgress={handleMoveEgress}
                 handleRestoreForwarding={handleRestoreForwarding}
                 handleSelectInterface={handleSelectInterface}
                 handleToggleBootPersistence={handleToggleBootPersistence}

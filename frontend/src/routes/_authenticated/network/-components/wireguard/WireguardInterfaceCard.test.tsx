@@ -20,16 +20,25 @@ const wg0: WireGuardInterface = {
   port: 51820,
 };
 
-const renderCard = (iface: WireGuardInterface) => {
+const renderCard = (
+  iface: WireGuardInterface,
+  egressMaster = "",
+  egressMissing = false,
+) => {
+  const onEdit = vi.fn();
   const onCheck = vi.fn();
+  const onMove = vi.fn();
   const onRestore = vi.fn();
   const onSelect = vi.fn();
   const view = render(
     <WireguardInterfaceCard
+      egressMaster={egressMaster}
+      egressMissing={egressMissing}
       handleAddPeer={vi.fn()}
       handleCheck={onCheck}
       handleDelete={vi.fn()}
-      handleEdit={vi.fn()}
+      handleEdit={onEdit}
+      handleMoveEgress={onMove}
       handleRestoreForwarding={onRestore}
       handleSelectInterface={onSelect}
       handleToggleBootPersistence={vi.fn()}
@@ -39,7 +48,7 @@ const renderCard = (iface: WireGuardInterface) => {
       selectedInterface={null}
     />,
   );
-  return { ...view, onCheck, onRestore, onSelect };
+  return { ...view, onCheck, onEdit, onMove, onRestore, onSelect };
 };
 
 // An interface that is up while the server forwards nothing looks healthy
@@ -76,6 +85,52 @@ describe("WireGuard interface card, forwarding", () => {
 
     expect(screen.getByText("Inactive")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+// A NIC that became a bridge's port (the VM bridge handoff does it) leaves the
+// NAT rules naming a device nothing leaves by, and the interface still looks up.
+describe("WireGuard interface card, NIC that became a port", () => {
+  it("says so and offers the bridge", async () => {
+    const { user, onMove, onSelect } = renderCard(wg0, "br-eth0");
+
+    expect(screen.getByText("Wrong NIC")).toBeInTheDocument();
+    expect(screen.queryByText("Active")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "eth0 is now part of br-eth0",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "restarts the interface",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Use br-eth0" }));
+    expect(onMove).toHaveBeenCalledWith("wg0", "br-eth0");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("offers it for an interface that is down too, which restarts nothing", () => {
+    renderCard({ ...wg0, isConnected: "Inactive" }, "br-eth0");
+
+    expect(screen.getByText("Inactive")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).not.toHaveTextContent("restarts");
+    expect(screen.getByRole("button", { name: "Use br-eth0" })).toBeEnabled();
+  });
+});
+
+// A NIC that was renamed or unplugged, or a bridge that was removed: there is
+// no device to offer, so the card sends the admin to the NIC field.
+describe("WireGuard interface card, NIC that is gone", () => {
+  it("says so and opens the edit dialog", async () => {
+    const { user, onEdit, onMove } = renderCard(wg0, "", true);
+
+    expect(screen.getByText("Wrong NIC")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "eth0 no longer exists",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Choose a NIC" }));
+    expect(onEdit).toHaveBeenCalledWith("wg0");
+    expect(onMove).not.toHaveBeenCalled();
   });
 });
 
