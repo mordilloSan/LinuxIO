@@ -110,10 +110,13 @@ make build
 make localinstall
 ```
 
-`make setup` installs Node through nvm, checks that Go is on PATH and prints the
+`make setup` installs the pinned Node through nvm, checks that Go is on PATH and prints the
 `go.mod` toolchain it resolves to (downloading it on first use), installs the
 pinned Go tools (golangci-lint, deadcode, modernize, govulncheck) and the
-frontend dependencies; `make test` and `make build` run it themselves.
+frontend dependencies; `make test` and `make build` run it themselves. The
+build reaches Node through the pinned version's own folder
+(`~/.nvm/versions/node/v<version>/bin`) and never changes nvm's default or the
+`~/.nvm/versions/node/current` link, so the Node your shells use stays yours.
 `make setup-frontend` installs only the frontend dependencies. Two things stay
 separate: `make setup-frontend-browser` downloads Playwright Chromium for the
 browser tests, and `make check-c-build-deps` names the missing C compiler,
@@ -992,7 +995,7 @@ an intentional user-local tool directory.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GO_VERSION` | `go.mod` version | Go version used for builds; Go fetches it when the installed one differs. |
-| `NODE_VERSION` | the pin in `packaging/build/pins.env` | Node version installed by `ensure-node`, a full `x.y.z` release. |
+| `NODE_VERSION` | the pin in `packaging/build/pins.env` | Node version installed by `ensure-node` and put first on the build's PATH, a full `x.y.z` release. |
 | `NVM_VERSION` | `0.40.2` | NVM installer release. |
 | `GOOS` | `linux` | Go target operating system; LinuxIO validates this as `linux`. |
 | `GOARCH` | Host architecture | Go target architecture (`amd64` or `arm64`). |

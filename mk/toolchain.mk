@@ -7,7 +7,7 @@
 go_tools_dir := $(if $(GO_TOOLS_DIR),$(GO_TOOLS_DIR),$(HOME)/.go)
 GO_TOOLS_DIR ?= $(go_tools_dir)
 NVM_DIR ?= $(HOME)/.nvm
-export PATH := $(go_tools_dir)/bin:$(NVM_DIR)/versions/node/current/bin:$(PATH)
+export PATH := $(go_tools_dir)/bin:$(NVM_DIR)/versions/node/v$(NODE_VERSION)/bin:$(PATH)
 
 GO_BIN ?= $(if $(CODEQL_ACTION_GO_BINARY),$(CODEQL_ACTION_GO_BINARY),$(shell command -v go 2>/dev/null || printf 'go'))
 GO_PATH_PREFIX := $(dir $(GO_BIN)):$(go_tools_dir)/bin
@@ -37,7 +37,7 @@ endif
 go_tool_args = "$(GO_BIN)" "$(GO_VERSION)" "$(go_tools_dir)"
 
 ##@ Toolchain setup|green
-ensure-node: ## Install/activate Node @NODE@ via nvm
+ensure-node: ## Install the pinned Node @NODE@ through nvm, leaving its default alone
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🔍 Ensuring Node.js $(NODE_VERSION) is available...$(COLOR_RESET)"
 	@bash -l "$(scripts_dir)/ensure-node.sh" "$(NODE_VERSION)" "$(nvm_version)" "$(NVM_DIR)"
