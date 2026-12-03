@@ -17,7 +17,7 @@ Everything a release is built from is named in the repository:
 | The compile image, which also assembles the DEB | `COMPILE_IMAGE` in `packaging/build/pins.env` | `make update-build-pins` |
 | The Fedora image, which assembles the RPM and the signed repositories | `RPM_IMAGE` in `packaging/build/pins.env` | `make update-build-pins` |
 | Node | `NODE_VERSION` in `packaging/build/pins.env` | `make update-build-pins` |
-| golangci-lint, modernize, deadcode, govulncheck | `*_VERSION` in `packaging/build/pins.env` | `make update-build-pins` |
+| golangci-lint, modernize, deadcode, govulncheck, actionlint | `*_VERSION` in `packaging/build/pins.env` | `make update-build-pins` |
 | Every GitHub Action | its commit in `.github/workflows`, the version in a comment | `make update-build-pins` (and Dependabot) |
 | Go | `backend/go.mod` | by hand |
 | Go modules | `backend/go.sum` | `make update-go-deps` |

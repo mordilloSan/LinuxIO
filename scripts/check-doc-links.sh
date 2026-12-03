@@ -4,6 +4,11 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+command -v rg >/dev/null 2>&1 || {
+	echo "❌ check-docs: rg (ripgrep) is required; make setup-system installs it" >&2
+	exit 1
+}
+
 fail=0
 report() {
 	printf '%s:%s: missing %s\n' "$1" "$2" "$3"

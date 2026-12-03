@@ -229,7 +229,7 @@ endif
 # variable a person, a script or a recipe sets on the command line is added
 # here; CC and CXX are also set by scan-build (analyze-auth).
 command_line_vars := \
-	BACKEND_DIR BIN_DIR BRIDGE_SHA256 BTRFS_INTEGRATION_RUN BTRFS_REBUILD_DISKS \
+	ACTIONLINT ACTIONLINT_VERSION BACKEND_DIR BIN_DIR BRIDGE_SHA256 BTRFS_INTEGRATION_RUN BTRFS_REBUILD_DISKS \
 	CACHE_DIR CC CFLAGS CMD CXX \
 	DEADCODE DEADCODE_CACHE DEADCODE_PARALLEL DEADCODE_VERSION DESTDIR DEV_LOG_LINES \
 	DISTRO DOCKER_UPDATE_RUN FILEBROWSER_ROOT_RUN FRONTEND_DIR FULL GIT_VERSION \
@@ -277,7 +277,7 @@ include $(mk_dir)/vm.mk
 # `make help` lists only help_common; `make help-full` (or `make help FULL=1`)
 # lists every annotated target. `make --full` is not possible: Make parses
 # dashed words itself and rejects unknown ones.
-help_common := setup dev dev-stop generate test test-vm-backend test-vm-browser build fastbuild localinstall clean help-overrides
+help_common := setup-system setup dev dev-stop generate test test-vm-backend test-vm-browser build fastbuild localinstall clean help-overrides
 help_awk = awk -v blue='$(COLOR_BLUE)' -v cyan='$(COLOR_CYAN)' -v green='$(COLOR_GREEN)' \
 	  -v yellow='$(COLOR_YELLOW)' -v red='$(COLOR_RED)' -v reset='$(COLOR_RESET)' \
 	  -v go='$(GO_VERSION)' -v node='$(NODE_VERSION)' -v bin='$(bin_dir)' \
@@ -305,8 +305,8 @@ $(quiet_aliases): ## Run a validation target with compact output and a saved ful
 # Every public target, in one place. File targets (the frontend install stamp,
 # placeholder assets, the auth frame tool) are deliberately not phony.
 .PHONY: default help help-full help-overrides $(quiet_aliases)
-.PHONY: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck
-.PHONY: setup setup-frontend update-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
+.PHONY: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck ensure-actionlint
+.PHONY: setup setup-system setup-frontend update-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
 .PHONY: lint lint-only lint-ci lint-ci-only tsc tsc-only tsc-ci golint golint-only
 .PHONY: test test-full check-actions check-docs check-make-vars check-systemd check-frontend check-backend
 .PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser test-frontend-browser update-frontend-screenshots

@@ -3,8 +3,120 @@
 The repository Makefile is the supported entry point for setup, checks, tests,
 builds, and packaging. `Makefile` owns the public variables, validation and
 `.PHONY`; targets live in `mk/{toolchain,go,frontend,auth,quality,install,vm}.mk`
-and the longer shell programs behind them in `scripts/`. Prefer focused targets
-when working on one area:
+and the longer shell programs behind them in `scripts/`.
+
+- [Prerequisites](#prerequisites): every dependency, and the two targets that
+  install them
+- [Initial setup](#initial-setup): from a clone to an installed LinuxIO
+- [Running the checks](#running-the-checks): focused targets, `make test`,
+  `make test-full`, the browser tests
+- [Development loop](#development-loop): hot reload and the VS Code tasks
+- [Builds and packages](#builds-and-packages): binaries, `make localinstall`,
+  the DEB and RPM, the signed repositories
+- [Test VM](#test-vm): the disposable VMs for root, kernel, systemd and reboot
+  checks
+- [Overrides](#overrides): the variables a command line or the environment
+  may set
+- [Releases](#releases), [Dependency updates](#dependency-updates),
+  [Distro and WireGuard icons](#distro-and-wireguard-icons)
+- [Target index](#target-index)
+
+## Prerequisites
+
+Two targets install what development needs:
+
+```sh
+make setup-system   # the distribution's packages, with apt or dnf through sudo
+make setup          # Node, the Go tools and the frontend packages, without root
+```
+
+Only git, to clone the repository, and GNU Make have to be there first
+(`sudo apt install git make`, or `sudo dnf install git make`).
+
+### What `make setup-system` installs
+
+`scripts/setup-system.sh` reads the family from `/etc/os-release` and installs
+the packages below. It is the only setup step that uses `sudo`
+(`SUDO=...` gives another command). The required packages are installed
+together and a failure stops it. The optional ones never stop it: one that a
+release does not carry is named at the end.
+
+| Needed for | Debian, Ubuntu | Fedora, RHEL | |
+| --- | --- | --- | --- |
+| The build: Make, the C compiler, PAM and systemd headers | `build-essential`, `pkg-config`, `libpam0g-dev`, `libsystemd-dev` | `gcc`, `make`, `pkgconf-pkg-config`, `pam-devel`, `systemd-devel` | required |
+| nvm's download, and the version from git | `ca-certificates`, `curl`, `git` | the same | required |
+| `check-docs` (part of `make test`) and `update-build-pins` | `ripgrep`, `jq` | the same | required |
+| `make package-deb` or `make package-rpm`, and `make localinstall` | `debhelper` | `rpm-build`, `systemd-rpm-macros`, `selinux-policy-devel` | required |
+| Go, only when no `go` is on PATH | `golang-go` | `golang` | required |
+| Checking and formatting shell scripts | `shellcheck`, `shfmt` | `ShellCheck` (Fedora packages no `shfmt`) | optional |
+| `test-auth-pam`, which skips without them | `libpam-wrapper`, `libnss-wrapper`, `libuid-wrapper` | `pam_wrapper`, `nss_wrapper`, `uid_wrapper` | optional |
+| `analyze-auth` | `cppcheck`, `clang-tools`, `clang-tidy`, `bear` | `cppcheck`, `clang-tools-extra`, `bear` | optional |
+
+Any Go from 1.21 on works, since Go fetches the exact version `go.mod` pins.
+A Go already on PATH is left alone; linux-toolbox and <https://go.dev/dl/>
+give the current release where the distribution's is older than 1.21.
+
+### What `make setup` installs
+
+`make setup` needs no root and writes only under your home folder and the
+checkout. `make test` and `make build` run it themselves.
+
+| What | Version | Where |
+| --- | --- | --- |
+| Node.js, through nvm | `NODE_VERSION` in `packaging/build/pins.env` | `NVM_DIR` (`~/.nvm`) |
+| golangci-lint, modernize, deadcode, govulncheck, actionlint | their `*_VERSION` in `packaging/build/pins.env` | `GO_TOOLS_DIR` (`~/.go`) |
+| The frontend's npm packages | `frontend/package-lock.json` | `frontend/node_modules` |
+
+The build reaches Node through the pinned version's own folder
+(`~/.nvm/versions/node/v<version>/bin`) and never changes nvm's default or the
+`~/.nvm/versions/node/current` link, so the Node your shells use stays yours.
+
+`make setup-frontend` installs only the frontend packages.
+`make check-c-build-deps` names a missing C compiler, `libsystemd-dev` or
+`libpam-dev` without installing anything.
+
+### What neither installs
+
+- `systemd-analyze`, which `check-systemd` (part of `make test`) needs: it
+  comes with systemd.
+- Playwright Chromium, for the browser tests: `make setup-frontend-browser`
+  downloads it.
+- Docker with its Compose plugin, optional. With `docker` on PATH, `make test`
+  also runs the two Compose validation tests in
+  `backend/bridge/handlers/docker/compose_test.go`, which skip without it.
+  `make test-docker-update-integration` needs a running Docker daemon with
+  Compose; the test VM's `docker` suite runs the same tests in a VM and needs
+  no Docker on the host.
+- libvirt and the tools the VM script calls, for the [Test VM](#test-vm).
+
+The package itself needs only PAM, polkit, PackageKit and systemd
+([Packages](../packaging.md#installing)). Docker and the other optional host
+capabilities are installed after sign-in from LinuxIO Capability Manager;
+Docker's entry runs Docker's convenience script and streams its output.
+
+## Initial setup
+
+```sh
+git clone https://github.com/mordilloSan/LinuxIO
+cd LinuxIO
+make setup-system
+make setup
+make build
+make localinstall
+```
+
+The webserver embeds `backend/webserver/web/frontend/`, which is gitignored and
+holds the Vite build. Without it no Go package that imports the webserver
+compiles, so `make dev-prep` creates empty placeholder files there when they
+are missing. The Go check targets (`golint`, `test-go`, `test-backend`,
+`check-backend`, `deadcode`, `test`) and `make dev` run it themselves. The
+build targets do not, so a release binary never embeds a placeholder beside a
+real Vite build; run `make dev-prep` or `make build-vite` before
+`make fastbuild` on a fresh checkout or after `make clean`.
+
+## Running the checks
+
+Prefer focused targets when working on one area:
 
 ```sh
 make check-frontend
@@ -24,26 +136,32 @@ make test-quiet quiet_failure_lines=80
 `make test` is the whole check of the tree on this machine: lint, types, the
 frontend and backend unit tests, the C auth tests, deadcode, the packaging
 fixtures, and `check-docs`, `check-make-vars`, `check-actions` (actionlint)
-and `check-systemd` (`systemd-analyze verify` of the units). It leaves out what needs a browser,
-the network or the test VMs. `make test-full` runs everything: `make test`,
-`test-frontend-browser`, `test-assistant-agent-integration` and
-`test-vm-all`, one after another. Like `test-vm-all`, a failure does not stop
-it, it ends with each one's result and time and fails when one failed, Ctrl-C
-ends it once the target running stops, and it takes no `SUITES`,
-`PLAYWRIGHT_ARGS` or `DISTRO`. It runs as long as `test-vm-all` and a few
-minutes more, and it is the owner's to run. Its recap names each one's log
-and is also kept in `.cache/test-logs/test-full/recap.log`, beside `make
-test`'s output (`test.log`), which `make test` does not keep itself; the
-folder is emptied as `test-full` starts. `test-frontend-browser` and
+and `check-systemd` (`systemd-analyze verify` of the units). It leaves out what
+needs a browser, the network or the test VMs.
+
+`make test-full` runs everything: `make test`, `test-frontend-browser`,
+`test-assistant-agent-integration` and `test-vm-all`, one after another. Like
+`test-vm-all`, a failure does not stop it, it ends with each one's result and
+time and fails when one failed, Ctrl-C ends it once the target running stops,
+and it takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`. It runs as long as
+`test-vm-all` and a few minutes more, and it is the owner's to run.
+
+Its recap names each one's log and is also kept in
+`.cache/test-logs/test-full/recap.log`, beside `make test`'s output
+(`test.log`), which `make test` does not keep itself; the folder is emptied as
+`test-full` starts. `test-frontend-browser` and
 `test-assistant-agent-integration` write every line, whether run alone or by
 `test-full`, to `.cache/test-logs/test-frontend-browser.log` and
 `.cache/test-logs/test-assistant-agent-integration.log`, replaced by each run;
 `test-vm-all` keeps its own in `.cache/test-logs/test-vm-all/`.
+
 `test-packages` is not in it, since it checks packages a release build
 assembles.
 
 Do not invoke `go test`, Vitest, TypeScript, linters, or formatters directly;
 use the corresponding Make target.
+
+### Browser tests
 
 The browser tests serve the built frontend on `127.0.0.1:4174`. A failed run can
 leave its `vite preview --config config/browser.vite.config.ts` alive, and the
@@ -65,76 +183,67 @@ starts within seconds of yours is rerun when the machine is quiet, or alone
 with `PLAYWRIGHT_ARGS="--workers=1"`;
 `PLAYWRIGHT_ARGS="<spec> --repeat-each 2"` confirms the spec is stable.
 
-## Prerequisites
-
-- Go 1.21 or newer on PATH (Go fetches the exact version `go.mod` pins)
-- Node.js 26 or newer
-- GNU Make
-
-For Debian/Ubuntu, install the development libraries and optional analysis/test
-tools with:
-
-```sh
-sudo apt install -y build-essential libpam0g-dev libsystemd-dev debhelper \
-  cppcheck clang-tools clang-tidy bear libpam-wrapper libnss-wrapper \
-  libuid-wrapper
-```
-
-For Fedora/RHEL/CentOS, use:
-
-```sh
-sudo dnf install -y gcc pam-devel systemd-devel rpm-build systemd-rpm-macros \
-  selinux-policy-devel cppcheck clang-tools-extra clang-tidy bear \
-  pam_wrapper nss_wrapper uid_wrapper
-```
-
-`debhelper` assembles the DEB (`make package-deb`, and `make localinstall` on
-the Debian family); `rpm-build` with the systemd and SELinux macro packages
-assembles the RPM (`make package-rpm`, and `make localinstall` on the RHEL
-family). The static-analysis tools are only needed by `analyze-auth`. The
-wrapper libraries are needed by `test-auth-pam`; that target skips when they
-are not installed.
-
-The package itself needs only PAM, polkit, PackageKit and systemd
-([Packages](../packaging.md#installing)). Docker and the other optional host
-capabilities are installed after sign-in from LinuxIO Capability Manager;
-Docker's entry runs Docker's convenience script and streams its output.
-
-## Initial setup
-
-```sh
-git clone https://github.com/mordilloSan/LinuxIO
-cd LinuxIO
-make setup
-make build
-make localinstall
-```
-
-`make setup` installs the pinned Node through nvm, checks that Go is on PATH and prints the
-`go.mod` toolchain it resolves to (downloading it on first use), installs the
-pinned Go tools (golangci-lint, deadcode, modernize, govulncheck) and the
-frontend dependencies; `make test` and `make build` run it themselves. The
-build reaches Node through the pinned version's own folder
-(`~/.nvm/versions/node/v<version>/bin`) and never changes nvm's default or the
-`~/.nvm/versions/node/current` link, so the Node your shells use stays yours.
-`make setup-frontend` installs only the frontend dependencies. Two things stay
-separate: `make setup-frontend-browser` downloads Playwright Chromium for the
-browser tests, and `make check-c-build-deps` names the missing C compiler,
-`libsystemd-dev` or `libpam-dev` packages without installing them.
-
-The webserver embeds `backend/webserver/web/frontend/`, which is gitignored and
-holds the Vite build. Without it no Go package that imports the webserver
-compiles, so `make dev-prep` creates empty placeholder files there when they
-are missing. The Go check targets (`golint`, `test-go`, `test-backend`,
-`check-backend`, `deadcode`, `test`) and `make dev` run it themselves. The
-build targets do not, so a release binary never embeds a placeholder beside a
-real Vite build; run `make dev-prep` or `make build-vite` before
-`make fastbuild` on a fresh checkout or after `make clean`.
+## Development loop
 
 For frontend hot reload, start the backend through systemd and run `make dev`.
 Vite serves on port `3000` by default and proxies backend requests to port
 `8090`. Go/backend or bridge changes are rebuilt and installed with
 `make localinstall`.
+
+`make dev` starts only the Vite development server and tails LinuxIO logs. The
+backend still runs through systemd. `make dev-stop` stops Vite from any
+terminal, and every running `make dev` exits once Vite is gone; interrupting
+`make dev` stops Vite only when that run started it.
+
+### VS Code integration
+
+`.vscode/tasks.json` defines `make dev` and `make dev-stop` as tasks. `make dev`
+runs in its own terminal that is never revealed automatically (`reveal:
+"never"`), so the log tail stays available without taking over the panel, and
+that closes when `make dev` exits, for example after `make dev-stop`.
+
+`.vscode/dev-status/` is an optional workspace extension that adds a status bar
+dot: green while the Vite pid in `frontend/.vite-dev.pid` is alive, grey
+otherwise. Hovering it shows links to start or stop the dev server (by running
+the two tasks) and to show the `make dev` terminal. It only activates in a
+checkout that has `scripts/dev.sh`. Install it once on the machine that runs the
+VS Code server, then run `Developer: Reload Window`:
+
+```sh
+make dev-status-install     # symlink the extension into the extensions directory
+make dev-status-uninstall   # remove the symlink
+```
+
+Both targets only touch the `linuxio.linuxio-dev-status-*` symlink, so the
+extension always runs from the checkout. Install is safe to repeat. The target
+directory is `VSCODE_EXTENSIONS_DIR`, which defaults to
+`~/.vscode-server/extensions` when it exists and `~/.vscode/extensions` otherwise.
+
+The extension also ships the key bindings, because VS Code has no
+workspace-level `keybindings.json` and a repo cannot carry bindings any other
+way. They apply only while the extension is active in a LinuxIO checkout (the
+`linuxioDevStatus.active` context), so installing it is all a contributor does;
+a binding of the same key in the user's own `keybindings.json` wins over them.
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `Ctrl+Shift+1` | `linuxioDevStatus.start` | Runs the `make dev` task. |
+| `Ctrl+Shift+2` | `linuxioDevStatus.stop` | Runs the `make dev-stop` task. |
+| `Ctrl+Shift+3` | `linuxioDevStatus.reinstall` | Asks for the sudo password in a masked prompt, then runs `make localinstall` in a visible terminal. |
+
+`make localinstall` calls `sudo` from the Makefile, and `sudo` caches credentials
+per terminal, so priming it first would not help. The reinstall command instead
+runs `make localinstall SUDO='sudo -A'` (`SUDO` defaults to `sudo` in
+`mk/install.mk`) with `SUDO_ASKPASS` pointing at
+`.vscode/dev-status/askpass.sh`, which prints `$LINUXIO_SUDO_PASSWORD`. That
+variable is set only in the task's environment: the password is never written
+to disk, put on a command line or shown in the terminal, but the build tools
+that `make` starts inherit it. A wrong password fails the task, and you press
+`Ctrl+Shift+3` again. Changing a binding or command needs the extension's
+`version` bumped in `package.json`, then `make dev-status-install` and a window
+reload, because the symlink name carries the version.
+
+## Builds and packages
 
 ### Build targets
 
@@ -163,6 +272,8 @@ the shipped-binary names that the release workflow and the package tests
 consume. Only `common/version.Version` is stamped into the binaries that
 report a version, at link time.
 
+### Development install
+
 `make localinstall` installs this checkout as a package, the way a release
 installs: it runs `make fastbuild`, picks the DEB or the RPM from
 `/etc/os-release` (the Debian or the RHEL family), assembles it as you from
@@ -173,6 +284,8 @@ package manager and a closing `systemctl start linuxio.target` run through
 running and leaves a stopped one stopped; the start brings that one up. The
 package refuses to install over a LinuxIO that the install script of v0.54 or
 earlier put in ([Refusing a script install](../packaging.md#refusing-a-script-install)).
+
+### Packages
 
 `make package-root DESTDIR=<empty folder>` stages the tree both packages
 install, and `make package-deb` and `make package-rpm` assemble the DEB and
@@ -188,6 +301,8 @@ test-packages` (`test-packages-quiet`) checks every LinuxIO package in
 files. What the scripts lay out, what the packages do when they are
 installed, upgraded and removed, and what each check holds them to is in
 [Packages, installation and updates](../packaging.md#how-the-packages-are-built).
+
+### Signed repositories
 
 `make repo-apt` and `make repo-rpm` add the packages in `PACKAGES_DIR` to the
 signed repositories a release publishes, `build/repo/apt` and
@@ -221,6 +336,29 @@ real kernel, systemd or Docker. `packaging/vm/linuxio-vm.sh` does the work on
 volumes in the `default` pool. Its state (the cloud image cache, the SSH key
 and the login) lives in `~/.cache/linuxio-vm`.
 
+### Commands
+
+```sh
+make test-vm-browser        # everything below that a browser run needs, in one go
+make test-vm-backend        # the same for the root suites, shared out between the VMs
+make test-vm-all            # both of the above on Ubuntu, then on Fedora what is written for it
+make vm-create              # download and check the image, first boot, snapshot "clean"
+make vm-create VM=2         # one more VM
+make vm-install             # make build-nocheck, then package this build in the VMs and install it
+make vm-ssh CMD='systemctl is-active linuxio.target'
+make test-vm-browser-rerun  # the Playwright specs in frontend/src/test/vm, on the VMs as they are
+make vm-test-btrfs-integration
+make vm-stop                # shut the VMs down; what is installed stays
+make vm-reset               # revert every disk to "clean" and stop the VMs
+make vm-update              # upgrade the packages in "clean" and take the snapshot again
+make vm-update-build        # this tree again with a version of its own, for the update checks
+make vm-destroy             # delete the first VM and its volumes; the cache stays
+```
+
+Each is described in the sections below.
+
+### The VM
+
 While it runs, a VM takes up to 4 GiB of RAM and 4 vCPU. Its disks are
 sparse qcow2 files: a 25 GiB system disk and four 8 GiB data disks
 (`vdb`–`vde`) for storage tests. Each data disk carries a serial,
@@ -252,6 +390,8 @@ The domain also carries LinuxIO's own libvirt metadata, `os="ubuntu"` or
 VM pages show the distribution's logo and not a plain screen. A VM created
 before it existed gets it at its next `make vm-reset`, in the same way.
 
+### Full runs
+
 `make test-vm-browser` is the whole browser run in one command. It builds
 LinuxIO and the update build the update checks publish (`vm-update-build`,
 [Jobs](../jobs.md#tests)), picks free VMs (below), creating the ones it
@@ -275,23 +415,6 @@ holds, takes one from the count, so runs side by side divide the threads.
 checked. Both work from a host with no VM yet; the first run waits for each
 VM's first boot.
 
-The longest spec file sets the floor of a browser run, about a third of the
-time of all the files when this was measured, so VMs past three or four
-shorten the full browser run little; they serve the root suites and runs
-side by side.
-
-The VMs are numbered from 1: `linuxio-e2e`, then `linuxio-e2e-2` with its
-`linuxio-e2e-2-*` volumes and `~/.cache/linuxio-vm-2`, up to 9. They share
-only the image cache. `VM=2` on a target names one of them. `vm-create`,
-`vm-destroy` and `vm-ssh` act on one VM, the first unless `VM` names another;
-`vm-install`, `vm-reset`, `vm-update`, `vm-stop` and `test-vm-browser-rerun`
-act on every VM that exists, side by side (any of 1 to 9, so a gap left by
-`vm-destroy` does not hide the VMs after it), on VMs 1 to `VMS` when `VMS`
-is given, or on those `VM` names, one or a list (`VM='2 3'`). The test targets pick their VMs (below) unless `VM` names
-them. A run prints the VMs it used, as the `VM` that names them again:
-`test-vm-browser-rerun` and `vm-ssh` after a `test-vm-browser` take that
-`VM`, since the other VMs do not have the build.
-
 The specs wait on reboots, throttled disks and timers and hardly use the CPU,
 so more CPUs for a VM gain nothing and more VMs do. Playwright runs one worker
 for each VM; a worker takes the next spec file and runs it against its own
@@ -299,79 +422,81 @@ VM, so a spec file starts from what `vm-install` left and never from what
 another file did. The longest file sets the floor: on a host with 12 CPUs
 the specs took 42 minutes on one VM and 15 on three.
 
+The longest spec file sets the floor of a browser run, about a third of the
+time of all the files when this was measured, so VMs past three or four
+shorten the full browser run little; they serve the root suites and runs
+side by side.
+
+The full runs are long: the browser specs take 15 minutes on three VMs and
+42 on one, the root suites about 6 on three, and either holds every VM it
+runs on, up to nine, meanwhile. An agent therefore runs only the suite
+(`SUITES=...`) or the spec file (`PLAYWRIGHT_ARGS=...`) its change needs and
+leaves the full runs to the owner (`AGENTS.md`).
+
+### Several VMs
+
+The VMs are numbered from 1: `linuxio-e2e`, then `linuxio-e2e-2` with its
+`linuxio-e2e-2-*` volumes and `~/.cache/linuxio-vm-2`, up to 9. They share only
+the image cache. `VM=2` on a target names one of them. `vm-create`,
+`vm-destroy` and `vm-ssh` act on one VM, the first unless `VM` names another;
+`vm-install`, `vm-reset`, `vm-update`, `vm-stop` and `test-vm-browser-rerun`
+act on every VM that exists, side by side (any of 1 to 9, so a gap left by
+`vm-destroy` does not hide the VMs after it), on VMs 1 to `VMS` when `VMS` is
+given, or on those `VM` names, one or a list (`VM='2 3'`). The test targets
+pick their VMs (below) unless `VM` names them. A run prints the VMs it used, as
+the `VM` that names them again: `test-vm-browser-rerun` and `vm-ssh` after a
+`test-vm-browser` take that `VM`, since the other VMs do not have the build.
+
+### What a run prints
+
 What a run prints says which VM did what. A command run on several VMs
-(`prepare`, `reset`, `install`, `stop` and so on) shows one row per VM with
-its steps as they end, colour-coded `vm1`, `vm2`, `vm3`; each VM's own
-output goes to `.cache/test-logs/vm-N-COMMAND.log`, and the end of it is
-shown when that VM fails. On a terminal the rows go on from one command to
-the next of the same target, so `test-vm-backend` keeps one row per VM from
-`ready` to `stop`; a failure, or anything else printed, starts new rows
-below. A row wider than the terminal drops its oldest steps for `…`, and the
-cursor is hidden while the rows are redrawn. The specs' reporter
-(`frontend/config/vm-reporter.ts`) puts the VM on every result, and prints
-what a spec writes under its own test once that test ends, so lines of two
-VMs never mix. On a terminal a board under the results shows each VM's
-test, with the number its result line will carry, its file and how long it
-has run; in a log or a pipe the results come alone. The
-run ends with a table for each VM (tests, passed, failed, skipped, when it
-finished), a timeline of which file ran on which VM, and each failure with
-its error, its code and its trace. Every line, without colour, is also in
-`.cache/test-logs/test-vm-browser.log`. `LINUXIO_VM_LOG_DIR` moves these logs
-to another folder; `test-vm-all` gives each of its four runs one.
+(`prepare`, `reset`, `install`, `stop` and so on) shows one row per VM with its
+steps as they end, colour-coded `vm1`, `vm2`, `vm3`; each VM's own output goes
+to `.cache/test-logs/vm-N-COMMAND.log`, and the end of it is shown when that VM
+fails. On a terminal the rows go on from one command to the next of the same
+target, so `test-vm-backend` keeps one row per VM from `ready` to `stop`; a
+failure, or anything else printed, starts new rows below. A row wider than the
+terminal drops its oldest steps for `…`, and the cursor is hidden while the
+rows are redrawn.
+
+The specs' reporter (`frontend/config/vm-reporter.ts`) puts the VM on every
+result, and prints what a spec writes under its own test once that test ends,
+so lines of two VMs never mix. On a terminal a board under the results shows
+each VM's test, with the number its result line will carry, its file and how
+long it has run; in a log or a pipe the results come alone. The run ends with a
+table for each VM (tests, passed, failed, skipped, when it finished), a
+timeline of which file ran on which VM, and each failure with its error, its
+code and its trace.
+
+Every line, without colour, is also in `.cache/test-logs/test-vm-browser.log`.
+`LINUXIO_VM_LOG_DIR` moves these logs to another folder; `test-vm-all` gives
+each of its four runs one.
+
+### Locks
 
 Each VM has a lock, `~/.cache/linuxio-vm/locks/DOMAIN`. A target takes the
-locks of the VMs it acts on, without waiting, as its recipe begins: after
-its prerequisites (`build-nocheck`, `vm-update-build`, `ensure-go`,
-`setup-frontend`) and after make has asked the script how many VMs exist,
-but before it touches a VM, so a refused target may have built something but
-has reverted, booted or stopped nothing. The recipe's shell opens the lock
-files (`packaging/vm/vm-lock.sh`, which the recipe sources) and the script
-takes the locks on those descriptors, so they stay with the shell for the
-whole recipe, and every step of the recipe (prepare,
-install, the specs, the release-update stage on its first VM, the trap that
-stops the VMs, each VM's row and log) acts on the VMs it locked. Targets on
-different VMs, of any distribution or release, run side by side, as many as
-the host has memory for; a target that needs a VM another target holds is
-refused with the name of that VM, since it would revert, reboot or stop the
-VM under the first. A target that needs several VMs takes all of them or
-none, under a short lock (`locks/taking`) so that no other target finds part
-of them held: refused for one, it stops nothing and leaves the others free.
-A lock file it cannot open refuses it too. `make vm-ssh VM_KEEP=1` on a
-running VM takes no lock, since it stops nothing, so it can look into a VM
-another target holds; on a VM that is off it takes the VM's lock to start
-it, like any target, and should the VM stop while it runs without the lock,
-it refuses to start it again.
+locks of the VMs it acts on, without waiting, as its recipe begins: after its
+prerequisites (`build-nocheck`, `vm-update-build`, `ensure-go`,
+`setup-frontend`) and after make has asked the script how many VMs exist, but
+before it touches a VM, so a refused target may have built something but has
+reverted, booted or stopped nothing. The recipe's shell opens the lock files
+(`packaging/vm/vm-lock.sh`, which the recipe sources) and the script takes the
+locks on those descriptors, so they stay with the shell for the whole recipe, and every step of the recipe (prepare, install, the
+specs, the release-update stage on its first VM, the trap that stops the VMs,
+each VM's row and log) acts on the VMs it locked.
 
-A test target given no `VM` (`test-vm-backend`, `test-vm-browser` and the
-`vm-test-*` suites) picks its VMs. It first tries the lock of each of VMs 1
-to 9, so it sees every VM of its release other targets hold, then takes, in order, the free
-ones that exist and are off and hold no installed build, then those that
-hold one (`install` leaves `installed` in the VM's state folder; a revert, a
-create and a destroy remove it), then numbers that do not exist yet, which it
-creates (a first boot takes a few minutes), until it has what it wants: one
-for a `vm-test-*` suite, and for the others as many as the host's threads
-allow, two for each VM, less the test VMs that run or that other targets hold
-(`test-vm-backend` no more than it has suites), or `VMS`. It takes a VM only
-when the memory has room for it: 4 GiB for each of the run's VMs and 1.5 GiB
-kept for the host, where other test VMs count as spent (what the running
-ones have not used yet, and 4 GiB for each one another target holds that is
-off or still being created, since its target will start it). A VM that runs with no target holding
-it was left up to look at (`VM_KEEP=1`, or a target killed before its trap),
-so it is left alone. Picking and locking are one step under `locks/taking`,
-so two targets started at once never take the same VM. Its first line says
-what it took, why no more and the memory it counted, and the run goes on
-with what it got: `linuxio-vm: VM 2 for this run; in use: linuxio-e2e;
-memory: 14.4 GiB available, less 4.0 GiB for other test VMs and 1.5 GiB
-kept for the host; VM=2 names it again`, or `VM 2 for this run, 1 of 3
-wanted (another VM needs 4.0 GiB and 3.5 GiB is left); ...`. With none it
-fails, naming the busy VMs and what the memory check found. A first line
-that takes a VM holding a build says so (`VM 1 held an installed build,
-which the revert removes`). A picked VM's state is unknown, so a `vm-test-*`
-suite reverts it to `clean` first (and creates it when it is
-missing), as the full runs do. With `VM=N` a suite runs on that VM as it is,
-and is refused when another target holds it; `VM` with a list is for the
-targets that act on several. `make vm-create VM=4` creates a VM ahead of
-the run that would want it.
+Targets on different VMs, of any distribution or release, run side by side, as
+many as the host has memory for; a target that needs a VM another target holds
+is refused with the name of that VM, since it would revert, reboot or stop the
+VM under the first. A target that needs several VMs takes all of them or none,
+under a short lock (`locks/taking`) so that no other target finds part of them
+held: refused for one, it stops nothing and leaves the others free. A lock file
+it cannot open refuses it too.
+
+`make vm-ssh VM_KEEP=1` on a running VM takes no lock, since it stops nothing,
+so it can look into a VM another target holds; on a VM that is off it takes the
+VM's lock to start it, like any target, and should the VM stop while it runs
+without the lock, it refuses to start it again.
 
 A checkout or worktree whose `mk/vm.mk` is older than these locks takes
 `~/.cache/linuxio-vm/lock` alone for any VM target, and one older than
@@ -381,29 +506,70 @@ shared, so a target of a checkout with the old lock is refused while one of
 them runs, and the other way round, while they run beside each other. The
 shared lock can go once no checkout with the old lock is left.
 
-Before the script starts a VM that is not running (a first boot in
-`vm-create`, a target that starts a stopped VM, a spec's `power-cut` or
-`off-for`, or its boot after it powered the VM off), it checks the host's
-memory, since targets side by side could otherwise start more VMs than the
-host holds. A first start needs the VM's 4 GiB and the 1.5 GiB kept for the
-host free, where what running test VMs of any distribution or release were
-given and have not used yet (their memory less their RSS) counts as spent,
-and a running one whose numbers libvirt does not give counts whole. A
-restart of a VM that the same target started before or found running needs
-only its 4 GiB: the reserve is for the run's browsers, which have it by then.
+### How a run picks its VMs
+
+A test target given no `VM` (`test-vm-backend`, `test-vm-browser` and the
+`vm-test-*` suites) picks its VMs. It first tries the lock of each of VMs 1 to
+9, so it sees every VM of its release other targets hold, then takes, in order,
+the free ones that exist and are off and hold no installed build, then those
+that hold one (`install` leaves `installed` in the VM's state folder; a revert,
+a create and a destroy remove it), then numbers that do not exist yet, which it
+creates (a first boot takes a few minutes), until it has what it wants: one for
+a `vm-test-*` suite, and for the others as many as the host's threads allow,
+two for each VM, less the test VMs that run or that other targets hold
+(`test-vm-backend` no more than it has suites), or `VMS`.
+
+It takes a VM only when the memory has room for it: 4 GiB for each of the run's
+VMs and 1.5 GiB kept for the host, where other test VMs count as spent (what
+the running ones have not used yet, and 4 GiB for each one another target holds
+that is off or still being created, since its target will start it).
+
+A VM that runs with no target holding it was left up to look at (`VM_KEEP=1`,
+or a target killed before its trap), so it is left alone. Picking and locking
+are one step under `locks/taking`, so two targets started at once never take
+the same VM.
+
+Its first line says what it took, why no more and the memory it counted, and
+the run goes on with what it got: `linuxio-vm: VM 2 for this run; in use:
+linuxio-e2e; memory: 14.4 GiB available, less 4.0 GiB for other test VMs and
+1.5 GiB kept for the host; VM=2 names it again`, or `VM 2 for this run, 1 of 3
+wanted (another VM needs 4.0 GiB and 3.5 GiB is left); ...`. With none it
+fails, naming the busy VMs and what the memory check found. A first line that
+takes a VM holding a build says so (`VM 1 held an installed build, which the
+revert removes`).
+
+A picked VM's state is unknown, so a `vm-test-*` suite reverts it to `clean`
+first (and creates it when it is missing), as the full runs do. With `VM=N` a
+suite runs on that VM as it is, and is refused when another target holds it;
+`VM` with a list is for the targets that act on several. `make vm-create VM=4`
+creates a VM ahead of the run that would want it.
+
+### Memory check before a start
+
+Before the script starts a VM that is not running (a first boot in `vm-create`,
+a target that starts a stopped VM, a spec's `power-cut` or `off-for`, or its
+boot after it powered the VM off), it checks the host's memory, since targets
+side by side could otherwise start more VMs than the host holds. A first start
+needs the VM's 4 GiB and the 1.5 GiB kept for the host free, where what running
+test VMs of any distribution or release were given and have not used yet (their
+memory less their RSS) counts as spent, and a running one whose numbers libvirt
+does not give counts whole. A restart of a VM that the same target started
+before or found running needs only its 4 GiB: the reserve is for the run's
+browsers, which have it by then.
+
 Make gives each target an ID, `LINUXIO_VM_RUN`, which the specs' rig calls
 inherit, and the VM's state folder keeps, in `run`, the ID of the target that
-last started it or found it running. When the VM does not fit, the script
-fails before starting it, saying what it needs, what is free and which test
-VMs are running. Starts take a short lock (`locks/start`) around the check,
-so two at once never count the same memory, and `vm-create` also checks
-before its download. `test-vm-browser` shuts the other VMs of the run down
-before the release-update spec boots the first one again (not with
-`VM_KEEP=1`).
+last started it or found it running. When the VM does not fit, the script fails
+before starting it, saying what it needs, what is free and which test VMs are
+running. Starts take a short lock (`locks/start`) around the check, so two at
+once never count the same memory, and `vm-create` also checks before its
+download. `test-vm-browser` shuts the other VMs of the run down before the
+release-update spec boots the first one again (not with `VM_KEEP=1`).
+
 `LINUXIO_VM_MEMINFO=FILE` makes the check read `FILE` in place of
 `/proc/meminfo`, to see a refusal without filling the host.
 
-Known limits:
+### Known limits
 
 - A run counts the memory when it picks, and each start checks again: a
   start can still be refused, failing the run, when memory went elsewhere
@@ -442,11 +608,120 @@ Known limits:
   side by side are started from separate checkouts or worktrees, as
   `AGENTS.md` asks of any two Make runs.
 
-The full runs are long: the browser specs take 15 minutes on three VMs and
-42 on one, the root suites about 6 on three, and either holds every VM it
-runs on, up to nine, meanwhile. An agent therefore runs only the suite
-(`SUITES=...`) or the spec file (`PLAYWRIGHT_ARGS=...`) its change needs and
-leaves the full runs to the owner (`AGENTS.md`).
+### Creating and updating a VM
+
+`vm-create` downloads the cloud image (checked against the release's
+`SHA256SUMS`, Fedora's `CHECKSUM`), and boots it once with
+`packaging/vm/user-data.yaml.in` (`user-data-fedora.yaml.in` on Fedora).
+cloud-init reads its seed over HTTP from a server on `192.168.122.1:8399` (8400
+for VM 2, and so on; from 8409 for `VM_RELEASE=noble` and 8419 for Fedora, so
+that first boots of any VMs can run at once) that runs only during that boot.
+It creates the user `linuxio-e2e` with passwordless sudo and installs
+`btrfs-progs`, the tools that assemble and publish the package, and what the
+DEB depends on (`libnss-systemd`, `libpam0g`, `packagekit`, `polkitd`), and
+`jq`, which the specs read job records with, so an install of the package needs
+no download, and upgrades every package.
+
+Docker is Docker's own packages (`docker-ce` with `docker-compose-plugin` and
+`docker-buildx-plugin`), from Docker's convenience script (`get.docker.com`) as
+LinuxIO's Capability Manager installs it, so the Ubuntu VMs run the Docker a
+host that installed it through LinuxIO has, where the Debian and Fedora VMs
+keep their distribution's; the seed's Docker lines end with the source they
+belong to, and `write_seed` keeps the profile's (`DOCKER_SOURCE`). Docker's
+packages are whatever Docker published when the VM was created or last updated,
+not a pinned version.
+
+The VM is then shut down and snapshotted as `clean`, without LinuxIO. A change
+to the seed's packages reaches a VM only when it is created again
+(`vm-destroy`, then `vm-create`); `vm-update` upgrades what `clean` already
+has, and gives an Ubuntu VM created with the distribution's `docker.io`
+Docker's packages in its place.
+
+The seed switches `apt-daily.timer` and `apt-daily-upgrade.timer` off, so the
+VM never upgrades itself: an unattended upgrade that a power-cut check
+interrupts leaves dpkg broken for the specs after it. `vm-update` is how its
+packages are brought up to date instead. It reverts to `clean`, runs `apt-get
+dist-upgrade`, switches the two timers off (a VM created before the seed did so
+still has them on) and takes `clean` again; run it now and then, since a long
+list of waiting updates also slows the Updates page. The kernel is upgraded
+with the rest, so the kernel tests then run on the new one. On Fedora it runs
+`dnf upgrade`; Fedora upgrades nothing by itself.
+
+### Installing a build
+
+`vm-install` (and the install of `test-vm-browser`) copies the build (the
+programs and their `THIRD_PARTY_NOTICES.md`), `packaging/` and `LICENSE` into
+the VM, which assembles the profile's package from them, as a release's image
+does: the DEB with `package-deb.sh` on Ubuntu, the RPM with `package-rpm.sh` on
+Fedora, at `PACKAGE_VERSION`, its changelog the fixture release notes
+`packaging/scripts/tests/release-notes.md`, which the update spec reads on the
+Updates page. It runs `package-contents.sh` on it, fails there when the check
+does, and installs it with `apt-get install --reinstall` or `dnf install` (`dnf
+reinstall` for the version installed), over a LinuxIO package of the same or an
+older version; then it starts `linuxio.target`, so LinuxIO runs.
+
+The tools that assemble a package (`debhelper`; `rpm-build`,
+`systemd-rpm-macros`, `selinux-policy-devel` and `systemd-devel`) come with the
+seed, `vm-update` adds them to `clean`, and the install adds them to a VM that
+lacks them.
+
+`linuxio-vm.sh repo-publish BUILD_DIR VERSION [NOTE]`, which the update specs
+run, publishes a build into the VM's signed package repository as a release
+does: the VM assembles the package as `vm-install` does, at VERSION, and the
+release's own `repo-apt.sh` or `repo-rpm.sh` adds it to the packages already in
+`/srv/linuxio-repo/apt` (or `rpm`) and signs the metadata (and the RPM).
+
+The signing key is a throwaway one the first publish makes in the VM (`gpg
+--batch`, no passphrase) under `~/.linuxio-repository-gnupg` of the VM's user;
+it never leaves the VM and goes with `vm-reset`. apt, dnf and PackageKit read
+the repository in place through `file://`, PackageKit's apt and dnf backends
+included (seen on Ubuntu 26.04 and Fedora 45), so no server runs; the apt
+changelogs alone are named `copy://`, since apt's `file:` method leaves a
+fetched changelog where `apt changelog` and PackageKit do not look.
+
+The publish copies the repository's `linuxio.sources` or `linuxio.repo`, which
+carries the public key and turns every signature check on, to
+`/etc/apt/sources.list.d` or `/etc/yum.repos.d`; it installs nothing.
+
+NOTE is appended as a comment to the copy of `packaging/selinux/linuxio.cil`
+that package is assembled from, so it carries a changed SELinux module. The
+tools (`apt-utils` and `gnupg`; `createrepo_c`, `rpm-sign` and `gnupg2`) are in
+the profile's list with the assembling tools.
+
+### Starting, stopping and keeping a VM
+
+Every target that needs the VM starts it if it is stopped and shuts it down
+when it ends, passed or failed (`vm-install`, `vm-ssh`, the `test-vm-*` and the
+`vm-test-*` ones), so no VM runs unused.
+
+What was installed and the journal stay on its disks only until a target
+reverts it: a stopped VM may be reverted by any test target that picks it (one
+that holds a build after the others). To keep one, leave it running with
+`VM_KEEP=1`, which a pick never takes, or name it with `VM=N` in your own next
+target before another run takes it.
+
+`VM_KEEP=1` on a target leaves the VM up, to look at a failure while its
+processes still run, or to run several `vm-ssh` commands against one boot;
+`make vm-stop` then shuts it down. `vm-reset` leaves it stopped, without
+LinuxIO; run `vm-install` again after a reset.
+
+`make vm-ssh` without `CMD` opens a shell. The user can `sudo` without a
+password. Make expands `$` in `CMD`, so write `$$`.
+
+### Units, PAM and SELinux: verify after a reboot
+
+A change to a systemd unit or socket, a PAM file or SELinux policy counts as
+working only when it is seen as the package installs it and again after a
+reboot, so that every socket and service starts with it. Every target shuts the
+VM down when it ends (not with `VM_KEEP=1`), so the next one (`make vm-ssh
+CMD=...`) boots it afresh under its lock. The script's own `reboot`
+(`packaging/vm/linuxio-vm.sh reboot`) takes no lock: it is for a spec, or for a
+VM a target of yours holds. A drop-in or an edit made on a running VM shows
+less: `SELinuxContext=` on `linuxio-auth@.service` let sign-in pass that way,
+because its socket was already listening, and as installed systemd could not
+create the socket at all (`docs/process-systemd-architecture.md`, "SELinux").
+
+### Other releases and distributions
 
 `VM_RELEASE=noble` on a `vm-*` target selects a second VM on Ubuntu 24.04
 (kernel 6.8): the domain `linuxio-e2e-noble`, its `linuxio-e2e-noble-*`
@@ -476,6 +751,8 @@ specs.
 install again are what was run there; no other suite or spec is written for
 them, so name one with `SUITES` or `PLAYWRIGHT_ARGS`.
 
+#### Fedora
+
 `DISTRO=fedora` on a `vm-*` or `test-vm-*` target selects the Fedora VMs
 instead of Ubuntu's: the domain `linuxio-e2e-fedora` (`linuxio-e2e-fedora-2`
 and so on), its `linuxio-e2e-fedora-*` volumes and
@@ -497,7 +774,7 @@ and the packages they install. Fedora's is:
   `docker-compose` and `docker-buildx`, `btrfs-progs`, `mdadm` (in Ubuntu's
   image already; the btrfs suite's md tests skip without it), `jq` (which
   the specs read job records with; Fedora 44's image lacks it), the RPM tools
-  above, `pam`, `polkit` and `PackageKit` (what the RPM requires), every
+  that assemble the package, `pam`, `polkit` and `PackageKit` (what the RPM requires), every
   package upgraded, and
   `dnf-makecache.timer` off. SELinux stays enforcing. Fedora's root
   filesystem is btrfs.
@@ -512,455 +789,387 @@ lists: `vm_fedora_suites` (the root suites `memory`, `indexer`, `docker`,
 `packagekit`, `relay`, `userconfig`, `filebrowser` and `network`; `btrfs`
 passes there but for two tests written for kernel 7.0;
 `docs/TODO/e2e-testing.md`, "Distributions", has their results) and
-`vm_fedora_specs` (`login.spec.ts`,
-`capability-install.spec.ts`, `package-repository.spec.ts`,
-`indexer.spec.ts`, `wireguard.spec.ts`, `docker-host-ip-wait.spec.ts`,
-`network-bridge-nm.spec.ts` (which skips on Ubuntu, whose handoff Netplan
-renders), `jobs-phase3.spec.ts`, `jobs-phase4b.spec.ts`,
-`jobs-journal.spec.ts`, `shared-folders.spec.ts` and `rsync.spec.ts`;
-`btrfs-rebuild.spec.ts` fails there on the same kernel difference). With
-`DISTRO=fedora`, `test-vm-backend` given no `SUITES` runs the first list, and
-`test-vm-browser` given no `PLAYWRIGHT_ARGS` runs the second and then the
-release-update spec, which is written for both distributions. The other
-suites and specs do things with `apt` packages or were never run there; one
-that passes on Fedora is added to its list. `capability-install.spec.ts`
-skips its cancel test on Fedora. `make test-vm-all` runs the four in turn:
-Ubuntu's root suites and browser specs, then Fedora's. A failure does not
-stop it, since none of the four needs another (each reverts its VMs, and
-Fedora's VMs are not Ubuntu's). Each writes its logs to a folder of its own,
+`vm_fedora_specs` (`login.spec.ts`, `capability-install.spec.ts`,
+`package-repository.spec.ts`, `indexer.spec.ts`, `wireguard.spec.ts`,
+`docker-host-ip-wait.spec.ts`, `network-bridge-nm.spec.ts` (which skips on
+Ubuntu, whose handoff Netplan renders), `jobs-phase3.spec.ts`,
+`jobs-phase4b.spec.ts`, `jobs-journal.spec.ts`, `shared-folders.spec.ts` and
+`rsync.spec.ts`; `btrfs-rebuild.spec.ts` fails there on the same kernel
+difference). With `DISTRO=fedora`, `test-vm-backend` given no `SUITES`
+runs the first list, and `test-vm-browser` given no `PLAYWRIGHT_ARGS` runs the
+second and then the release-update spec, which is written for both
+distributions. The other suites and specs do things with `apt` packages or were
+never run there; one that passes on Fedora is added to its list.
+`capability-install.spec.ts` skips its cancel test on Fedora.
+
+### Every suite and spec on both distributions
+
+`make test-vm-all` runs the four in turn: Ubuntu's root suites and browser
+specs, then Fedora's. A failure does not stop it, since none of the four needs
+another (each reverts its VMs, and Fedora's VMs are not Ubuntu's).
+
+Each writes its logs to a folder of its own,
 `.cache/test-logs/test-vm-all/DISTRO-backend` or `DISTRO-browser`, emptied as
 it starts, so Fedora's logs do not overwrite Ubuntu's. A browser run's
 screenshots, traces and error context go in `results/` there
 (`LINUXIO_VM_RESULTS_DIR`) instead of `.cache/playwright/vm-results`, which
-Playwright empties as each run starts. The run ends with a
-recap of the four: each one's result and time, the folder of each one that
-failed, and the totals line of each browser run (the specs and the
-release-update spec). It fails when one of the four failed. Ctrl-C ends it
+Playwright empties as each run starts.
+
+The run ends with a recap of the four: each one's result and time, the folder
+of each one that failed, and the totals line of each browser run (the specs and
+the release-update spec). It fails when one of the four failed. Ctrl-C ends it
 once the target running stops, and the recap shows the rest as not run. It
 takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
 
-```sh
-make test-vm-browser        # everything below that a browser run needs, in one go
-make test-vm-backend        # the same for the root suites, shared out between the VMs
-make test-vm-all            # both of the above on Ubuntu, then on Fedora what is written for it
-make vm-create              # download and check the image, first boot, snapshot "clean"
-make vm-create VM=2         # one more VM
-make vm-install             # make build-nocheck, then package this build in the VMs and install it
-make vm-ssh CMD='systemctl is-active linuxio.target'
-make test-vm-browser-rerun  # the Playwright specs in frontend/src/test/vm, on the VMs as they are
-make vm-test-btrfs-integration
-make vm-stop                # shut the VMs down; what is installed stays
-make vm-reset               # revert every disk to "clean" and stop the VMs
-make vm-update              # upgrade the packages in "clean" and take the snapshot again
-make vm-update-build        # this tree again with a version of its own, for the update checks
-make vm-destroy             # delete the first VM and its volumes; the cache stays
-```
+### Browser specs
 
-- `vm-install` (and the install of `test-vm-browser`) copies the build (the
-  programs and their `THIRD_PARTY_NOTICES.md`), `packaging/` and `LICENSE`
-  into the VM, which
-  assembles the profile's package from them, as a release's image does: the
-  DEB with `package-deb.sh` on Ubuntu, the RPM with `package-rpm.sh` on
-  Fedora, at `PACKAGE_VERSION`, its changelog the fixture release notes
-  `packaging/scripts/tests/release-notes.md`, which the update spec reads on
-  the Updates page. It runs `package-contents.sh` on it, fails
-  there when the check does, and installs it with `apt-get install
-  --reinstall` or `dnf install` (`dnf reinstall` for the version installed),
-  over a LinuxIO package of the same or an older version; then it starts
-  `linuxio.target`, so LinuxIO runs. The tools that assemble a package
-  (`debhelper`; `rpm-build`, `systemd-rpm-macros`, `selinux-policy-devel` and
-  `systemd-devel`) come with the seed, `vm-update` adds them to `clean`, and
-  the install adds them to a VM that lacks them.
-- `linuxio-vm.sh repo-publish BUILD_DIR VERSION [NOTE]`, which the update
-  specs run, publishes a build into the VM's signed package repository as a
-  release does: the VM assembles the package as `vm-install` does, at
-  VERSION, and the release's own `repo-apt.sh` or `repo-rpm.sh` adds it to
-  the packages already in `/srv/linuxio-repo/apt` (or `rpm`) and signs the
-  metadata (and the RPM). The signing key is a throwaway one the first
-  publish makes in the VM (`gpg --batch`, no passphrase) under
-  `~/.linuxio-repository-gnupg` of the VM's user; it never leaves the VM and
-  goes with `vm-reset`. apt, dnf and PackageKit read the repository in place
-  through `file://`, PackageKit's apt and dnf backends included (seen on
-  Ubuntu 26.04 and Fedora 45), so no server runs; the apt changelogs alone
-  are named `copy://`, since apt's `file:` method leaves a fetched changelog
-  where `apt changelog` and PackageKit do not look. The publish copies the
-  repository's `linuxio.sources` or `linuxio.repo`, which carries the public
-  key and turns every signature check on, to `/etc/apt/sources.list.d` or
-  `/etc/yum.repos.d`; it installs nothing. NOTE is appended as a comment to
-  the copy of `packaging/selinux/linuxio.cil` that package is assembled
-  from, so it carries a changed SELinux module. The tools (`apt-utils` and
-  `gnupg`; `createrepo_c`, `rpm-sign` and `gnupg2`) are in the profile's
-  list with the assembling tools.
-- `vm-create` downloads the cloud image (checked against the release's
-  `SHA256SUMS`, Fedora's `CHECKSUM`), and boots it once with
-  `packaging/vm/user-data.yaml.in` (`user-data-fedora.yaml.in` on Fedora).
-  cloud-init reads its seed over HTTP from a server on
-  `192.168.122.1:8399` (8400 for VM 2, and so on; from 8409 for
-  `VM_RELEASE=noble` and 8419 for Fedora, so that first boots of any VMs can
-  run at once) that runs only during that boot. It creates the user
-  `linuxio-e2e` with passwordless sudo and installs
-  `btrfs-progs`, the tools that assemble and publish the package, and what
-  the DEB depends on (`libnss-systemd`, `libpam0g`, `packagekit`, `polkitd`),
-  and `jq`, which the specs read job records with, so an install of
-  the package needs no download, and upgrades every package. Docker is
-  Docker's own packages (`docker-ce` with `docker-compose-plugin` and
-  `docker-buildx-plugin`), from Docker's convenience script
-  (`get.docker.com`) as LinuxIO's Capability Manager installs it, so the
-  Ubuntu VMs run the Docker a host that installed it through LinuxIO has,
-  where the Debian and Fedora VMs keep their distribution's; the seed's
-  Docker lines end with the source they belong to, and `write_seed` keeps
-  the profile's (`DOCKER_SOURCE`). Docker's packages are whatever Docker
-  published when the VM was created or last updated, not a pinned version. The
-  VM is then shut down and snapshotted as `clean`, without LinuxIO. A change
-  to the seed's packages reaches a VM only when it is created again
-  (`vm-destroy`, then `vm-create`); `vm-update` upgrades what `clean` already
-  has, and gives an Ubuntu VM created with the distribution's `docker.io`
-  Docker's packages in its place.
-- Every target that needs the VM starts it if it is stopped and shuts it
-  down when it ends, passed or failed (`vm-install`, `vm-ssh`, the
-  `test-vm-*` and the `vm-test-*` ones), so no VM runs unused. What was
-  installed and the journal stay on its disks only until a target reverts
-  it: a stopped VM may be reverted by any test target that picks it (one
-  that holds a build after the others). To keep one, leave it running with
-  `VM_KEEP=1`, which a pick never takes, or name it with `VM=N` in your own
-  next target before another run takes it. `VM_KEEP=1` on a target leaves
-  the VM up, to look at a failure while its processes still run, or to run
-  several `vm-ssh` commands against one boot; `make vm-stop` then shuts it
-  down. `vm-reset` leaves it stopped, without
-  LinuxIO; run `vm-install` again after a reset.
-- A change to a systemd unit or socket, a PAM file or SELinux policy counts
-  as working only when it is seen as the package installs it and again after a
-  reboot, so that every socket and service starts with it. Every target
-  shuts the VM down when it ends (not with `VM_KEEP=1`), so the next one
-  (`make vm-ssh CMD=...`) boots it afresh under its lock. The script's own `reboot`
-  (`packaging/vm/linuxio-vm.sh reboot`) takes no lock: it is for a spec, or
-  for a VM a target of yours holds. A drop-in or an edit made on a running VM shows
-  less: `SELinuxContext=` on `linuxio-auth@.service` let sign-in pass that
-  way, because its socket was already listening, and as installed systemd
-  could not create the socket at all
-  (`docs/process-systemd-architecture.md`, "SELinux").
-- The seed switches `apt-daily.timer` and `apt-daily-upgrade.timer` off, so
-  the VM never upgrades itself: an unattended upgrade that a power-cut check
-  interrupts leaves dpkg broken for the specs after it. `vm-update` is how
-  its packages are brought up to date instead. It reverts to `clean`, runs
-  `apt-get dist-upgrade`, switches the two timers off (a VM created before
-  the seed did so still has them on) and takes `clean` again; run it now and
-  then, since a long list of waiting updates also slows the Updates page.
-  The kernel is upgraded with the rest, so the kernel tests then run on the
-  new one. On Fedora it runs `dnf upgrade`; Fedora upgrades nothing by
-  itself.
-- `make vm-ssh` without `CMD` opens a shell. The user can `sudo` without a
-  password. Make expands `$` in `CMD`, so write `$$`.
-- `test-vm-browser-rerun` runs the specs against the VMs as they are, which
-  is what a rerun of one file wants (`PLAYWRIGHT_ARGS=jobs-phase4`). It signs in
-  at `https://<vm-ip>:8090` as `linuxio-e2e`, with the VM's password in its
-  state directory (`~/.cache/linuxio-vm/password` for the first).
-  `PLAYWRIGHT_ARGS` applies to `test-vm-browser` too. Both run the
-  Playwright project `specs` unless `PLAYWRIGHT_ARGS` names a project
-  (`--project=release-update` runs `jobs-update.spec.ts`).
-  The specs leave their schedules behind, and the Schedules table renders
-  only the rows near what is visible, in the order of the definition files
-  (by ID, so a new schedule lands anywhere). The helpers in `vm.ts`
-  (`createSchedule`, `runNow`, `clickInScheduleRow`) scroll the table to the
-  row, so leftover schedules do not hide a spec's own; a spec that reads
-  `scheduleRow` directly must do the same.
-  The specs reach the VM through `linuxio-vm.sh`: `ssh`, and for host events
-  `reboot` (an orderly ACPI reboot), `power-cut` (`virsh destroy`, then
-  `start`) and `off-for SECONDS` (an orderly shutdown, the domain off for
-  that long, then a boot), each of which waits for the next boot, and
-  `nic-attach` and `nic-detach` (a second network card, below). Each look
-  for the next boot gives up after 10 s, so a connection the old boot
-  accepted as it went down no longer holds `reboot` until 45 s into the new
-  boot (three missed server-alive checks); it returns about 10 s in. `reboot`
-  first waits until the boot is 40 s old, and `power-cut` and `off-for` keep
-  the domain off for what is missing: libvirt's DHCP server offers an address without
-  its 3 s ping when it pinged it in the last 30 s, which is fast enough for
-  the initrd's DHCP client to take the VM's address, and the system then
-  gets another, where no spec looks for it. Each returns once the new boot
-  answers SSH, before the boot has ended: the root job host starts only after
-  `linuxio-btrfs-degraded.service`, which takes 12 s in some boots of a VM
-  with a pool (those where udev held the pool's mount back), and a
-  mutation of a session signed in before that waits 10 s for it in the
-  bridge and then answers `503` (`docs/jobs.md`).
-  `jobs-phase5b.spec.ts`, which may follow a file that ends with a reboot,
-  waits for the host before each save of its page, however long the boot. `jobs-phase2.spec.ts`
-  removes its slow package's apt source when it ends (PackageKit fails every
-  refresh while a source without a Release file is there),
-  installs Docker's Compose plugin, creates a btrfs pool on `vdb` and `vdc`
-  and reboots the VM, so run `vm-reset` and `vm-install` before reusing it
-  for other checks. A disk that drops out needs no rig command:
-  `jobs-phase3.spec.ts` takes a data disk off the guest's PCI bus
-  (`/sys/bus/pci/devices/<function>/remove`) and brings it back under its
-  name with `/sys/bus/pci/rescan`, while the domain keeps it.
-  `ui-actions.spec.ts` is not a jobs spec: a session without sudo, the
-  "Open the real folder" action, a toast's page link on Docker, and the
-  navbar's Reboot and Power Down. It creates and removes a user without sudo
-  (`e2e-ui`), a folder `/srv/e2e-link` and two busybox containers, reboots the
-  VM and powers it off (the rig's `ssh` starts a domain that is shut off).
-  `docker-host-ip-wait.spec.ts` is the boot test of Docker's wait for
-  published host IPs
-  ([Bridge Configuration Storage](../config-storage.md#wait-for-published-host-ips)).
-  It gives the VM a second network card with the rig's `nic-attach` and
-  takes it away with `nic-detach` (`nic-mac` prints its MAC): virtio, on the
-  first card's `default` network, with a MAC derived from the VM's seed port
-  so that a configuration can name it before it exists. The card is attached
-  to the running domain only, never to its definition, so a reboot keeps it
-  and a shutdown, a power-cut or a revert to `clean` removes it;
-  `nic-detach` waits until the guest has let it go and does nothing when no
-  card is attached. A Netplan file on Ubuntu (`/etc/netplan/60-e2e-lan.yaml`),
-  and on Fedora a NetworkManager profile with a `.link` file, match the card
-  by its MAC, name it `e2e-lan` and give it the static address `192.0.2.10`;
-  `arp_ignore=1` in the guest keeps this host from reaching the VM's SSH
-  address through the second card. A busybox container publishes a port on
-  that address, and the VM reboots four times: without the setting, with it
-  while the card comes during Docker's `ExecStartPre`, with it and no card,
-  and with the card there after LinuxIO's bridge handoff moved the address
-  to `e2e-br`. On Ubuntu it waits 30 s between the handoff and that reboot:
-  Netplan's apply has the first card ask for its lease again, with the DHCP
-  server's ping described above, and a boot within 30 s of it loses the VM's
-  address to the initrd. The spec
-  detaches the card and removes its files, the handoff's bridge and
-  profiles, the container and the ARP setting, and leaves the setting off; a
-  run that stops between its save and its last test leaves it on, and the
-  next run switches it off first.
-  `network-bridge-nm.spec.ts` runs LinuxIO's NetworkManager bridge flows on
+`test-vm-browser-rerun` runs the specs against the VMs as they are, which is
+what a rerun of one file wants (`PLAYWRIGHT_ARGS=jobs-phase4`). It signs in at
+`https://<vm-ip>:8090` as `linuxio-e2e`, with the VM's password in its state
+directory (`~/.cache/linuxio-vm/password` for the first). `PLAYWRIGHT_ARGS`
+applies to `test-vm-browser` too. Both run the Playwright project `specs`
+unless `PLAYWRIGHT_ARGS` names a project (`--project=release-update` runs
+`jobs-update.spec.ts`).
+
+The specs leave their schedules behind, and the Schedules table renders only
+the rows near what is visible, in the order of the definition files (by ID, so
+a new schedule lands anywhere). The helpers in `vm.ts` (`createSchedule`,
+`runNow`, `clickInScheduleRow`) scroll the table to the row, so leftover
+schedules do not hide a spec's own; a spec that reads `scheduleRow` directly
+must do the same.
+
+The specs reach the VM through `linuxio-vm.sh`: `ssh`, and for host events
+`reboot` (an orderly ACPI reboot), `power-cut` (`virsh destroy`, then `start`)
+and `off-for SECONDS` (an orderly shutdown, the domain off for that long, then
+a boot), each of which waits for the next boot, and `nic-attach` and
+`nic-detach` (a second network card, below). Each look for the next boot gives
+up after 10 s, so a connection the old boot accepted as it went down no longer
+holds `reboot` until 45 s into the new boot (three missed server-alive checks);
+it returns about 10 s in. `reboot` first waits until the
+boot is 40 s old, and `power-cut` and `off-for` keep the domain off for what is
+missing: libvirt's DHCP server offers an address without its 3 s ping when it
+pinged it in the last 30 s, which is fast enough for the initrd's DHCP client
+to take the VM's address, and the system then gets another, where no spec looks
+for it.
+
+Each returns once the new boot answers SSH, before the boot has ended: the root
+job host starts only after `linuxio-btrfs-degraded.service`, which takes 12 s
+in some boots of a VM with a pool (those where udev held the pool's mount
+back), and a mutation of a session signed in before that waits 10 s for it in
+the bridge and then answers `503` (`docs/jobs.md`). `jobs-phase5b.spec.ts`,
+which may follow a file that ends with a reboot, waits for the host before each
+save of its page, however long the boot.
+
+What a spec does to the VM, for the ones that leave it changed or reboot it:
+
+- `jobs-phase2.spec.ts` removes its slow package's apt source when it ends
+  (PackageKit fails every refresh while a source without a Release file is
+  there), installs Docker's Compose plugin, creates a btrfs pool on `vdb` and
+  `vdc` and reboots the VM, so run `vm-reset` and `vm-install` before reusing
+  it for other checks.
+- A disk that drops out needs no rig command: `jobs-phase3.spec.ts` takes a
+  data disk off the guest's PCI bus (`/sys/bus/pci/devices/<function>/remove`)
+  and brings it back under its name with `/sys/bus/pci/rescan`, while the
+  domain keeps it.
+- `ui-actions.spec.ts` is not a jobs spec: a session without sudo, the "Open
+  the real folder" action, a toast's page link on Docker, and the navbar's
+  Reboot and Power Down. It creates and removes a user without sudo (`e2e-ui`),
+  a folder `/srv/e2e-link` and two busybox containers, reboots the VM and
+  powers it off (the rig's `ssh` starts a domain that is shut off).
+- `docker-host-ip-wait.spec.ts` is the boot test of Docker's wait for published
+  host IPs ([Bridge Configuration
+  Storage](../config-storage.md#wait-for-published-host-ips)). It gives the VM a
+  second network card with the rig's `nic-attach` and takes it away with
+  `nic-detach` (`nic-mac` prints its MAC): virtio, on the first card's
+  `default` network, with a MAC derived from the VM's seed port so that a
+  configuration can name it before it exists. The card is attached to the
+  running domain only, never to its definition, so a reboot keeps it and a
+  shutdown, a power-cut or a revert to `clean` removes it; `nic-detach` waits
+  until the guest has let it go and does nothing when no card is attached. A
+  Netplan file on Ubuntu (`/etc/netplan/60-e2e-lan.yaml`), and on Fedora a
+  NetworkManager profile with a `.link` file, match the card by its MAC, name
+  it `e2e-lan` and give it the static address `192.0.2.10`; `arp_ignore=1` in
+  the guest keeps this host from reaching the VM's SSH address through the
+  second card. A busybox container publishes a port on that address, and the
+  VM reboots four times: without the setting, with it while the card comes
+  during Docker's `ExecStartPre`, with it and no card, and with the card there
+  after LinuxIO's bridge handoff moved the address to `e2e-br`. On Ubuntu it
+  waits 30 s between the handoff and that reboot: Netplan's apply has the first
+  card ask for its lease again, with the DHCP server's ping described above,
+  and a boot within 30 s of it loses the VM's address to the initrd. The spec
+  detaches the card and removes its files, the handoff's bridge and profiles,
+  the container and the ARP setting, and leaves the setting off; a run that
+  stops between its save and its last test leaves it on, and the next run
+  switches it off first.
+- `network-bridge-nm.spec.ts` runs LinuxIO's NetworkManager bridge flows on
   Fedora ([VM Bridge Networking](../vm-bridge-networking.md#networkmanager))
-  and skips on Ubuntu. On the same second card, profile and `.link` file,
-  with the address `192.0.2.20` (the two specs run at the same time on two
-  VMs of one network, and NetworkManager refuses a bridge an address another
-  host answers for), it
-  hands the address to `e2e-br` and confirms, then reboots; reverts a
-  handoff; leaves one unconfirmed for NetworkManager's 90 s rollback; creates
-  a bridge on the card with no profile and deletes the bridge's profiles;
-  and hands the address the browser reaches the VM on from the card
+  and skips on Ubuntu. On the same second card, profile and `.link` file, with
+  the address `192.0.2.20` (the two specs run at the same time on two VMs of
+  one network, and NetworkManager refuses a bridge an address another host
+  answers for), it hands the address to `e2e-br` and confirms, then reboots;
+  reverts a handoff; leaves one unconfirmed for NetworkManager's 90 s rollback;
+  creates a bridge on the card with no profile and deletes the bridge's
+  profiles; and hands the address the browser reaches the VM on from the card
   cloud-init configured to `e2e-mgmt`, confirms, and puts it back from a
   transient unit. Each case reads the address, the bridge port, the profiles
-  and NetworkManager's checkpoints with `ip`, `nmcli` and `busctl`. It
-  detaches the card and removes its files and profiles.
-  `docker-shutdown.spec.ts` is the reboot test of stopping containers before
-  shutdown ([Docker Shutdown](../docker-shutdown.md)). It turns live restore
-  and the setting on from the page, runs three busybox containers (an
-  `unless-stopped` one that ignores SIGTERM and records the stop signal
-  Docker sends it, an `always` one and one without a policy) and reboots the
-  VM once, then turns the setting off. It puts back the `daemon.json` it
-  found and removes the unit and the containers.
-  `capability-install.spec.ts` installs zram from Capabilities
+  and NetworkManager's checkpoints with `ip`, `nmcli` and `busctl`. It detaches
+  the card and removes its files and profiles.
+- `docker-shutdown.spec.ts` is the reboot test of stopping containers before
+  shutdown ([Docker Shutdown](../docker-shutdown.md)). It turns live restore and
+  the setting on from the page, runs three busybox containers (an
+  `unless-stopped` one that ignores SIGTERM and records the stop signal Docker
+  sends it, an `always` one and one without a policy) and reboots the VM once,
+  then turns the setting off. It puts back the `daemon.json` it found and
+  removes the unit and the containers.
+- `capability-install.spec.ts` installs zram from Capabilities
   ([Capabilities](../capabilities.md#zram)), and on Ubuntu cancels a second
-  install while apt holds dpkg back for 30 s, through an apt drop-in it
-  always removes, to check that the job waits for PackageKit's transaction.
-  It reads the distribution from
-  `LINUXIO_VM_DISTRO` (`vmDistro` in `vm.ts`), takes the zram tool out with
-  that distribution's package manager first, and leaves zram and its tool as
-  the clean image has them: on Ubuntu no zram tool and no swap, with the apt
-  timers stopped until the next boot; on Fedora `zram-generator` with its
-  default `zram0` swapping.
-  `shared-folders.spec.ts` and `rsync.spec.ts` read a shared folder over SMB
+  install while apt holds dpkg back for 30 s, through an apt drop-in it always
+  removes, to check that the job waits for PackageKit's transaction. It reads
+  the distribution from `LINUXIO_VM_DISTRO` (`vmDistro` in `vm.ts`), takes the
+  zram tool out with that distribution's package manager first, and leaves zram
+  and its tool as the clean image has them: on Ubuntu no zram tool and no swap,
+  with the apt timers stopped until the next boot; on Fedora `zram-generator`
+  with its default `zram0` swapping.
+- `shared-folders.spec.ts` and `rsync.spec.ts` read a shared folder over SMB
   and the rsync module from the VM itself
   ([Shared Folders](../shared-folders.md), [Rsync Backups](../rsync-backups.md)).
   Each installs what it needs with the distribution's package manager, and on
   Fedora, where those packages leave Samba, Avahi and wsdd stopped, starts
   them; there each turns its SELinux boolean off before the test and has the
   page's button turn it on ([SELinux](../shared-folders.md#selinux)). The
-  shared folder's users and folder are removed; the packages, the boolean
-  and the stopped rsync module's configuration stay until the VM is reverted.
-  `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file
-  from the Memory overflow dialog and then switches to compressed memory; it
-  leaves the VM with no swap and no zram tool, and skips itself on Fedora.
-  `indexer.spec.ts` presses Index filesystem and follows the scan unit
+  shared folder's users and folder are removed; the packages, the boolean and
+  the stopped rsync module's configuration stay until the VM is reverted.
+- `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file from
+  the Memory overflow dialog and then switches to compressed memory; it leaves
+  the VM with no swap and no zram tool, and skips itself on Fedora.
+- `indexer.spec.ts` presses Index filesystem and follows the scan unit
   (`linuxio-indexer-index.service`) to its result, which is the one path from
   the page through the bridge and systemd to the scanner and the daemon
-  ([Filesystem Indexer](../indexer.md#full-index)). It then makes a file
-  outside LinuxIO, opens its folder and finds the file by search, and renames
-  it through LinuxIO. It scans the whole VM, and creates and removes
-  `/srv/e2e-indexer`. It also checks that a file made and one deleted in the
-  VM appear and go in an open folder without a reload
-  ([File Browser Live Listing](../filebrowser-live-listing.md)).
-  `trash-size.spec.ts` moves a folder of the test user's home to the Trash
+  ([Filesystem Indexer](../indexer.md#full-index)). It then makes a file outside
+  LinuxIO, opens its folder and finds the file by search, and renames it
+  through LinuxIO. It scans the whole VM, and creates and removes
+  `/srv/e2e-indexer`. It also checks that a file made and one deleted in the VM
+  appear and go in an open folder without a reload ([File Browser Live
+  Listing](../filebrowser-live-listing.md)).
+- `trash-size.spec.ts` moves a folder of the test user's home to the Trash
   through the page and follows what the Trash takes on disk, which is read
   from the index and so needs the daemon: the question and the toast name the
   folder's size, `filebrowser.trash_usage` grows by it, the Trash button and
   the Trash show it, and an emptied Trash takes nothing
-  ([Trash](../trash.md#disk-space)). It scans the whole VM and empties the
-  test user's Trash.
-  `wireguard.spec.ts` creates an interface `wge2e` through the page's create
-  dialog, setting its port, CIDR and NIC under Advanced, checks that the
-  first device's QR code opens with `iface` and `qr` in the URL, then calls
-  the WireGuard routes for it and checks the link, `wg-quick@wge2e.service` and the kernel log for
-  AppArmor refusals ([WireGuard Interfaces](../wireguard.md#tests)). It
-  installs `wireguard-tools`, runs `wg-quick` by hand for the cases where the
-  unit and the interface disagree, reboots the VM once, and removes the
-  interface; the package stays installed. It turns IPv4 forwarding off before
-  the create, before one up and under the running interface, and
-  `conf/default`'s for one up, makes a network namespace `wge2e-peer` for
-  the peer that pings through the tunnel, runs the connection check through
-  the route and from the card's dialog, with forwarding on and off, and
-  checks that each check leaves no device peer, link (`linuxio.check`),
-  namespace or listed peer behind, and disables Docker's units for
-  the reboot, enabling them again after it (their names are kept in
-  `/var/tmp/wge2e-docker-disabled` meanwhile, for the clean-up of the next
-  run after one that was cut short); forwarding is on when it ends.
-- The `vm-test-*` targets are the root suites. Each builds its test binaries
-  on the host into `.cache/vm`, static so they also run on the older glibc
-  of `VM_RELEASE=noble`, and the script's `test` command copies them into
-  the VM, prints its kernel version and runs them as root, with the test
-  patterns of the matching host target. Without `VM` a suite picks a free
-  VM and reverts it to `clean` first; with `VM=N` it runs on that VM as it
-  is.
-- `test-vm-backend` runs every root suite: the four above, and five that
-  have no target of their own. It picks as many free VMs as the CPUs and
-  the memory allow, one for each suite at most, creates the ones it needs
-  and reverts each to `clean` so the run starts from a known state; it installs no build,
-  since the suites bring their own test binaries. The suites wait in one queue, longest first, and each VM takes the
-  next when it is free: memory (about 9 minutes, with four reboots), btrfs (3), indexer (just
-  under 2, most of it the indexer's idle timeout), docker (1½), packagekit
-  (under ½, most of it the first boot), then relay,
-  userconfig, filebrowser and network, seconds each. On three VMs
-  the run takes about as long as memory, plus the LinuxIO build the indexer
-  suite needs. `SUITES='docker relay'` runs only those. With one VM
-  (`VMS=1`) they run one after another on it, the later ones on what the
-  earlier left. The first failure ends that VM's suites; the other VMs take
-  what is left of the queue. With more than one VM each one's output is in
-  `.cache/test-logs/vm-N-test.log`. The five without a target:
-  - `indexer` is the disposable-host smoke test
-    ([Indexer](../indexer.md#disposable-host-smoke-test)). It needs the
-    LinuxIO build, so the target runs `build-nocheck` first; the suite
-    copies the checkout's packaging and the build in and assembles the
-    package there as `vm-install` does, and the script installs it with apt
-    or dnf, checks socket activation, idle exit and the index timer, and
-    removes it again.
-  - `docker` is `test-docker-update-integration`: real Compose replacements,
-    which pull alpine images from Docker Hub. On Ubuntu it runs Docker's own
-    packages, which bring the Compose and buildx plugins; Debian's
-    `docker.io` and Fedora's `moby-engine` come without them, so the seed
-    installs them (`docker-compose` and `docker-buildx`). The suite installs
-    them in a VM created before the seed did, and gives an Ubuntu VM still
-    on `docker.io` Docker's packages, downloaded at every run until
-    `vm-update` keeps them in its snapshot. With buildx Compose builds
-    through Bake, as it does on a host that has Docker's own packages; a
-    host without buildx is covered by the unit tests' recorded build output
-    only.
-  - `network` adds dummy and macvlan links and a network namespace as root
-    (`TestVirtualChildrenByParentSeesOtherNamespaces`).
-  - `userconfig` has a root bridge create config files for another user's
-    IDs (`TestOwnedConfigArtifactsCanTargetDifferentIDsWhenPrivileged`).
-  - `packagekit` is `TestInstallByNameRefreshesAColdCacheIntegration`
-    (`bridge/handlers/packages`): an install by name through the real
-    PackageKit while its cache is cold, which must refresh the package lists
-    once and install the package, GNU `hello`, which the suite removes before
-    and after. With PackageKit stopped, the suite removes apt's lists and
-    binary caches on Ubuntu, and on Fedora removes PackageKit's own cache and
-    makes a dnf transaction outside it (`hello` installed and removed),
-    after which its dnf backend finds nothing until a refresh; without that
-    transaction it fetches a cache itself. Both backends answer an empty
-    result, not PackageKit's package-not-found error. Run it with
-    `make test-vm-backend SUITES=packagekit VMS=1`, and `DISTRO=fedora`.
-- `vm-test-btrfs-integration` builds the `common/btrfs` and
-  `bridge/handlers/storage` test binaries on the host,
-  prints the VM's kernel version and runs the same tests as
-  `test-btrfs-integration`, as root in the VM. With `BTRFS_REBUILD_DISKS=scsi`
-  it first attaches the SCSI disks (`scsi-attach`, above), and the rebuild
-  tests take them in place of `vdc`, `vdd` and `vde` (`LINUXIO_REBUILD_DISKS`,
-  their WWN links), failing rather than skipping when one is missing, not
-  blank or without a WWN or serial. They pull such a disk by deleting its SCSI
-  device in the guest (`/sys/bus/scsi/devices/H:C:T:L/delete`, the SCSI
-  layer's `scsi_remove_device`, which libata and the SAS transport also end
-  in when a disk's link goes) and bring it back with a scan of its address
-  (`/sys/class/scsi_host/hostH/scan`), as a hot-plug scan does. The
-  hypervisor's own detach and attach (`virsh detach-disk` and
-  `attach-device --live`) end in the same remove and add in the guest, the
-  disk being gone already when the guest flushes its cache
-  (`Synchronize Cache(10) failed: ... DID_BAD_TARGET`), as on a real pull; it
-  was run by hand under a mounted pool, while only the guest can pull a disk
-  at the moment a test needs it, mid-copy. `TestBtrfsRebuildProofIntegration`
-  takes them too, and passes on them on Ubuntu's 7.0; its reboot phases need
-  the virtio disks, since a shutdown removes the SCSI ones. A disk plugged
-  back is ready for the tests once udev's entry for its device number
-  carries the disk's own `disk/by-diskseq` link and no `ID_PROCESSING`
-  (`waitUdevEntry`): `udevadm wait` takes the entry a disk removed earlier
-  left under that number for the new disk's ([Btrfs](../btrfs.md#losing-and-returning-disks)).
-  The "dies again" leg plugs its disk with udev's event queue stopped
-  (`udevadm control --stop-exec-queue`) and starts it again, in a cleanup
-  too, so a failed run never leaves the guest's udev stopped.
-  `BTRFS_INTEGRATION_RUN` applies to the storage test binary too, and the
-  rig fails a pattern that matches none of a binary's tests, so a run
-  narrowed to the rebuild names one of the storage tests as well:
-  `make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
-- `vm-test-memory-integration` builds the `bridge/handlers/memory` test binary
-  on the host and runs the memory suite (`suite_memory` in
-  `packaging/vm/linuxio-vm.sh`) as root in the VM: the swap files LinuxIO
-  creates, resizes, removes and moves, the modes and the drain, through the
-  routes' own functions on the real kernel and systemd (see
-  [Memory overflow](../memory.md#tests) for what each test checks). Each test
-  the suite names must pass: the rig fails a run whose `-test.run` pattern
-  matches no test (go test passes one) and, through `memory_test`, a named
-  test that skipped, so a renamed or deleted test never passes silently. With
-  `ZRAM_PROVIDER=zram-generator` it installs `systemd-zram-generator`
-  instead and refuses a VM that has zram-tools, which LinuxIO prefers: run
-  `make vm-reset` first. The suite needs a zram tool and a swap file in
-  `/etc/fstab`, so the first run installs `zram-tools` with apt and disables
-  the `zramswap.service` its package starts, and, when `/etc/fstab` has no
-  `/swap.img` (the clean Ubuntu image has no swap at all), creates a 1 GiB
-  `/swap.img`, adds it to fstab and starts it (`swap_file`); it makes it
-  again after each step that removes it. On Fedora, which has no zram-tools,
-  `zram-generator` is the default and comes with the image, and so does a
-  `zram0` that swaps from boot (`zram-generator-defaults`); Ubuntu's
-  `systemd-zram-generator` brings such a default too. Where that vendor file
-  (`/usr/lib/systemd/zram-generator.conf`) is there, the suite first puts
-  the default back as a fresh image has it: no `/swap.img`, no
-  `/etc/systemd/zram-generator.conf`, and `zram0` started again from the
-  vendor file. It runs `TestMemoryDefaultZramIntegration` there, and again
-  once `/swap.img` swaps beside it. The other tests start from `/swap.img`
-  alone, so the suite then switches the default off the way Fedora
-  documents, which is also where LinuxIO's disk mode leaves it: an empty
-  `/etc/systemd/zram-generator.conf`, a reload, then a stop of
-  `dev-zram0.swap` and its setup service. A stop alone does not hold: while
-  a configuration names the device, systemd starts it again as soon as it is
-  reset. Fedora's root is btrfs with `/var` a subvolume of its own, so
-  `/swap.img` is made with `btrfs filesystem mkswapfile` (a file without
-  copy-on-write) in the subvolume of `/`, which, unlike `mkswap`, leaves the
-  file with its folder's SELinux type: the suite labels it `swapfile_t`.
-  LinuxIO is not installed in the VM, so the tests make
-  `/var/lib/linuxio` (0755, as its tmpfiles entry does) where they need it
-  and remove it after. In order the suite runs `TestSwapFileBlocksIntegration`
-  (`LINUXIO_RUN_SWAPFILE_BLOCKS_INTEGRATION=1`), `TestMemoryIntegration`,
-  the resize, leftover, missing-file and move tests (the move only on a
-  btrfs root; elsewhere it may skip), then the status read without sudo: it
-  puts a 0600 file of root's without a swap header in fstab, has
-  `TestMemoryStatusAsRootIntegration` write root's status to
-  `/var/tmp/linuxio-memory-root-status.json`, installs TuneD (`tuned`) and
-  starts it, and runs `TestMemoryStatusWithoutRootIntegration` and
-  `TestReadFolderFSWithoutRootIntegration` as a system user without sudo it
-  creates, `linuxio-e2e-nosudo`, from a copy of the test binary in
-  `/var/tmp`; TuneD is then stopped and disabled, and the user, the file, its
-  line and the copies removed. It then makes the data disk `vdb` a swap
-  partition with a `noauto` fstab entry at priority 10, started only for
-  `TestSwapPartitionIntegration` (`LINUXIO_MEMORY_PARTITION=/dev/vdb`) and
-  stopped when it ends, passed, failed or interrupted; a `vdb` that holds
-  anything but swap, as after a storage check, is refused: run
-  `make vm-reset` first. `TestMemoryLimitedCgroupIntegration` then parks
-  256 MiB on `/swap.img` from a cgroup with a memory limit, which the status
-  must list, and `TestMemoryDrainIntegration` runs twice on
-  `/swap.img`: once with 768 MiB parked on it, and once with 320 MiB and the
-  test's reads from the disk capped at 2 MiB a second, where the drain has to
-  take more than 90 seconds. The drain, limit, resize and partition tests run in a
-  cgroup of their own, `/sys/fs/cgroup/linuxio-drain-test`, which they
-  remove; the read cap goes on the whole disk under the swap file
-  (`io.max` takes no partition). Last come the reboots (the script's
-  `reboot`, orderly): `TestSwapFilesRebootIntegration` in the phases
-  `create`, `resized` and `removed`, and `TestSwapModesRebootIntegration` in
-  `zram`, `zswap` and `disk` (`LINUXIO_MEMORY_REBOOT_PHASE`), with a reboot
-  between two phases. At the start the suite removes what a cut run left
-  (`memory_leftovers`): the tests' files and their fstab lines, LinuxIO's
-  own swap file and `vdb` swapping. The whole target takes about nine
-  minutes on Ubuntu and seven on Fedora. These changes stay in the VM until
-  `make vm-reset` reverts its disks.
-- `vm-test-filebrowser-root` does the same for the file browser's root-only
-  ownership tests (`test-filebrowser-root`).
-- `vm-test-relay-root` builds the `bridge/cmd` test binary on the host and
-  runs the bridge-to-job-host relay tests (`jobs_relay_test.go`) as root in the
-  VM. The tests serve a host in-process and the relay dials it without
-  starting its socket unit, which as root would call systemd, so they also run
-  as the invoking user; as root the in-process host is the root host.
+  ([Trash](../trash.md#disk-space)). It scans the whole VM and empties the test
+  user's Trash.
+- `wireguard.spec.ts` creates an interface `wge2e` through the page's create
+  dialog, setting its port, CIDR and NIC under Advanced, checks that the first
+  device's QR code opens with `iface` and `qr` in the URL, then calls the
+  WireGuard routes for it and checks the link, `wg-quick@wge2e.service` and the
+  kernel log for AppArmor refusals ([WireGuard
+  Interfaces](../wireguard.md#tests)). It installs `wireguard-tools`, runs
+  `wg-quick` by hand for the cases where the unit and the interface disagree,
+  reboots the VM once, and removes the interface; the package stays installed.
+  It turns IPv4 forwarding off before the create, before one up and under the
+  running interface, and `conf/default`'s for one up, makes a network namespace
+  `wge2e-peer` for the peer that pings through the tunnel, runs the connection
+  check through the route and from the card's dialog, with forwarding on and
+  off, and checks that each check leaves no device peer, link
+  (`linuxio.check`), namespace or listed peer behind, and disables Docker's
+  units for the reboot, enabling them again after it (their names are kept in
+  `/var/tmp/wge2e-docker-disabled` meanwhile, for the clean-up of the next run
+  after one that was cut short); forwarding is on when it ends.
+
+### Root suites
+
+The `vm-test-*` targets are the root suites. Each builds its test binaries on
+the host into `.cache/vm`, static so they also run on the older glibc of
+`VM_RELEASE=noble`, and the script's `test` command copies them into the VM,
+prints its kernel version and runs them as root, with the test patterns of the
+matching host target. Without `VM` a suite picks a free VM and reverts it to
+`clean` first; with `VM=N` it runs on that VM as it is.
+
+`test-vm-backend` runs every root suite: the four with a target of their own
+(below), and five without. It picks as many free VMs as the CPUs and the memory
+allow, one for each suite at most, creates the ones it needs and reverts each
+to `clean` so the run starts from a known state; it installs no build, since
+the suites bring their own test binaries.
+
+The suites wait in one queue, longest first, and each VM takes the next when it
+is free: memory (about 9 minutes, with four reboots), btrfs (3), indexer (just
+under 2, most of it the indexer's idle timeout), docker (1½), packagekit (under
+½, most of it the first boot), then relay, userconfig, filebrowser and network,
+seconds each. On three VMs the run takes about as long as memory, plus the
+LinuxIO build the indexer suite needs.
+
+`SUITES='docker relay'` runs only those. With one VM (`VMS=1`) they run one
+after another on it, the later ones on what the earlier left. The first failure
+ends that VM's suites; the other VMs take what is left of the queue. With more
+than one VM each one's output is in `.cache/test-logs/vm-N-test.log`.
+
+The five without a target:
+
+- `indexer` is the disposable-host smoke test
+  ([Indexer](../indexer.md#disposable-host-smoke-test)). It needs the
+  LinuxIO build, so the target runs `build-nocheck` first; the suite
+  copies the checkout's packaging and the build in and assembles the
+  package there as `vm-install` does, and the script installs it with apt
+  or dnf, checks socket activation, idle exit and the index timer, and
+  removes it again.
+- `docker` is `test-docker-update-integration`: real Compose replacements,
+  which pull alpine images from Docker Hub. On Ubuntu it runs Docker's own
+  packages, which bring the Compose and buildx plugins; Debian's
+  `docker.io` and Fedora's `moby-engine` come without them, so the seed
+  installs them (`docker-compose` and `docker-buildx`). The suite installs
+  them in a VM created before the seed did, and gives an Ubuntu VM still
+  on `docker.io` Docker's packages, downloaded at every run until
+  `vm-update` keeps them in its snapshot. With buildx Compose builds
+  through Bake, as it does on a host that has Docker's own packages; a
+  host without buildx is covered by the unit tests' recorded build output
+  only.
+- `network` adds dummy and macvlan links and a network namespace as root
+  (`TestVirtualChildrenByParentSeesOtherNamespaces`).
+- `userconfig` has a root bridge create config files for another user's
+  IDs (`TestOwnedConfigArtifactsCanTargetDifferentIDsWhenPrivileged`).
+- `packagekit` is `TestInstallByNameRefreshesAColdCacheIntegration`
+  (`bridge/handlers/packages`): an install by name through the real
+  PackageKit while its cache is cold, which must refresh the package lists
+  once and install the package, GNU `hello`, which the suite removes before
+  and after. With PackageKit stopped, the suite removes apt's lists and
+  binary caches on Ubuntu, and on Fedora removes PackageKit's own cache and
+  makes a dnf transaction outside it (`hello` installed and removed),
+  after which its dnf backend finds nothing until a refresh; without that
+  transaction it fetches a cache itself. Both backends answer an empty
+  result, not PackageKit's package-not-found error. Run it with
+  `make test-vm-backend SUITES=packagekit VMS=1`, and `DISTRO=fedora`.
+
+#### btrfs and file browser
+
+`vm-test-btrfs-integration` builds the `common/btrfs` and
+`bridge/handlers/storage` test binaries on the host, prints the VM's kernel
+version and runs the same tests as `test-btrfs-integration`, as root in the VM.
+
+With `BTRFS_REBUILD_DISKS=scsi` it first attaches the SCSI disks
+(`scsi-attach`, above), and the rebuild tests take them in place of `vdc`,
+`vdd` and `vde` (`LINUXIO_REBUILD_DISKS`, their WWN links), failing rather than
+skipping when one is missing, not blank or without a WWN or serial. They pull
+such a disk by deleting its SCSI device in the guest
+(`/sys/bus/scsi/devices/H:C:T:L/delete`, the SCSI layer's `scsi_remove_device`,
+which libata and the SAS transport also end in when a disk's link goes) and
+bring it back with a scan of its address (`/sys/class/scsi_host/hostH/scan`),
+as a hot-plug scan does. The hypervisor's own detach and attach
+(`virsh detach-disk` and `attach-device --live`) end in the same remove and add
+in the guest, the disk being gone already when the guest flushes its cache
+(`Synchronize Cache(10) failed: ... DID_BAD_TARGET`), as on a real pull; it was
+run by hand under a mounted pool, while only the guest can pull a disk at the
+moment a test needs it, mid-copy. `TestBtrfsRebuildProofIntegration` takes them
+too, and passes on them on Ubuntu's 7.0; its reboot phases need the virtio
+disks, since a shutdown removes the SCSI ones.
+
+A disk plugged back is ready for the tests once udev's entry for its device
+number carries the disk's own `disk/by-diskseq` link and no `ID_PROCESSING`
+(`waitUdevEntry`): `udevadm wait` takes the entry a disk removed earlier left
+under that number for the new disk's
+([Btrfs](../btrfs.md#losing-and-returning-disks)). The "dies again" leg plugs
+its disk with udev's event queue stopped (`udevadm control --stop-exec-queue`)
+and starts it again, in a cleanup too, so a failed run never leaves the guest's
+udev stopped.
+
+`BTRFS_INTEGRATION_RUN` applies to the storage test binary too, and the rig
+fails a pattern that matches none of a binary's tests, so a run narrowed to the
+rebuild names one of the storage tests as well:
+`make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
+
+`vm-test-filebrowser-root` does the same for the file browser's root-only
+ownership tests (`test-filebrowser-root`).
+
+#### Memory
+
+`vm-test-memory-integration` builds the `bridge/handlers/memory` test binary on
+the host and runs the memory suite (`suite_memory` in
+`packaging/vm/linuxio-vm.sh`) as root in the VM: the swap files LinuxIO
+creates, resizes, removes and moves, the modes and the drain, through the
+routes' own functions on the real kernel and systemd (see [Memory
+overflow](../memory.md#tests) for what each test checks).
+
+Each test the suite names must pass: the rig fails a run whose `-test.run`
+pattern matches no test (go test passes one) and, through `memory_test`, a
+named test that skipped, so a renamed or deleted test never passes silently.
+
+With `ZRAM_PROVIDER=zram-generator` it installs `systemd-zram-generator`
+instead and refuses a VM that has zram-tools, which LinuxIO prefers: run `make
+vm-reset` first.
+
+The suite needs a zram tool and a swap file in `/etc/fstab`, so the first run
+installs `zram-tools` with apt and disables the `zramswap.service` its package
+starts, and, when `/etc/fstab` has no `/swap.img` (the clean Ubuntu image has
+no swap at all), creates a 1 GiB `/swap.img`, adds it to fstab and starts it
+(`swap_file`); it makes it again after each step that removes it.
+
+On Fedora, which has no zram-tools, `zram-generator` is the default and comes
+with the image, and so does a `zram0` that swaps from boot
+(`zram-generator-defaults`); Ubuntu's `systemd-zram-generator` brings such a
+default too. Where that vendor file (`/usr/lib/systemd/zram-generator.conf`) is
+there, the suite first puts the default back as a fresh image has it: no
+`/swap.img`, no `/etc/systemd/zram-generator.conf`, and `zram0` started again
+from the vendor file. It runs `TestMemoryDefaultZramIntegration` there, and
+again once `/swap.img` swaps beside it. The other tests start from `/swap.img`
+alone, so the suite then switches the default off the way Fedora documents,
+which is also where LinuxIO's disk mode leaves it: an empty
+`/etc/systemd/zram-generator.conf`, a reload, then a stop of `dev-zram0.swap`
+and its setup service. A stop alone does not hold: while a configuration names
+the device, systemd starts it again as soon as it is reset.
+
+Fedora's root is btrfs with `/var` a subvolume of its own, so `/swap.img` is
+made with `btrfs filesystem mkswapfile` (a file without copy-on-write) in the
+subvolume of `/`, which, unlike `mkswap`, leaves the file with its folder's
+SELinux type: the suite labels it `swapfile_t`.
+
+LinuxIO is not installed in the VM, so the tests make `/var/lib/linuxio` (0755,
+as its tmpfiles entry does) where they need it and remove it after.
+
+In order the suite runs `TestSwapFileBlocksIntegration`
+(`LINUXIO_RUN_SWAPFILE_BLOCKS_INTEGRATION=1`), `TestMemoryIntegration`, the
+resize, leftover, missing-file and move tests (the move only on a btrfs root;
+elsewhere it may skip), then the status read without sudo: it puts a 0600 file
+of root's without a swap header in fstab, has
+`TestMemoryStatusAsRootIntegration` write root's status to
+`/var/tmp/linuxio-memory-root-status.json`, installs TuneD (`tuned`) and starts
+it, and runs `TestMemoryStatusWithoutRootIntegration` and
+`TestReadFolderFSWithoutRootIntegration` as a system user without sudo it
+creates, `linuxio-e2e-nosudo`, from a copy of the test binary in `/var/tmp`;
+TuneD is then stopped and disabled, and the user, the file, its line and the
+copies removed.
+
+It then makes the data disk `vdb` a swap partition with a `noauto` fstab entry
+at priority 10, started only for `TestSwapPartitionIntegration`
+(`LINUXIO_MEMORY_PARTITION=/dev/vdb`) and stopped when it ends, passed, failed
+or interrupted; a `vdb` that holds anything but swap, as after a storage check,
+is refused: run `make vm-reset` first.
+
+`TestMemoryLimitedCgroupIntegration` then parks 256 MiB on `/swap.img` from a
+cgroup with a memory limit, which the status must list, and
+`TestMemoryDrainIntegration` runs twice on `/swap.img`: once with 768 MiB
+parked on it, and once with 320 MiB and the test's reads from the disk capped
+at 2 MiB a second, where the drain has to take more than 90 seconds. The drain,
+limit, resize and partition tests run in a cgroup of their own,
+`/sys/fs/cgroup/linuxio-drain-test`, which they remove; the read cap goes on
+the whole disk under the swap file (`io.max` takes no partition).
+
+Last come the reboots (the script's `reboot`, orderly):
+`TestSwapFilesRebootIntegration` in the phases `create`, `resized` and
+`removed`, and `TestSwapModesRebootIntegration` in `zram`, `zswap` and `disk`
+(`LINUXIO_MEMORY_REBOOT_PHASE`), with a reboot between two phases.
+
+At the start the suite removes what a cut run left (`memory_leftovers`): the
+tests' files and their fstab lines, LinuxIO's own swap file and `vdb` swapping.
+
+The whole target takes about nine minutes on Ubuntu and seven on Fedora. These
+changes stay in the VM until `make vm-reset` reverts its disks.
+
+#### Relay
+
+`vm-test-relay-root` builds the `bridge/cmd` test binary on the host and runs
+the bridge-to-job-host relay tests (`jobs_relay_test.go`) as root in the VM.
+The tests serve a host in-process and the relay dials it without starting its
+socket unit, which as root would call systemd, so they also run as the invoking
+user; as root the in-process host is the root host.
 
 ## Overrides
 
@@ -1028,10 +1237,14 @@ an intentional user-local tool directory.
 | `DEADCODE_VERSION` | the pin in `packaging/build/pins.env` | deadcode version installed by Make. |
 | `GOVULNCHECK` | `$(GO_TOOLS_DIR)/bin/govulncheck` | govulncheck executable. |
 | `GOVULNCHECK_VERSION` | the pin in `packaging/build/pins.env` | govulncheck version installed by Make. |
+| `ACTIONLINT` | `$(GO_TOOLS_DIR)/bin/actionlint` | actionlint executable, which `check-actions` runs. |
+| `ACTIONLINT_VERSION` | the pin in `packaging/build/pins.env` | actionlint version installed by Make. |
+| `SUDO` | `sudo` | The command `setup-system` and `localinstall` run the package manager through. |
 | `GOLANGCI_LINT_OPTS` | `--modules-download-mode=mod` | Additional golangci-lint options. |
 
-Go is not installed by Make: any Go 1.21 or newer on PATH works (linux-toolbox
-installs it to `/usr/local/go`), and `GOTOOLCHAIN` makes Go download the exact
+Go is not installed by `make setup`: any Go 1.21 or newer on PATH works
+(`make setup-system` installs the distribution's when there is none, and
+linux-toolbox installs the current one to `/usr/local/go`), and `GOTOOLCHAIN` makes Go download the exact
 version `go.mod` pins. `SKIP_ENSURE_GO=1` is accepted for compatibility.
 `CODEQL_ACTION_GO_BINARY` is honored automatically when present.
 
@@ -1064,59 +1277,6 @@ version `go.mod` pins. `SKIP_ENSURE_GO=1` is accepted for compatibility.
 | `VITE_DEV_PORT` | `3000` | Vite development server port (`1`–`65535`). |
 | `DEV_LOG_LINES` | `25` | Number of LinuxIO log lines shown by `make dev`. |
 | `VSCODE_EXTENSIONS_DIR` | `~/.vscode-server/extensions` if present, else `~/.vscode/extensions` | Where `make dev-status-install` and `make dev-status-uninstall` manage the status bar extension symlink. |
-
-`make dev` starts only the Vite development server and tails LinuxIO logs. The
-backend still runs through systemd. `make dev-stop` stops Vite from any
-terminal, and every running `make dev` exits once Vite is gone; interrupting
-`make dev` stops Vite only when that run started it.
-
-### VS Code integration
-
-`.vscode/tasks.json` defines `make dev` and `make dev-stop` as tasks. `make dev`
-runs in its own terminal that is never revealed automatically (`reveal:
-"never"`), so the log tail stays available without taking over the panel, and
-that closes when `make dev` exits, for example after `make dev-stop`.
-
-`.vscode/dev-status/` is an optional workspace extension that adds a status bar
-dot: green while the Vite pid in `frontend/.vite-dev.pid` is alive, grey
-otherwise. Hovering it shows links to start or stop the dev server (by running
-the two tasks) and to show the `make dev` terminal. It only activates in a
-checkout that has `scripts/dev.sh`. Install it once on the machine that runs the
-VS Code server, then run `Developer: Reload Window`:
-
-```sh
-make dev-status-install     # symlink the extension into the extensions directory
-make dev-status-uninstall   # remove the symlink
-```
-
-Both targets only touch the `linuxio.linuxio-dev-status-*` symlink, so the
-extension always runs from the checkout. Install is safe to repeat. The target
-directory is `VSCODE_EXTENSIONS_DIR`, which defaults to
-`~/.vscode-server/extensions` when it exists and `~/.vscode/extensions` otherwise.
-
-The extension also ships the key bindings, because VS Code has no
-workspace-level `keybindings.json` and a repo cannot carry bindings any other
-way. They apply only while the extension is active in a LinuxIO checkout (the
-`linuxioDevStatus.active` context), so installing it is all a contributor does;
-a binding of the same key in the user's own `keybindings.json` wins over them.
-
-| Key | Command | Does |
-| --- | --- | --- |
-| `Ctrl+Shift+1` | `linuxioDevStatus.start` | Runs the `make dev` task. |
-| `Ctrl+Shift+2` | `linuxioDevStatus.stop` | Runs the `make dev-stop` task. |
-| `Ctrl+Shift+3` | `linuxioDevStatus.reinstall` | Asks for the sudo password in a masked prompt, then runs `make localinstall` in a visible terminal. |
-
-`make localinstall` calls `sudo` from the Makefile, and `sudo` caches credentials
-per terminal, so priming it first would not help. The reinstall command instead
-runs `make localinstall SUDO='sudo -A'` (`SUDO` defaults to `sudo` in
-`mk/install.mk`) with `SUDO_ASKPASS` pointing at
-`.vscode/dev-status/askpass.sh`, which prints `$LINUXIO_SUDO_PASSWORD`. That
-variable is set only in the task's environment: the password is never written
-to disk, put on a command line or shown in the terminal, but the build tools
-that `make` starts inherit it. A wrong password fails the task, and you press
-`Ctrl+Shift+3` again. Changing a binding or command needs the extension's
-`version` bumped in `package.json`, then `make dev-status-install` and a window
-reload, because the symlink name carries the version.
 
 ### Target-specific inputs
 
@@ -1233,8 +1393,9 @@ colour, as every dashboard card's does.
 `make help --full` is not possible, because Make parses dashed words itself.
 The full index groups the supported targets as follows:
 
-- setup: `setup`, `setup-frontend`, `ensure-node`, `ensure-go`,
+- setup: `setup-system`, `setup`, `setup-frontend`, `ensure-node`, `ensure-go`,
   `ensure-golint`, `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
+  `ensure-actionlint`,
   `update-deps`, `update-go-deps`, `update-build-pins`, `update-agent-pins`,
   `record-subagent-trace`
 - frontend checks: `lint`, `lint-only`, `format-frontend` (Oxfmt alone, for

@@ -1,8 +1,11 @@
-# Toolchain provisioning: Node through nvm, and the Go tool installers. Go
-# itself comes from PATH (install it with linux-toolbox or from go.dev); the
-# exact version go.mod pins is fetched by Go's own toolchain switching. Node
-# and the Go tools are the versions packaging/build/pins.env names, which
-# update-build-pins moves with the release images and the action commits.
+# Toolchain provisioning: the distribution's packages through setup-system
+# (the only target here that uses sudo), Node through nvm, and the Go tool
+# installers. Go itself comes from PATH (setup-system installs the
+# distribution's when there is none; linux-toolbox or go.dev give the current
+# one); the exact version go.mod pins is fetched by Go's own toolchain
+# switching. Node and the Go tools are the versions packaging/build/pins.env
+# names, which update-build-pins moves with the release images and the action
+# commits.
 
 go_tools_dir := $(if $(GO_TOOLS_DIR),$(GO_TOOLS_DIR),$(HOME)/.go)
 GO_TOOLS_DIR ?= $(go_tools_dir)
@@ -28,6 +31,10 @@ GOVULNCHECK_MODULE    := golang.org/x/vuln/cmd/govulncheck
 GOVULNCHECK_VERSION  ?= $(call build_pin,GOVULNCHECK_VERSION)
 govulncheck := $(if $(GOVULNCHECK),$(GOVULNCHECK),$(go_tools_dir)/bin/govulncheck)
 GOVULNCHECK ?= $(govulncheck)
+ACTIONLINT_MODULE     := github.com/rhysd/actionlint/cmd/actionlint
+ACTIONLINT_VERSION   ?= $(call build_pin,ACTIONLINT_VERSION)
+actionlint := $(if $(ACTIONLINT),$(ACTIONLINT),$(go_tools_dir)/bin/actionlint)
+ACTIONLINT ?= $(actionlint)
 GO_BUILD_PREREQ := ensure-go
 ifeq ($(SKIP_ENSURE_GO),1)
 GO_BUILD_PREREQ :=
@@ -45,7 +52,7 @@ ensure-node: ## Install the pinned Node @NODE@ through nvm, leaving its default 
 
 ensure-go: ## Check that Go is on PATH and resolve go.mod's Go @GO@ (fetched by Go itself)
 	@command -v "$(GO_BIN)" >/dev/null 2>&1 || { \
-	  $(PRINTC) "$(COLOR_RED)Go is not installed. Install it with linux-toolbox or from https://go.dev/dl/$(COLOR_RESET)"; exit 1; }
+	  $(PRINTC) "$(COLOR_RED)Go is not installed. Run make setup-system, or install it with linux-toolbox or from https://go.dev/dl/$(COLOR_RESET)"; exit 1; }
 	@version="$$($(GO_CMD_ENV) "$(GO_BIN)" env GOVERSION)" && \
 	  $(PRINTC) "$(COLOR_GREEN)✅ Go $$version ready ($(GO_BIN))$(COLOR_RESET)"
 
@@ -61,10 +68,19 @@ ensure-modernize: ensure-go ## Install modernize (built with local Go @GO@)
 ensure-govulncheck: ensure-go ## Install govulncheck (built with local Go @GO@)
 	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" govulncheck "$(govulncheck)" "$(GOVULNCHECK_MODULE)" "$(GOVULNCHECK_VERSION)" $(go_tool_args)
 
-# Everything a fresh checkout needs for make test and make build. Playwright
-# Chromium (setup-frontend-browser) is a large download only browser tests use,
-# and the C build packages are checked by check-c-build-deps, not installed.
-setup: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck setup-frontend ## Install Node, the Go tools and frontend dependencies
+ensure-actionlint: ensure-go ## Install actionlint (built with local Go @GO@)
+	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" actionlint "$(actionlint)" "$(ACTIONLINT_MODULE)" "$(ACTIONLINT_VERSION)" $(go_tool_args)
+
+# The distribution's packages, the one step that needs root: the C toolchain
+# and libraries, git, curl, ripgrep, jq, the package tools and the optional
+# check tools. SUDO (mk/install.mk) is the command it runs apt or dnf through.
+setup-system: ## Install the distribution packages development needs, with apt or dnf through sudo
+	@SUDO="$(SUDO)" "$(scripts_dir)/setup-system.sh"
+
+# Everything a fresh checkout needs for make test and make build that needs no
+# root. Playwright Chromium (setup-frontend-browser) is a large download only
+# browser tests use, and the distribution's packages are setup-system's.
+setup: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck ensure-actionlint setup-frontend ## Install Node, the Go tools and frontend dependencies
 	@$(PRINTC) "$(COLOR_GREEN)✅ Development toolchain ready!$(COLOR_RESET)"
 
 # Needs only curl, jq and git: no sudo, no docker. Go modules and npm packages

@@ -629,7 +629,7 @@ again were checked by hand on Debian 13 and Fedora 44.
 `make localinstall` builds this checkout and installs it as a package, and
 the test VMs assemble the package inside the VM, install it, and update it
 from a signed repository of their own
-([Development](./development/development.md#initial-setup),
+([Development](./development/development.md#development-install),
 [Test VM](./development/development.md#test-vm)). The indexer's smoke test installs and
 removes a package under a real systemd ([Indexer](./indexer.md)).
 
