@@ -67,12 +67,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Node and the Go check tools at the versions packaging/build/pins.env pins.
+      # Node at the version packaging/build/pins.env pins.
       - name: Read the build pins
-        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_ENV"
+        id: pins
+        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: ${{ steps.pins.outputs.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: make lint-ci
@@ -83,12 +84,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Node and the Go check tools at the versions packaging/build/pins.env pins.
+      # Node at the version packaging/build/pins.env pins.
       - name: Read the build pins
-        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_ENV"
+        id: pins
+        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: ${{ steps.pins.outputs.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: make tsc-ci
@@ -100,12 +102,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Node and the Go check tools at the versions packaging/build/pins.env pins.
+      # Node at the version packaging/build/pins.env pins.
       - name: Read the build pins
-        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_ENV"
+        id: pins
+        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: ${{ steps.pins.outputs.NODE_VERSION }}
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies and run frontend tests
