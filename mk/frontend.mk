@@ -24,6 +24,9 @@ update-deps: ensure-node ## Choose frontend upgrades, then install, audit and fi
 	@echo "📦 Select frontend dependency upgrades"
 	@"$(scripts_dir)/update-deps.sh" "$(frontend_dir)"
 
+audit-fix-frontend: ensure-node setup-frontend ## Apply npm audit fixes to the frontend lockfile, with no upgrade picker
+	@cd "$(frontend_dir)" && npm audit fix --no-fund
+
 # CI installs are immutable and linting is read-only. Keep `setup-frontend`/`lint` as
 # the developer workflow: those targets intentionally use npm install and
 # auto-fixing lint tools so local changes can be repaired in place.

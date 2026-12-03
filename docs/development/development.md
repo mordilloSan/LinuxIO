@@ -1377,6 +1377,11 @@ any remaining vulnerabilities. A clean audit skips fixes. Audit fixes
 can also update dependencies outside the selection. Selecting nothing skips
 installation and audit fixes; Go dependencies are not updated by this target.
 
+`make audit-fix-frontend` runs `npm audit fix` alone, with no picker, for a
+security alert on a transitive package whose fix the existing version ranges
+already allow. Without `--force` it never moves a package to a new major
+version, and it prints no commit message.
+
 After a successful update the target prints a suggested Conventional Commits
 message built from the `package.json` changes: `chore(deps): update dependency
 <name> to v<version>` for one package, or a `chore(deps): update N frontend
@@ -1450,7 +1455,7 @@ The full index groups the supported targets as follows:
 - setup: `setup-system`, `setup`, `setup-vm`, `setup-frontend`, `ensure-node`, `ensure-go`,
   `ensure-golint`, `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
   `ensure-actionlint`,
-  `update-deps`, `update-go-deps`, `update-build-pins`, `update-agent-pins`,
+  `update-deps`, `audit-fix-frontend`, `update-go-deps`, `update-build-pins`, `update-agent-pins`,
   `record-subagent-trace`
 - frontend checks: `lint`, `lint-only`, `format-frontend` (Oxfmt alone, for
   when Oxlint fails on files you are not changing), `tsc`, `tsc-only`, `test-frontend`,
