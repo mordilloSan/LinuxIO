@@ -27,7 +27,7 @@ const vendorGeneratorConfig = "/usr/lib/systemd/zram-generator.conf"
 // Beside a swap file, a switch to zram removes the file and restarts zram
 // at the planned size, and a switch to disk makes LinuxIO's file and stops
 // zram. Cleanup puts the default back. The rig runs it on such a host twice,
-// without and then with a swap file: `make vm-test-memory-integration
+// without and then with a swap file: `make test-vm-memory
 // DISTRO=fedora`.
 func TestMemoryDefaultZramIntegration(t *testing.T) {
 	needRoot(t)

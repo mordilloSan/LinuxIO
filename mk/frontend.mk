@@ -8,7 +8,7 @@ frontend_placeholder_files := \
 	$(backend_frontend_dir)/assets/index-mock.js
 
 ##@ Toolchain setup|green
-setup-frontend: $(frontend_install_stamp) ## Install frontend dependencies (npm i)
+setup-frontend: $(frontend_install_stamp) # Install frontend dependencies (npm i)
 	@:
 
 $(frontend_install_stamp): $(frontend_dir)/package.json $(frontend_dir)/package-lock.json
@@ -30,7 +30,7 @@ audit-fix-frontend: ensure-node setup-frontend ## Apply npm audit fixes to the f
 # CI installs are immutable and linting is read-only. Keep `setup-frontend`/`lint` as
 # the developer workflow: those targets intentionally use npm install and
 # auto-fixing lint tools so local changes can be repaired in place.
-ci-frontend-deps: ## Install frontend dependencies from the lockfile (npm ci)
+ci-frontend-deps: # Install frontend dependencies from the lockfile (npm ci)
 	@command -v npm >/dev/null 2>&1 || { echo "❌ npm is required (use actions/setup-node in CI)." >&2; exit 1; }
 	@echo "📦 Installing frontend dependencies from the lockfile..."
 	@cd "$(frontend_dir)" && npm ci --no-audit --no-fund
@@ -39,7 +39,7 @@ ci-frontend-deps: ## Install frontend dependencies from the lockfile (npm ci)
 lint: ensure-node setup-frontend ## Run OXLint + Oxfmt (frontend)
 	@$(MAKE) --no-print-directory lint-only
 
-lint-only: ## Run frontend lint without setup prerequisites
+lint-only: # Run frontend lint without setup prerequisites
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🔎 Running Oxlint + Oxfmt (auto-fix)...$(COLOR_RESET)"
 	@"$(scripts_dir)/lint-frontend.sh" fix "$(frontend_dir)"
@@ -47,30 +47,28 @@ lint-only: ## Run frontend lint without setup prerequisites
 format-frontend: ensure-node setup-frontend ## Run Oxfmt alone (frontend), even while Oxlint fails
 	@"$(scripts_dir)/lint-frontend.sh" format "$(frontend_dir)"
 
-lint-ci: ci-frontend-deps ## Install locked frontend deps and run read-only lint
-	@$(MAKE) --no-print-directory lint-ci-only
-
-lint-ci-only:
+lint-ci: ci-frontend-deps # Install locked frontend deps and run read-only lint
 	@"$(scripts_dir)/lint-frontend.sh" check "$(frontend_dir)"
 
 tsc: ensure-node setup-frontend ## Type-check with TypeScript (frontend)
 	@$(MAKE) --no-print-directory tsc-only
 
-tsc-only: ## Run TypeScript checks without setup prerequisites
+tsc-only: # Run TypeScript checks without setup prerequisites
 	@$(PRINTC) "$(COLOR_CYAN)🔎 Running TypeScript type checks...$(COLOR_RESET)"
 	@cd "$(frontend_dir)" && ./node_modules/.bin/tsc && $(PRINTC) "$(COLOR_GREEN)✅ TypeScript checks passed!$(COLOR_RESET)"
 
-tsc-ci: ci-frontend-deps ## Install locked frontend deps and run TypeScript checks
+tsc-ci: ci-frontend-deps # Install locked frontend deps and run TypeScript checks
 	@$(MAKE) --no-print-directory tsc-only
 
+##@ Tests|green
 test-frontend: ensure-node setup-frontend ## Run frontend unit tests only
 	@$(MAKE) --no-print-directory test-frontend-only
 
-test-frontend-only: ## Run frontend unit tests without setup prerequisites
+test-frontend-only: # Run frontend unit tests without setup prerequisites
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running frontend unit tests...$(COLOR_RESET)"
 	@"$(scripts_dir)/test-frontend.sh" "$(frontend_dir)" "$(setsid_cmd)"
 
-test-frontend-ci: ci-frontend-deps ## Install locked frontend deps and run frontend tests
+test-frontend-ci: ci-frontend-deps # Install locked frontend deps and run frontend tests
 	@$(MAKE) --no-print-directory test-frontend-only
 
 setup-frontend-browser: ensure-node setup-frontend ## Install Playwright Chromium
@@ -125,6 +123,7 @@ update-frontend-screenshots: ensure-node setup-frontend ## Rewrite the browser s
 	@cd "$(frontend_dir)" && ./node_modules/.bin/playwright test --config config/playwright.config.ts --update-snapshots=all src/test/browser/styling-gallery.spec.ts src/test/browser/dialog-styling.spec.ts
 	@echo "✅ Screenshot baselines updated!"
 
+##@ Quality checks|green
 bundle-metrics: ## Report frontend bundle sizes after a Vite build (informational)
 	@echo ""
 	@echo "📊 Reporting frontend bundle metrics..."
@@ -136,14 +135,14 @@ analyze: ensure-node setup-frontend ## Build frontend with bundle analysis enabl
 	@cd "$(frontend_dir)" && npm run analyze && echo "✅ Frontend analysis built successfully!"
 
 ##@ Development|yellow
-dev-prep: $(frontend_placeholder_files) ## Create placeholder frontend assets for dev server
+dev-prep: $(frontend_placeholder_files) # Create placeholder frontend assets for dev server
 
 $(frontend_placeholder_files):
 	@mkdir -p "$(@D)"
 	@touch "$@"
 
 ##@ Build|yellow
-build-vite: ## Build frontend static assets (Vite)
+build-vite: # Build frontend static assets (Vite)
 	@echo ""
 	@echo "🏗️  Building frontend..."
 	@cd "$(frontend_dir)" && npm run build && echo "✅ Frontend built successfully!"

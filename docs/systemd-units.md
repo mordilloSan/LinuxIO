@@ -125,7 +125,7 @@ interval choice. They need `dbus-daemon` on the machine.
 Run them with `make test-go GO_TEST_PKGS=./common/systemd/...`, or with the
 rest of the backend through `make check-backend-quiet`. A real systemd is
 reached only through the callers' root suites in the test VM, such as
-`make vm-test-memory-integration`.
+`make test-vm-memory`.
 
 ## Known limits
 

@@ -24,9 +24,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Node and the Go check tools at the versions packaging/build/pins.env pins.
-      - name: Read the build pins
-        run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
@@ -37,27 +34,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpam0g-dev
-      # For embedded files in go
-      - name: Create Frontend Files
+      # What a person runs: the Go formatters, go mod tidy, modernize,
+      # govulncheck and golangci-lint, with the tools at the versions
+      # packaging/build/pins.env pins. They rewrite what they can fix, so a
+      # changed tree means make golint was not run before the push.
+      - run: make golint
+      - name: Fail when make golint rewrote a file
         run: |
-          make dev-prep
-      - name: Run modernize
-        working-directory: backend
-        run: |
-          go run "golang.org/x/tools/go/analysis/passes/modernize/cmd/modernize@${MODERNIZE_VERSION}" -fix ./...
-          if [ -n "$(git status --porcelain -- .)" ]; then
-            echo " Go modernize produced changes. Run 'make golint' locally."
-            git diff -- .
+          if ! git diff --exit-code; then
+            echo "make golint changed files. Run 'make golint' locally and commit the result."
             exit 1
           fi
-      - name: Run govulncheck
-        working-directory: backend
-        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./...
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: ${{ env.GOLANGCI_LINT_VERSION }}
-          working-directory: backend
-          install-mode: goinstall
 
   format-backend:
     runs-on: ubuntu-latest
@@ -167,3 +154,41 @@ jobs:
         run: |
           make dev-prep
       - run: make test-backend SKIP_ENSURE_GO=1
+
+  # The checks of make test that no job above runs.
+  repo-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # make builds actionlint with Go, and the notices fixtures run go.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+      - name: Install the check tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ripgrep shellcheck
+      - run: make check-docs check-make-vars check-actions check-systemd test-packaging-scripts
+
+  # The tests that need root or Docker and no test VM: a runner has both.
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+      # Real Compose replacements, which pull alpine images from Docker Hub.
+      - run: make test-docker-update-integration
+      # The file browser tests that hand entries to other users, through sudo.
+      - run: make test-filebrowser-root

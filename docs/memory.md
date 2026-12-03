@@ -1631,7 +1631,7 @@ a row with Resize and Remove.
   `make test-frontend-browser-quiet PLAYWRIGHT_ARGS=src/test/browser/memory-overflow.spec.ts`.
 - The root tests change `/etc`, swap and zram on the machine they run on, and
   put it back only through their own cleanup, so they are for the disposable
-  test VM only. `make vm-test-memory-integration` runs them
+  test VM only. `make test-vm-memory` runs them
   ([Test VM](./development/development.md#test-vm) has what the suite sets up and in
   which order; `suite_memory` in `packaging/vm/linuxio-vm.sh`). They drive
   the routes' own functions (`CreateSwapFile`, `ResizeSwapFile`,
@@ -1808,7 +1808,7 @@ a row with Resize and Remove.
   `swapfile_t`, and a snapshot of `/var` succeeded while it swapped; a
   snapshot of `/` was refused with `Text file busy` while `/swap.img`
   swapped there and succeeded after the move; the drains matched Ubuntu's.
-  `make vm-test-btrfs-integration` runs `SwapfileLayout` and
+  `make test-vm-btrfs` runs `SwapfileLayout` and
   `CreateSubvolumeAt` on loop devices.
 - `frontend/src/test/vm/swap-files.spec.ts` drives the real dialog against
   the real bridge in the Ubuntu test VM: it creates LinuxIO's swap file at

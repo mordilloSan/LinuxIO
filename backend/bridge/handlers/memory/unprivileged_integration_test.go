@@ -24,7 +24,7 @@ import (
 // LINUXIO_MEMORY_TUNED_PROFILE names, and the zram provider
 // LINUXIO_MEMORY_ZRAM_PROVIDER names must be found, zram-tools' zramswap
 // through the /usr/sbin fallback. The rig runs it in the test VM:
-// `make vm-test-memory-integration`.
+// `make test-vm-memory`.
 func TestMemoryStatusWithoutRootIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_MEMORY_STATUS_WITHOUT_ROOT") != "1" {
 		t.Skip("set LINUXIO_RUN_MEMORY_STATUS_WITHOUT_ROOT=1 and run as a user without sudo in the test VM")

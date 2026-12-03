@@ -147,6 +147,6 @@ Dispatcher tests should cover:
 - forbidden starts do not create Tasks
 - forbidden starts are typed errors
 
-A file browser test that needs root, such as one that acts for another user, skips itself otherwise and has a name that ends in `AsRoot`: the root suite (`make vm-test-filebrowser-root`, `FILEBROWSER_ROOT_RUN` in `mk/quality.mk`) runs tests by that name, so one named otherwise never runs as root.
+A file browser test that needs root, such as one that acts for another user, skips itself otherwise and has a name that ends in `AsRoot`: the root suite (`make test-vm-filebrowser`, `FILEBROWSER_ROOT_RUN` in `mk/quality.mk`) runs tests by that name, so one named otherwise never runs as root.
 
 See [API Contract](./api-contract.md) for route declaration and registration details.

@@ -105,7 +105,8 @@ they are held. The `main` ruleset requires `format-backend`, `lint-backend`,
 GitHub refuses the merge from any client; `gh release-flow merge` also
 refuses while any other check is red or running: `repo-checks` (the docs,
 workflow, Make variable, systemd unit and packaging script checks of
-`make test`) is one of those until it is added to the ruleset. The Codacy scan
+`make test`) and `host-tests` (the Docker update and root file browser
+tests) are among those until they are added to the ruleset. The Codacy scan
 is not required: its job passes whenever the scan ran, whatever it found.
 
 The release run's jobs, in order; each needs the ones before it, so a

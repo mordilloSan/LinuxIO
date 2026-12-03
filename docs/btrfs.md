@@ -2451,7 +2451,7 @@ tests run against a fake kernel that has missed real ones. Work on degraded
 mounts, resync, replace or split brain therefore starts from what the kernel,
 `btrfs-progs`, mdadm and systemd do, gets an independent review, and adds a
 case to `make test-btrfs-integration`. Only that target, or
-`make vm-test-btrfs-integration` in the test VM, counts as kernel-level
+`make test-vm-btrfs` in the test VM, counts as kernel-level
 verification.
 
 ### Losing and returning disks
@@ -2463,7 +2463,7 @@ every data chunk, and a power loss cuts the resync past half its scrub; the
 next run reads less than nine tenths of a full scrub, still corrects stale
 copies, and the returned disk alone then holds every file and scrubs clean.
 
-`make vm-test-btrfs-integration` runs the automatic rebuild of
+`make test-vm-btrfs` runs the automatic rebuild of
 [Missing disks](#missing-disks) on the test VM's kernel
 (`TestBtrfsAutoRebuildIntegration`; it skips on a host, since it pulls the
 VM's virtio disks off the PCI bus): a rebuild onto the returned disk with the

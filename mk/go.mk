@@ -57,7 +57,7 @@ build-nocheck: generate build-vite build-binaries ## Full build without running 
 
 fastbuild: generate build-binaries ## Quick binary build (skip tests and frontend)
 
-build-backend: $(GO_BUILD_PREREQ) ## Build Go backend binary
+build-backend: $(GO_BUILD_PREREQ) # Build Go backend binary
 	@echo ""
 	@echo "🏗️  Building backend..."
 	@mkdir -p "$(bin_dir)"
@@ -91,31 +91,31 @@ build-bridge: go_binary_ldflags := $(go_version_ldflags)
 # os/user finds SSSD and LDAP users only through cgo. Without the pin a host
 # with no C compiler would quietly build a bridge that sees /etc/passwd alone.
 build-bridge: go_binary_extra_env := CGO_ENABLED=1
-build-bridge: ## Build Go bridge binary
+build-bridge: # Build Go bridge binary
 
 build-cli: go_binary_label := CLI
 build-cli: go_binary_package := ./cli
 build-cli: go_binary_output := $(cli_binary)
 build-cli: go_binary_ldflags := $(go_version_ldflags)
-build-cli: ## Build the CLI tool
+build-cli: # Build the CLI tool
 
 build-docker-update: go_binary_label := Docker update worker
 build-docker-update: go_binary_package := ./docker-update
 build-docker-update: go_binary_output := $(docker_update_binary)
 build-docker-update: go_binary_ldflags := $(go_version_ldflags)
-build-docker-update: ## Build the scheduled Docker update worker
+build-docker-update: # Build the scheduled Docker update worker
 
 build-worker: go_binary_label := worker
 build-worker: go_binary_package := ./worker
 build-worker: go_binary_output := $(worker_binary)
 build-worker: go_binary_ldflags := $(go_version_ldflags)
-build-worker: ## Build the worker that systemd starts for timer jobs and hooks
+build-worker: # Build the worker that systemd starts for timer jobs and hooks
 
 build-claude-relay: go_binary_label := Claude Code pane relay
 build-claude-relay: go_binary_package := ./claude-relay
 build-claude-relay: go_binary_output := $(claude_relay_binary)
 build-claude-relay: go_binary_ldflags := $(go_version_ldflags)
-build-claude-relay: ## Build the relay that carries Claude Code plugin panes to the Assistant
+build-claude-relay: # Build the relay that carries Claude Code plugin panes to the Assistant
 
 build-indexer: go_binary_label := filesystem indexer
 build-indexer: go_binary_package := ./indexer
@@ -127,7 +127,7 @@ build-indexer: go_binary_extra_env := CGO_ENABLED=1
 # is built without the feature.
 indexer_go_tags := sqlite_fts5 sqlite_omit_load_extension
 build-indexer: go_binary_tags := $(indexer_go_tags)
-build-indexer: ## Build the filesystem indexer
+build-indexer: # Build the filesystem indexer
 
 build-monitoring: go_binary_label := monitoring daemon
 build-monitoring: go_binary_package := ./monitoring
@@ -139,7 +139,7 @@ build-monitoring: go_binary_extra_env := CGO_ENABLED=1
 # Deferred expansion keeps `go env` out of every unrelated make invocation.
 nvml_go_tags = $(if $(filter amd64,$(if $(GOARCH),$(GOARCH),$(GOARCH_HOST))),glibc,)
 build-monitoring: go_binary_tags = $(nvml_go_tags)
-build-monitoring: ## Build the monitoring daemon
+build-monitoring: # Build the monitoring daemon
 
 $(go_binary_targets): $(GO_BUILD_PREREQ)
 
@@ -178,7 +178,7 @@ build-leak-profile: ## Build DEBUG webserver+bridge with localhost pprof + gorou
 # Every Go binary, sequenced once: bridge first, then the webserver with the
 # bridge hash embedded. Honours SKIP_ENSURE_GO=1 (CI); build-binaries adds the
 # C auth helper.
-build-go-binaries: $(GO_BUILD_PREREQ) ## Build every Go binary (no C auth helper)
+build-go-binaries: $(GO_BUILD_PREREQ) # Build every Go binary (no C auth helper)
 	@$(MAKE) --no-print-directory build-bridge
 	@echo ""
 	@echo "🔑 Capturing bridge hash for backend build..."
@@ -187,19 +187,19 @@ build-go-binaries: $(GO_BUILD_PREREQ) ## Build every Go binary (no C auth helper
 	$(MAKE) --no-print-directory build-backend BRIDGE_SHA256=$$BRIDGE_HASH SKIP_ENSURE_GO=1
 	@$(MAKE) --no-print-directory build-cli build-docker-update build-indexer build-monitoring build-worker build-claude-relay SKIP_ENSURE_GO=1
 
-build-binaries: check-c-build-deps build-go-binaries build-auth ## Build every shipped binary into @BIN@, and the notices of what they hold
+build-binaries: check-c-build-deps build-go-binaries build-auth # Build every shipped binary into @BIN@, and the notices of what they hold
 	@$(MAKE) --no-print-directory third-party-notices SKIP_ENSURE_GO=1
 
 # The notices the packages install, written from the programs in @BIN@ and the
 # frontend the webserver embeds (docs/packaging.md, "Third-party notices").
 # linuxio-auth is C and links only the host's libraries.
-third-party-notices: $(GO_BUILD_PREREQ) ## Write @BIN@/THIRD_PARTY_NOTICES.md from the built programs and the frontend bundle
+third-party-notices: $(GO_BUILD_PREREQ) # Write @BIN@/THIRD_PARTY_NOTICES.md from the built programs and the frontend bundle
 	@cd "$(backend_dir)" && $(GO_CMD_ENV) "$(packaging_scripts_dir)/third-party-notices.sh" \
 		--build-dir "$(bin_dir)" --frontend-dir "$(backend_frontend_dir)" --go "$(GO_BIN)" \
 		$(filter-out linuxio-auth,$(shipped_binaries))
 	@echo "✅ Third-party notices written: $(bin_dir)/THIRD_PARTY_NOTICES.md"
 
-print-binaries: ## Print the shipped-binary names, one per line
+print-binaries: # Print the shipped-binary names, one per line
 	@printf '%s\n' $(shipped_binaries)
 
 print-bin-dir:

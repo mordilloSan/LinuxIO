@@ -28,7 +28,7 @@ import (
 // The disks are sparse and far bigger than the data: every interrupted
 // balance leaves chunks half filled, and on 4 GiB disks the later balances
 // sometimes found no unallocated room (ENOSPC).
-// Run it with `make vm-test-btrfs-integration`.
+// Run it with `make test-vm-btrfs`.
 func TestBtrfsResumeIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_BTRFS_INTEGRATION") != "1" {
 		t.Skip("set LINUXIO_RUN_BTRFS_INTEGRATION=1 and run as root")

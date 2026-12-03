@@ -401,7 +401,7 @@ make vm-create VM=2         # one more VM
 make vm-install             # make build-nocheck, then package this build in the VMs and install it
 make vm-ssh CMD='systemctl is-active linuxio.target'
 make test-vm-browser-rerun  # the Playwright specs in frontend/src/test/vm, on the VMs as they are
-make vm-test-btrfs-integration
+make test-vm-btrfs
 make vm-stop                # shut the VMs down; what is installed stays
 make vm-reset               # revert every disk to "clean" and stop the VMs
 make vm-update              # upgrade the packages in "clean" and take the snapshot again
@@ -563,13 +563,13 @@ shared lock can go once no checkout with the old lock is left.
 ### How a run picks its VMs
 
 A test target given no `VM` (`test-vm-backend`, `test-vm-browser` and the
-`vm-test-*` suites) picks its VMs. It first tries the lock of each of VMs 1 to
+`test-vm-<suite>` targets) picks its VMs. It first tries the lock of each of VMs 1 to
 9, so it sees every VM of its release other targets hold, then takes, in order,
 the free ones that exist and are off and hold no installed build, then those
 that hold one (`install` leaves `installed` in the VM's state folder; a revert,
 a create and a destroy remove it), then numbers that do not exist yet, which it
 creates (a first boot takes a few minutes), until it has what it wants: one for
-a `vm-test-*` suite, and for the others as many as the host's threads allow,
+a `test-vm-<suite>` run, and for the others as many as the host's threads allow,
 two for each VM, less the test VMs that run or that other targets hold
 (`test-vm-backend` no more than it has suites), or `VMS`.
 
@@ -592,7 +592,7 @@ fails, naming the busy VMs and what the memory check found. A first line that
 takes a VM holding a build says so (`VM 1 held an installed build, which the
 revert removes`).
 
-A picked VM's state is unknown, so a `vm-test-*` suite reverts it to `clean`
+A picked VM's state is unknown, so a `test-vm-<suite>` run reverts it to `clean`
 first (and creates it when it is missing), as the full runs do. With `VM=N` a
 suite runs on that VM as it is, and is refused when another target holds it;
 `VM` with a list is for the targets that act on several. `make vm-create VM=4`
@@ -632,7 +632,7 @@ release-update spec boots the first one again (not with `VM_KEEP=1`).
   created, counts as 4 GiB to come even when its target only stops or
   reverts it, so a run beside `vm-reset` may take fewer VMs than the host
   holds. Only a run that plans its own number is
-  held to the threads: one given `VMS` or `VM`, and a `vm-test-*` suite's one
+  held to the threads: one given `VMS` or `VM`, and a `test-vm-<suite>` run's one
   VM, start whatever else runs, with the memory checked.
 - Picking counts the VMs of its own release only: a VM of another release
   or distribution that another target holds and has not started yet is not
@@ -746,7 +746,7 @@ the profile's list with the assembling tools.
 
 Every target that needs the VM starts it if it is stopped and shuts it down
 when it ends, passed or failed (`vm-install`, `vm-ssh`, the `test-vm-*` and the
-`vm-test-*` ones), so no VM runs unused.
+`test-vm-<suite>` ones), so no VM runs unused.
 
 What was installed and the journal stay on its disks only until a target
 reverts it: a stopped VM may be reverted by any test target that picks it (one
@@ -780,7 +780,7 @@ create the socket at all (`docs/process-systemd-architecture.md`, "SELinux").
 `VM_RELEASE=noble` on a `vm-*` target selects a second VM on Ubuntu 24.04
 (kernel 6.8): the domain `linuxio-e2e-noble`, its `linuxio-e2e-noble-*`
 volumes and `~/.cache/linuxio-vm-noble`, beside the first one. It is there for
-`make vm-test-btrfs-integration VM_RELEASE=noble`, the root btrfs tests on a
+`make test-vm-btrfs VM_RELEASE=noble`, the root btrfs tests on a
 kernel before 6.19, where a signal does not abort a scrub or a replace. The
 test program is built without cgo, so it runs on the older glibc. The browser
 specs run there too (`make vm-install VM_RELEASE=noble`, then
@@ -1032,15 +1032,19 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
 
 ### Root suites
 
-The `vm-test-*` targets are the root suites. Each builds its test binaries on
+The `test-vm-<suite>` targets are the root suites, one for each suite:
+`test-vm-memory`, `test-vm-btrfs`, `test-vm-indexer`, `test-vm-docker`,
+`test-vm-packagekit`, `test-vm-relay`, `test-vm-userconfig`,
+`test-vm-filebrowser` and `test-vm-network` (made from `vm_suites` in
+`mk/vm.mk`, so a new suite gets its target with its name), each with a
+`-quiet` form. Each builds its test binaries on
 the host into `.cache/vm`, static so they also run on the older glibc of
 `VM_RELEASE=noble`, and the script's `test` command copies them into the VM,
 prints its kernel version and runs them as root, with the test patterns of the
 matching host target. Without `VM` a suite picks a free VM and reverts it to
 `clean` first; with `VM=N` it runs on that VM as it is.
 
-`test-vm-backend` runs every root suite: the four with a target of their own
-(below), and five without. It picks as many free VMs as the CPUs and the memory
+`test-vm-backend` runs every root suite. It picks as many free VMs as the CPUs and the memory
 allow, one for each suite at most, creates the ones it needs and reverts each
 to `clean` so the run starts from a known state; it installs no build, since
 the suites bring their own test binaries.
@@ -1057,7 +1061,7 @@ after another on it, the later ones on what the earlier left. The first failure
 ends that VM's suites; the other VMs take what is left of the queue. With more
 than one VM each one's output is in `.cache/test-logs/vm-N-test.log`.
 
-The five without a target:
+Five of the suites:
 
 - `indexer` is the disposable-host smoke test
   ([Indexer](../indexer.md#disposable-host-smoke-test)). It needs the
@@ -1091,11 +1095,11 @@ The five without a target:
   after which its dnf backend finds nothing until a refresh; without that
   transaction it fetches a cache itself. Both backends answer an empty
   result, not PackageKit's package-not-found error. Run it with
-  `make test-vm-backend SUITES=packagekit VMS=1`, and `DISTRO=fedora`.
+  `make test-vm-packagekit`, and `DISTRO=fedora`.
 
 #### btrfs and file browser
 
-`vm-test-btrfs-integration` builds the `common/btrfs` and
+`test-vm-btrfs` builds the `common/btrfs` and
 `bridge/handlers/storage` test binaries on the host, prints the VM's kernel
 version and runs the same tests as `test-btrfs-integration`, as root in the VM.
 
@@ -1128,14 +1132,14 @@ udev stopped.
 `BTRFS_INTEGRATION_RUN` applies to the storage test binary too, and the rig
 fails a pattern that matches none of a binary's tests, so a run narrowed to the
 rebuild names one of the storage tests as well:
-`make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
+`make test-vm-btrfs BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
 
-`vm-test-filebrowser-root` does the same for the file browser's root-only
+`test-vm-filebrowser` does the same for the file browser's root-only
 ownership tests (`test-filebrowser-root`).
 
 #### Memory
 
-`vm-test-memory-integration` builds the `bridge/handlers/memory` test binary on
+`test-vm-memory` builds the `bridge/handlers/memory` test binary on
 the host and runs the memory suite (`suite_memory` in
 `packaging/vm/linuxio-vm.sh`) as root in the VM: the swap files LinuxIO
 creates, resizes, removes and moves, the modes and the drain, through the
@@ -1219,7 +1223,7 @@ changes stay in the VM until `make vm-reset` reverts its disks.
 
 #### Relay
 
-`vm-test-relay-root` builds the `bridge/cmd` test binary on the host and runs
+`test-vm-relay` builds the `bridge/cmd` test binary on the host and runs
 the bridge-to-job-host relay tests (`jobs_relay_test.go`) as root in the VM.
 The tests serve a host in-process and the relay dials it without starting its
 socket unit, which as root would call systemd, so they also run as the invoking
@@ -1491,6 +1495,12 @@ The `Check` workflow (`.github/workflows/lint-test.yml`) runs the parts of
 | `backend-tests` | `make test-backend` |
 | `auth-analysis` | `make analyze-auth` |
 | `repo-checks` | `make check-docs check-make-vars check-actions check-systemd test-packaging-scripts` |
+| `host-tests` | `make test-docker-update-integration` and `make test-filebrowser-root`, which need Docker and root and no test VM |
 
 The dead-code scan of `make test` is informational and has no job. A check
 added to `make test` gets a job here, or a place in `repo-checks`.
+
+No job starts a test VM: the `test-vm-*` targets, the browser specs
+(`test-frontend-browser`, whose screenshots are compared with ones made on the
+development machine) and the assistant agent install test (which needs
+`claude` on the PATH) are run from a checkout.
