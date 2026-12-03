@@ -260,10 +260,11 @@ const box = (page: Page, name: string) =>
 
 /** Presses the settings page's Save and waits for its answer. */
 async function saveSettings(page: Page) {
-  // A save sent before the session's bridge has reached its job host is
-  // refused (503), and in a boot the root host starts only after the pools
-  // are mounted: the file before this one may end with a reboot. The history
-  // is answered once the bridge has tried the host.
+  // A save sent before the session's bridge has reached its job host waits
+  // 10 s for it and is then refused (503), and in a boot the root host starts
+  // only after the pools are mounted, however long that takes: the file
+  // before this one may end with a reboot. The history is answered once the
+  // bridge has tried the host.
   await expect(async () => {
     const history = await bridgeCall(page, "tasks.history", { limit: 1 });
     expect(history.status, history.error).toBe("ok");

@@ -425,8 +425,8 @@ linuxio-bridge running as uid U (0 for a privileged login), at startup, in the b
           and the host checks SO_PEERCRED = U), retrying for 5 s while the socket starts
           yamux; first stream jobs.hello {protocol, session {username, uid, gid, privileged, session_ref}}
           protocol mismatch, or the host's binary replaced → the host refuses the hello: an update waits for this older host
-  failure or refusal → retry with backoff 1 s … 30 s; meanwhile mutations answer 503,
-          or 409 update_pending after a refusal (see below)
+  failure or refusal → retry with backoff 1 s … 30 s; meanwhile mutations wait up to 10 s
+          for a connection and then answer 503, or 409 update_pending at once after a refusal (see below)
 ```
 
 **While an update waits.** A host still running the binary of an older build

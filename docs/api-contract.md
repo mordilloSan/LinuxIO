@@ -814,7 +814,7 @@ Refusals arrive as the error frame, before any job starts:
 | `409` | The `id` was used for another route or request. |
 | `409` | The host already runs 256 jobs (`too many running jobs`), a safety valve. |
 | `409` | `update_pending: LinuxIO update waits for N running jobs` (`1 running job`), `update_pending: LinuxIO was updated; new jobs can start shortly` when the older host runs no job, or `update_pending: LinuxIO update waits for running jobs` when the bridge cannot read its store: the job host refused the bridge's hello because it is of an older build, and an update waits for its jobs to end. The shared mutation wrapper's toast shows the text after the `update_pending:` prefix. The `BrowserBound()` routes run in the bridge and are not refused. Which reads still work is listed under [Ended jobs, saved output and updates](#ended-jobs-saved-output-and-updates). |
-| `503` | `job host unavailable`: the bridge has no connection to its job host yet; it keeps reconnecting. `tasks.get`, `tasks.cancel`, `tasks.watch` and `tasks.output` of a host job, and `tasks.history`, first wait up to 10 s for it. `job host is stopping` while the host shuts down. |
+| `503` | `job host unavailable`: the bridge has no connection to its job host yet; it keeps reconnecting. A mutation, `tasks.get`, `tasks.cancel`, `tasks.watch` and `tasks.output` of a host job, and `tasks.history`, first wait up to 10 s for it. `job host is stopping` while the host shuts down. |
 
 ### Where mutations run
 

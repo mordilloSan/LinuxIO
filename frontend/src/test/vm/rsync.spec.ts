@@ -40,8 +40,8 @@ test("the module is read, on Fedora once SELinux lets the service in", async ({
 }) => {
   test.setTimeout(300_000);
   await signIn(page);
-  // A mutation sent before the new session's bridge has reached the job host
-  // is refused (503); a save can be sent again.
+  // A mutation sent more than 10 s before the new session's bridge reaches
+  // the job host is refused (503); a save can be sent again.
   await expect(async () => {
     const saved = await bridgeCall(
       page,

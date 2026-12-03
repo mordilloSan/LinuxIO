@@ -32,9 +32,10 @@ var (
 	jobsHostStore  = hostStore
 	jobsConnect    = jobsclient.Connect
 	effectiveUID   = func() uint32 { return uint32(os.Geteuid()) }
-	// hostWaitTimeout bounds how long a tasks.* request for a host job waits
-	// for the host connection, which a client reattaching after a lost
-	// connection often finds reconnecting.
+	// hostWaitTimeout bounds how long a mutation or a tasks.* request for a
+	// host job waits for the host connection: a client reattaching after a
+	// lost connection often finds it reconnecting, and a sign-in during a boot
+	// comes before the host has started.
 	hostWaitTimeout = 10 * time.Second
 )
 
@@ -58,17 +59,19 @@ func hostStore(uid uint32) *jobs.Store {
 
 // relayForwarder runs the bridge's Mutation streams on the job host.
 type relayForwarder struct {
-	client func() (*jobsclient.Client, error)
+	// client waits for the host connection as a job read does.
+	client func(ctx context.Context) (*jobsclient.Client, error)
 	// waited lists the jobs an update waits for, read from the host's
 	// records; false when they could not be read.
 	waited func(ctx context.Context) ([]jobs.Record, bool)
 }
 
 // Forward relays stream to a host stream opened with the original open
-// payload. Without a host it answers the client itself, so the client never
-// sees a bare close.
+// payload, first waiting for the host connection: nothing has started, so the
+// wait costs only time. Without a host it answers the client itself, so the
+// client never sees a bare close.
 func (f relayForwarder) Forward(ctx context.Context, stream net.Conn, open relay.StreamOpenEnvelope, raw []byte) error {
-	c, err := f.client()
+	c, err := f.client(ctx)
 	var host net.Conn
 	if err == nil {
 		host, err = c.Open(ctx, raw)
@@ -127,7 +130,7 @@ func newJobsRelay(ctx context.Context, sess *session.Session) *jobsRelay {
 	ctx, cancel := context.WithCancel(ctx)
 	uid := effectiveUID()
 	j := &jobsRelay{cancel: cancel, done: make(chan struct{}), store: jobsHostStore(uid), err: errJobHostConnecting, changed: make(chan struct{})}
-	j.relayForwarder.client = j.current
+	j.relayForwarder.client = j.waitSettled
 	j.waited = j.waitedRecords
 	hello := bridgeipc.HelloSession{
 		Username:   sess.User.Username,
