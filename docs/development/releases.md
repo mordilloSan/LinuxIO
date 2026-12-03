@@ -99,9 +99,9 @@ twice for one release:
    `refs/tags/vX.Y.Z`, which is what the two environments check.
 
 The `tag` job does not look at the pull request's checks: the merge is where
-they are held. The `main` ruleset requires `format-backend`, `lint-backend`,
-`lint-frontend`, `typescript-checks`, `backend-tests`, `frontend-tests` and
-`auth-analysis` on an up-to-date branch, and blocks on CodeQL alerts, so
+they are held. The `main` ruleset requires `lint-backend`, `lint-frontend`,
+`typescript-checks`, `backend-tests`, `frontend-tests` and `auth-analysis`
+on an up-to-date branch, and blocks on CodeQL alerts, so
 GitHub refuses the merge from any client; `gh release-flow merge` also
 refuses while any other check is red or running: `repo-checks` (the docs,
 workflow, Make variable, systemd unit and packaging script checks of

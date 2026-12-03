@@ -1490,7 +1490,6 @@ The `Check` workflow (`.github/workflows/lint-test.yml`) runs the parts of
 | Job | Target |
 | --- | --- |
 | `lint-backend` | `make golint`, then fails when it rewrote a file |
-| `format-backend` | `go fmt` alone, a quick part of what `make golint` formats (gofmt with simplify, and gci) |
 | `lint-frontend`, `typescript-checks`, `frontend-tests` | `make lint-ci`, `make tsc-ci`, `make test-frontend-ci` |
 | `backend-tests` | `make test-backend` |
 | `auth-analysis` | `make analyze-auth` |

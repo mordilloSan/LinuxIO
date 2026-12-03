@@ -46,27 +46,6 @@ jobs:
             exit 1
           fi
 
-  format-backend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: backend/go.mod
-      - name: Check Go formatting
-        working-directory: backend
-        run: |
-          go fmt ./...
-          if [ -n "$(git status --porcelain)" ]; then
-            echo " Go files are not formatted. Run 'make golint' locally."
-            git diff
-            exit 1
-          fi
-          echo " All Go files are properly formatted"
-
   auth-analysis:
     runs-on: ubuntu-latest
     timeout-minutes: 15
