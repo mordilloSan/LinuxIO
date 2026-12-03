@@ -103,8 +103,10 @@ they are held. The `main` ruleset requires `format-backend`, `lint-backend`,
 `lint-frontend`, `typescript-checks`, `backend-tests`, `frontend-tests` and
 `auth-analysis` on an up-to-date branch, and blocks on CodeQL alerts, so
 GitHub refuses the merge from any client; `gh release-flow merge` also
-refuses while any other check is red or running. The Codacy scan is not
-required: its job passes whenever the scan ran, whatever it found.
+refuses while any other check is red or running: `repo-checks` (the docs,
+workflow, Make variable, systemd unit and packaging script checks of
+`make test`) is one of those until it is added to the ruleset. The Codacy scan
+is not required: its job passes whenever the scan ran, whatever it found.
 
 The release run's jobs, in order; each needs the ones before it, so a
 failure anywhere, in either package format, stops everything after it:

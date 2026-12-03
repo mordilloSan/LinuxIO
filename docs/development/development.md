@@ -1448,42 +1448,49 @@ colour, as every dashboard card's does.
 ## Target index
 
 `make help` prints the common targets only (the `help_common` list in the
-`Makefile`); `make help-full` (or `make help FULL=1`) prints the full index.
-`make help --full` is not possible, because Make parses dashed words itself.
-The full index groups the supported targets as follows:
+`Makefile`); `make help-full` (or `make help FULL=1`) prints every target a
+person runs, and `make help-<group>` those of one section: `setup`, `checks`,
+`test`, `vm`, `dev`, `build`, `install` or `other`. `make help --full` is not
+possible, because Make parses dashed words itself. `make help-overrides`
+prints the few variables a person sets, with an example of each, and then
+every name a command line may set.
 
-- setup: `setup-system`, `setup`, `setup-vm`, `setup-frontend`, `ensure-node`, `ensure-go`,
-  `ensure-golint`, `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
-  `ensure-actionlint`,
-  `update-deps`, `audit-fix-frontend`, `update-go-deps`, `update-build-pins`, `update-agent-pins`,
-  `record-subagent-trace`
-- frontend checks: `lint`, `lint-only`, `format-frontend` (Oxfmt alone, for
-  when Oxlint fails on files you are not changing), `tsc`, `tsc-only`, `test-frontend`,
-  `test-frontend-only`, `lint-ci`, `tsc-ci`, `test-frontend-ci`,
-  `check-frontend`, `setup-frontend-browser`, `check-frontend-browser`,
-  `test-frontend-browser`,
-  `update-frontend-screenshots`
-- backend checks: `golint`, `golint-only`, `test-backend`, `test-go`, `deadcode`,
-  `deadcode-only`, `check-backend`, `test-auth`, `test-auth-protocol`,
-  `test-auth-pam`, `test-docker-update-integration`,
-  `test-assistant-agent-integration`,
-  `test-filebrowser-root`, `check-c-build-deps`
-- analysis: `bundle-metrics`, `compiler-coverage`, `analyze`, `analyze-auth`
-- builds and development: `test`, `test-full`, `build`, `build-nocheck`, `fastbuild`,
-  `build-vite`, `build-backend`, `build-bridge`, `build-auth`, `build-cli`,
-  `build-docker-update`, `build-leak-profile`, `third-party-notices`,
-  `generate`, `dev-prep`, `dev`, `dev-stop`, `dev-status-install`,
-  `dev-status-uninstall`, `clean`, `cloc`
-- installation: `localinstall`, `package-root`, `package-deb`,
-  `package-rpm`, `test-packages`, `test-packaging-scripts`, `repo-apt`,
-  `repo-rpm`
-- test VM: `check-vm-host`, `test-vm-browser`, `vm-create`, `vm-install`, `vm-ssh`, `vm-stop`, `vm-reset`, `vm-update`, `vm-update-build`, `vm-destroy`,
-  `vm-test-btrfs-integration`, `vm-test-memory-integration`,
-  `vm-test-filebrowser-root`, `vm-test-relay-root`, `test-vm-backend`,
-  `test-vm-browser-rerun`, `test-vm-all`
-- documentation: `help-overrides`, `check-docs` (the docs index in
-  `docs/README.md`, and the paths and links docs name), `check-make-vars`
-  (the variables make command lines set, against `command_line_vars`)
+The index is generated from the `## text` beside each target
+(`scripts/help.awk`), so it is not repeated here. A target that only another
+target, a workflow or `scripts/lanes.sh` runs has a plain `# text` in place of
+the `## text` and is in no list. It stays callable, and Tab completion still
+offers it:
 
-`_build-binaries` is an internal implementation target. It remains callable
-for diagnostics but is not part of the normal user workflow.
+- tool installers: `ensure-node`, `ensure-go`, `ensure-golint`,
+  `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
+  `ensure-actionlint`, `setup-frontend`, `dev-prep`, `check-c-build-deps`
+- the lanes of `make test`, without their setup: `lint-only`, `tsc-only`,
+  `test-frontend-only`, `golint-only`, `deadcode-only`, `test-backend`,
+  `test-auth`, `test-auth-protocol`, `test-auth-pam`
+- the workflows' own: `ci-frontend-deps`, `lint-ci`, `tsc-ci`,
+  `test-frontend-ci`, `print-binaries`, `print-bin-dir`, `test-packages`,
+  `repo-apt`, `repo-rpm`
+- the parts of a build: `build-vite`, `build-binaries`, `build-go-binaries`,
+  `build-backend`, `build-bridge`, `build-auth`, `build-cli`,
+  `build-docker-update`, `build-worker`, `build-claude-relay`,
+  `build-indexer`, `build-monitoring`, `third-party-notices`, `package-root`
+
+A new target gets a `## text` when a person is meant to type it, and a `# text`
+otherwise.
+
+### What a pull request runs
+
+The `Check` workflow (`.github/workflows/lint-test.yml`) runs the parts of
+`make test` through the same targets, one job each:
+
+| Job | Target |
+| --- | --- |
+| `lint-backend` | `make golint`, then fails when it rewrote a file |
+| `format-backend` | `go fmt` alone, a quick part of what `make golint` formats (gofmt with simplify, and gci) |
+| `lint-frontend`, `typescript-checks`, `frontend-tests` | `make lint-ci`, `make tsc-ci`, `make test-frontend-ci` |
+| `backend-tests` | `make test-backend` |
+| `auth-analysis` | `make analyze-auth` |
+| `repo-checks` | `make check-docs check-make-vars check-actions check-systemd test-packaging-scripts` |
+
+The dead-code scan of `make test` is informational and has no job. A check
+added to `make test` gets a job here, or a place in `repo-checks`.

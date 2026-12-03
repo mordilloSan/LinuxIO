@@ -1,5 +1,5 @@
 /*
- * Hold-to-reorder affordance. A 4s press with no feedback reads as a broken
+ * Hold-to-reorder affordance. A 2s press with no feedback reads as a broken
  * click, so the held item shows a ring that fills for exactly as long as the
  * hold takes; --reorder-hold-ms comes from REORDER_HOLD_MS.
  */
