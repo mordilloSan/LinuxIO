@@ -183,6 +183,10 @@ starts within seconds of yours is rerun when the machine is quiet, or alone
 with `PLAYWRIGHT_ARGS="--workers=1"`;
 `PLAYWRIGHT_ARGS="<spec> --repeat-each 2"` confirms the spec is stable.
 
+On a terminal the run keeps Playwright's colours (`NO_COLOR=1` turns them off);
+its log, `.cache/test-logs/test-frontend-browser.log`, is always without them.
+`test-assistant-agent-integration` colours its result lines the same way.
+
 ## Development loop
 
 For frontend hot reload, start the backend through systemd and run `make dev`.

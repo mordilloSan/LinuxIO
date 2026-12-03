@@ -139,17 +139,22 @@ test-docker-update-integration: ensure-go ## Run the opt-in real Docker/Compose 
 	  "$(GO_BIN)" test ./common/dockerupdate -run '$(DOCKER_UPDATE_RUN)' -count=1 -v
 
 # Every line also goes to agent_integration_log, replaced by each run, so the
-# result of a test-full run outlives the terminal.
+# result of a test-full run outlives the terminal. go test has no colours of
+# its own, so on a terminal its result lines are coloured after tee, and the
+# log stays plain.
 agent_integration_log := $(cache_dir)/test-logs/test-assistant-agent-integration.log
+gotest_verbose_color_sed := sed -uE 's/^(\s*--- PASS:.*|PASS|ok\s.*)$$/\x1b[32m\1\x1b[0m/;s/^(\s*--- FAIL:.*|FAIL(\s.*)?)$$/\x1b[31m\1\x1b[0m/;s/^(\s*--- SKIP:.*)$$/\x1b[33m\1\x1b[0m/'
 test-assistant-agent-integration: ensure-go ## Run the opt-in real npm install and launch of the assistant agents (needs Node.js and network)
 	@set -eo pipefail
 	@mkdir -p "$(dir $(agent_integration_log))"
+	@color=; if [[ -t 1 && -z $${NO_COLOR:-} ]]; then color=1; fi
 	@echo "🤖 Running assistant agent install integration test..."
 	@cd "$(backend_dir)" && \
 	  LINUXIO_RUN_ASSISTANT_AGENT_INTEGRATION=1 \
 	  $(GO_CMD_ENV) GOFLAGS="-buildvcs=false" \
 	  "$(GO_BIN)" test ./bridge/handlers/packages -run '^TestAssistantAgentIntegration$$' -count=1 -v -timeout 10m 2>&1 \
-	  | tee "$(agent_integration_log)"
+	  | tee "$(agent_integration_log)" \
+	  | if [[ -n $$color ]]; then $(gotest_verbose_color_sed); else cat; fi
 	@echo "every line in full: $(patsubst $(repo_root)/%,%,$(agent_integration_log))"
 
 # The root btrfs and partition kernel tests, run on this host by
