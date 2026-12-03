@@ -44,31 +44,31 @@ endif
 go_tool_args = "$(GO_BIN)" "$(GO_VERSION)" "$(go_tools_dir)"
 
 ##@ Toolchain setup|green
-ensure-node: ## Install the pinned Node @NODE@ through nvm, leaving its default alone
+ensure-node: # Install the pinned Node @NODE@ through nvm, leaving its default alone
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🔍 Ensuring Node.js $(NODE_VERSION) is available...$(COLOR_RESET)"
 	@bash -l "$(scripts_dir)/ensure-node.sh" "$(NODE_VERSION)" "$(nvm_version)" "$(NVM_DIR)"
 	@$(PRINTC) "$(COLOR_GREEN)✅ Node.js environment ready!$(COLOR_RESET)"
 
-ensure-go: ## Check that Go is on PATH and resolve go.mod's Go @GO@ (fetched by Go itself)
+ensure-go: # Check that Go is on PATH and resolve go.mod's Go @GO@ (fetched by Go itself)
 	@command -v "$(GO_BIN)" >/dev/null 2>&1 || { \
 	  $(PRINTC) "$(COLOR_RED)Go is not installed. Run make setup-system, or install it with linux-toolbox or from https://go.dev/dl/$(COLOR_RESET)"; exit 1; }
 	@version="$$($(GO_CMD_ENV) "$(GO_BIN)" env GOVERSION)" && \
 	  $(PRINTC) "$(COLOR_GREEN)✅ Go $$version ready ($(GO_BIN))$(COLOR_RESET)"
 
-ensure-golint: ensure-go ## Install golangci-lint (built with local Go @GO@)
+ensure-golint: ensure-go # Install golangci-lint (built with local Go @GO@)
 	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" golangci-lint "$(golangci_lint)" "$(GOLANGCI_LINT_MODULE)" "$(GOLANGCI_LINT_VERSION)" $(go_tool_args)
 
-ensure-deadcode: ensure-go ## Install deadcode (built with local Go @GO@)
+ensure-deadcode: ensure-go # Install deadcode (built with local Go @GO@)
 	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" deadcode "$(deadcode)" "$(DEADCODE_MODULE)" "$(DEADCODE_VERSION)" $(go_tool_args)
 
-ensure-modernize: ensure-go ## Install modernize (built with local Go @GO@)
+ensure-modernize: ensure-go # Install modernize (built with local Go @GO@)
 	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" modernize "$(modernize)" "$(MODERNIZE_MODULE)" "$(MODERNIZE_VERSION)" $(go_tool_args)
 
-ensure-govulncheck: ensure-go ## Install govulncheck (built with local Go @GO@)
+ensure-govulncheck: ensure-go # Install govulncheck (built with local Go @GO@)
 	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" govulncheck "$(govulncheck)" "$(GOVULNCHECK_MODULE)" "$(GOVULNCHECK_VERSION)" $(go_tool_args)
 
-ensure-actionlint: ensure-go ## Install actionlint (built with local Go @GO@)
+ensure-actionlint: ensure-go # Install actionlint (built with local Go @GO@)
 	@$(GO_CMD_ENV) "$(scripts_dir)/ensure-go-tool.sh" actionlint "$(actionlint)" "$(ACTIONLINT_MODULE)" "$(ACTIONLINT_VERSION)" $(go_tool_args)
 
 # The distribution's packages, the one step that needs root: the C toolchain

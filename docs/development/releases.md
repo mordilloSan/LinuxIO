@@ -26,7 +26,7 @@ Everything a release is built from is named in the repository:
 `packaging/build/pins.env` is `KEY=value` lines: the Makefile reads Node and
 the Go tools from it (`make setup` installs exactly those versions, and
 reinstalls a Go tool whose build information names another version), and the
-workflows read it into their environment. `make localinstall` and the test VMs
+workflows read it into their environment. `make reinstall` and the test VMs
 build with the developer's own system libraries; only a release is built in
 the pinned images.
 
@@ -99,12 +99,15 @@ twice for one release:
    `refs/tags/vX.Y.Z`, which is what the two environments check.
 
 The `tag` job does not look at the pull request's checks: the merge is where
-they are held. The `main` ruleset requires `format-backend`, `lint-backend`,
-`lint-frontend`, `typescript-checks`, `backend-tests`, `frontend-tests` and
-`auth-analysis` on an up-to-date branch, and blocks on CodeQL alerts, so
+they are held. The `main` ruleset requires `lint-backend`, `lint-frontend`,
+`typescript-checks`, `backend-tests`, `frontend-tests` and `auth-analysis`
+on an up-to-date branch, and blocks on CodeQL alerts, so
 GitHub refuses the merge from any client; `gh release-flow merge` also
-refuses while any other check is red or running. The Codacy scan is not
-required: its job passes whenever the scan ran, whatever it found.
+refuses while any other check is red or running: `repo-checks` (the docs,
+workflow, Make variable, systemd unit and packaging script checks of
+`make test`) and `host-tests` (the Docker update and root file browser
+tests) are among those until they are added to the ruleset. The Codacy scan
+is not required: its job passes whenever the scan ran, whatever it found.
 
 The release run's jobs, in order; each needs the ones before it, so a
 failure anywhere, in either package format, stops everything after it:

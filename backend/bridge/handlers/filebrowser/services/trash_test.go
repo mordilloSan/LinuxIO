@@ -806,7 +806,8 @@ func TestTrashedFolderSizeDoesNotEnterABindMountAsRoot(t *testing.T) {
 
 	size, err := TrashedFolderSize(t.Context(), photos, home, rootTestUID)
 	require.NoError(t, err)
-	assert.Equal(t, FolderSize{Size: sizeOnDisk(t, filepath.Join(photos, "a.jpg")), Files: 1, Folders: 1}, size, "the bind mount is a folder, not entered")
+	// The folder asked about counts its own blocks, which ext4 and xfs give it.
+	assert.Equal(t, FolderSize{Size: sizeOnDisk(t, photos) + sizeOnDisk(t, filepath.Join(photos, "a.jpg")), Files: 1, Folders: 1}, size, "the bind mount is a folder, not entered")
 }
 
 func TestTrashFilesInUseLeavesOutATrashThatCannotBeRead(t *testing.T) {

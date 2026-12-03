@@ -35,7 +35,7 @@ dev-status-uninstall: ## Remove the VS Code dev-server status bar extension
 		echo "  Not installed in $(VSCODE_EXTENSIONS_DIR)"; \
 	fi
 
-# sudo wrapper for localinstall; the VS Code install command overrides it with "sudo -A".
+# sudo wrapper for reinstall; the VS Code install command overrides it with "sudo -A".
 SUDO ?= sudo
 
 ##@ Install|red
@@ -43,13 +43,13 @@ SUDO ?= sudo
 # user from the fastbuild programs; only apt or dnf and the start run through
 # SUDO. The package restarts LinuxIO if it ran, so the start only brings up
 # one that was stopped.
-localinstall: fastbuild ## Build, package as a DEB or RPM for this host, and install it with apt or dnf
+reinstall: fastbuild ## Build, package as a DEB or RPM for this host, and install it with apt or dnf
 	@set -e
 	. /etc/os-release
 	case " $${ID:-} $${ID_LIKE:-} " in
 	*" debian "* | *" ubuntu "*) family=deb ;;
 	*" fedora "* | *" rhel "*) family=rpm ;;
-	*) echo "❌ localinstall knows the Debian and RHEL families; /etc/os-release says $${ID:-nothing}" >&2; exit 1 ;;
+	*) echo "❌ reinstall knows the Debian and RHEL families; /etc/os-release says $${ID:-nothing}" >&2; exit 1 ;;
 	esac
 	echo ""
 	echo "📦 Packaging LinuxIO $(PACKAGE_VERSION) as a $$family..."

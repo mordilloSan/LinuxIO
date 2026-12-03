@@ -17,7 +17,7 @@ RELEASE_NOTES ?=
 package_notes = $(if $(strip $(RELEASE_NOTES)),--notes "$(RELEASE_NOTES)")
 
 ##@ Build|yellow
-package-root: ## Stage the package file tree from @BIN@ into DESTDIR=<empty folder>
+package-root: # Stage the package file tree from @BIN@ into DESTDIR=<empty folder>
 	@if [ -z "$(DESTDIR)" ]; then \
 		echo "❌ DESTDIR is required: make package-root DESTDIR=<empty folder>"; \
 		exit 1; \
@@ -41,11 +41,11 @@ REPO_SIGNING_KEY ?=
 REPO_BASE_URL ?=
 repo_check = $(if $(strip $(REPO_SIGNING_KEY)),,$(error REPO_SIGNING_KEY is required: a key ID in the GnuPG keyring))$(if $(strip $(REPO_BASE_URL)),,$(error REPO_BASE_URL is required: the published address of REPO_DIR))
 
-repo-apt: ## Add the DEBs in PACKAGES_DIR to the signed APT repository REPO_DIR/apt (REPO_SIGNING_KEY, REPO_BASE_URL)
+repo-apt: # Add the DEBs in PACKAGES_DIR to the signed APT repository REPO_DIR/apt (REPO_SIGNING_KEY, REPO_BASE_URL)
 	@$(repo_check)
 	@"$(packaging_scripts_dir)/repo-apt.sh" --packages-dir "$(packages_dir)" --key "$(REPO_SIGNING_KEY)" --base-url "$(REPO_BASE_URL)/apt" --out-dir "$(REPO_DIR)/apt"
 
-repo-rpm: ## Add the RPMs in PACKAGES_DIR to the signed RPM repository REPO_DIR/rpm (REPO_SIGNING_KEY, REPO_BASE_URL)
+repo-rpm: # Add the RPMs in PACKAGES_DIR to the signed RPM repository REPO_DIR/rpm (REPO_SIGNING_KEY, REPO_BASE_URL)
 	@$(repo_check)
 	@"$(packaging_scripts_dir)/repo-rpm.sh" --packages-dir "$(packages_dir)" --key "$(REPO_SIGNING_KEY)" --base-url "$(REPO_BASE_URL)/rpm" --out-dir "$(REPO_DIR)/rpm"
 
@@ -53,7 +53,7 @@ repo-rpm: ## Add the RPMs in PACKAGES_DIR to the signed RPM repository REPO_DIR/
 # Every DEB and RPM in PACKAGES_DIR against the build in BIN_DIR it was
 # assembled from (package-contents.sh); reading an RPM needs rpm, a DEB
 # dpkg-deb.
-test-packages: ## Check the DEB and RPM in PACKAGES_DIR against the build they were assembled from
+test-packages: # Check the DEB and RPM in PACKAGES_DIR against the build they were assembled from
 	@set -e; found=0; \
 	for package in "$(packages_dir)"/linuxio_*.deb "$(packages_dir)"/linuxio-*.rpm; do \
 		[ -e "$$package" ] || continue; \

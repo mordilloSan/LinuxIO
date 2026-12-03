@@ -39,7 +39,7 @@ in git.
 
 Each item here is data-safety work: it starts from what the kernel and
 btrfs-progs do, gets an independent review, and adds a root test on loop
-devices (`make test-btrfs-integration`, and `make vm-test-btrfs-integration`
+devices (`make test-btrfs-integration`, and `make test-vm-btrfs`
 after a change that issues ioctls).
 
 ## Visible bugs

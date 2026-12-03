@@ -50,7 +50,7 @@ const drainTestCgroup = "/sys/fs/cgroup/linuxio-drain-test"
 // how long the full drain then has to take at least: together they show a
 // swapoff that outlasts the 90 seconds systemd gives a swap unit. It needs
 // root, so it runs only in the disposable test VM:
-// `make vm-test-memory-integration`.
+// `make test-vm-memory`.
 func TestMemoryDrainIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_MEMORY_INTEGRATION") != "1" {
 		t.Skip("set LINUXIO_RUN_MEMORY_INTEGRATION=1 and run as root in the test VM")

@@ -8,7 +8,8 @@ GO_TEST_PKGS ?= ./...
 check-actions: ensure-actionlint ## Validate GitHub Actions workflows
 	@"$(actionlint)"
 
-check-docs: ## Verify the docs index, and that paths and links named in docs exist
+# dev-prep: a doc names the frontend build folder, which a fresh clone lacks.
+check-docs: dev-prep ## Verify the docs index, and that paths and links named in docs exist
 	@bash "$(scripts_dir)/check-doc-links.sh"
 
 check-make-vars: ## Check that every variable a command line in the repository passes to make is in command_line_vars
@@ -26,7 +27,7 @@ check-systemd: ## Validate LinuxIO systemd units
 golint: ensure-golint ensure-modernize ensure-govulncheck dev-prep ## Run Go formatters + modernize + govulncheck + golangci-lint (backend)
 	@$(MAKE) --no-print-directory golint-only
 
-golint-only: ## Run backend formatting, modernization, vulnerability, and lint checks
+golint-only: # Run backend formatting, modernization, vulnerability, and lint checks
 	@set -euo pipefail
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🔎 Running backend lint and static analysis...$(COLOR_RESET)"
@@ -75,12 +76,13 @@ check-frontend: ensure-node setup-frontend ## Run frontend lint + typecheck + un
 check-backend: ensure-go ensure-golint ensure-modernize ensure-govulncheck ensure-deadcode dev-prep ## Run backend lint + unit tests + deadcode scan
 	@MAKE="$(MAKE)" "$(scripts_dir)/lanes.sh" backend
 
+##@ Tests|green
 # Backend test entry point for CI (`make test` runs the same pieces through
 # scripts/lanes.sh, with the C tests alongside golint). Race results
 # are cached like normal test results, so incremental runs stay fast. Pass
 # GO_TEST_FLAGS="-count=5" for a fresh sweep with more scheduling
 # interleavings (races only surface on interleavings that actually happen).
-test-backend: $(GO_BUILD_PREREQ) test-auth test-auth-protocol test-auth-pam ## Run Go + C backend tests (used by 'make test' + CI)
+test-backend: $(GO_BUILD_PREREQ) test-auth test-auth-protocol test-auth-pam # Run Go + C backend tests (used by 'make test' + CI)
 	@$(MAKE) --no-print-directory test-go
 
 # Go unit tests only. Narrow with GO_TEST_PKGS and GO_TEST_FLAGS, e.g.
@@ -158,7 +160,7 @@ test-assistant-agent-integration: ensure-go ## Run the opt-in real npm install a
 	@echo "every line in full: $(patsubst $(repo_root)/%,%,$(agent_integration_log))"
 
 # The root btrfs and partition kernel tests, run on this host by
-# test-btrfs-integration and in the test VM by vm-test-btrfs-integration:
+# test-btrfs-integration and in the test VM by test-vm-btrfs:
 # common/btrfs (TestBtrfsDropoutIntegration and TestBtrfsReplaceReadOnlyIntegration
 # need the scsi_debug module; the second skips on a kernel that marks a disk
 # gone missing, 7.1 and later), and
@@ -200,10 +202,11 @@ test-filebrowser-root: ensure-go ## Run the root-only file browser ownership tes
 	    GOTOOLCHAIN="$(GO_TOOLCHAIN)" \
 	    "$(GO_BIN)" test ./bridge/handlers/filebrowser/... -run '$(FILEBROWSER_ROOT_RUN)' -count=1 -v
 
+##@ Quality checks|green
 deadcode: ensure-deadcode dev-prep ## Report unreachable Go functions (informational)
 	@$(MAKE) --no-print-directory deadcode-only
 
-deadcode-only: ## Scan backend for dead code without tool setup
+deadcode-only: # Scan backend for dead code without tool setup
 	@$(PRINTC) "$(COLOR_CYAN)🔎 Scanning backend for dead code (informational)...$(COLOR_RESET)"
 	@$(GO_CMD_ENV) DEADCODE_CACHE="$(DEADCODE_CACHE)" DEADCODE_PARALLEL="$(DEADCODE_PARALLEL)" SHA256_CMD="$(sha256_cmd)" \
 	  "$(scripts_dir)/deadcode.sh" "$(backend_dir)" "$(cache_dir)" "$(deadcode)" "$(GO_BIN)"

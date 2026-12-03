@@ -829,7 +829,7 @@ The pieces live in `components/tabbar/RoutedTabContainer.tsx`:
 
 | Export | Use |
 |--------|-----|
-| `makeTabLayout(tabs, containerStyle?)` | Builds a layout component that renders the tab strip and an `Outlet`. Use it when the layout is *only* tabs. |
+| `makeTabLayout(tabs)` | Builds a layout component that renders the tab strip and an `Outlet`. Use it when the layout is *only* tabs. |
 | `RoutedTabLayout` | The same layout as a component, for when the parent must wrap or render alongside the `Outlet`. |
 | `RoutedTabActions` | Lets a child route portal toolbar buttons into the parent's tab strip. |
 | `RoutedTab` | The tab manifest type. |
@@ -881,7 +881,7 @@ When the parent needs to wrap the tabs — a provider, a banner — use
 function UpdatesLayout() {
   return (
     <PackageUpdateControllerProvider>
-      <RoutedTabLayout containerStyle={{ paddingInline: 0 }} tabs={UPDATES_TABS}>
+      <RoutedTabLayout tabs={UPDATES_TABS}>
         <Outlet />
       </RoutedTabLayout>
     </PackageUpdateControllerProvider>

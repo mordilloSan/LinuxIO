@@ -23,7 +23,8 @@ packaging_scripts_dir := $(repo_root)/packaging/scripts
 # Quiet aliases capture complete target output in .cache/test-logs while
 # printing only a compact success/failure summary. Keep this list limited to
 # user-facing validation and analysis targets; implementation targets inherit
-# quiet behavior when invoked through one of these aliases.
+# quiet behavior when invoked through one of these aliases. mk/vm.mk adds the
+# test-vm-<suite> targets, one for each suite.
 quiet_targets := \
 	test \
 	check-actions \
@@ -51,8 +52,6 @@ quiet_targets := \
 	test-docker-update-integration \
 	test-assistant-agent-integration \
 	test-btrfs-integration \
-	vm-test-btrfs-integration \
-	vm-test-memory-integration \
 	test-vm-backend \
 	test-vm-browser-rerun \
 	test-vm-browser \
@@ -265,23 +264,27 @@ include $(mk_dir)/vm.mk
 
 # ---- help -------------------------------------------------------------------
 # Generated from the `##` annotations in this file and mk/*.mk by
-# scripts/help.awk. The section order is declared here.
-##@ Toolchain setup|green
-##@ Quality checks|green
-##@ Tests|green
-##@ Test VM|yellow
-##@ Development|yellow
-##@ Build|yellow
-##@ Install|red
-##@ Run / Clean|red
+# scripts/help.awk. The section order is declared here, with the word each
+# section has in `make help-<group>`.
+##@ Toolchain setup|green|setup
+##@ Quality checks|green|checks
+##@ Tests|green|test
+##@ Test VM|yellow|vm
+##@ Development|yellow|dev
+##@ Build|yellow|build
+##@ Install|red|install
+##@ Run / Clean|red|other
 # `make help` lists only help_common; `make help-full` (or `make help FULL=1`)
-# lists every annotated target. `make --full` is not possible: Make parses
-# dashed words itself and rejects unknown ones.
-help_common := setup-system setup dev dev-stop generate test test-vm-backend test-vm-browser build fastbuild localinstall clean help-overrides
+# lists every annotated target, and `make help-vm` those of one section. A
+# target a person runs has a `## text`; a step only other targets, the
+# workflows or scripts/lanes.sh run has a plain `# text` and is in no list.
+# `make --full` is not possible: Make parses dashed words itself and rejects
+# unknown ones.
+help_common := setup-system setup setup-vm dev dev-stop test test-full build reinstall clean help-overrides
 help_awk = awk -v blue='$(COLOR_BLUE)' -v cyan='$(COLOR_CYAN)' -v green='$(COLOR_GREEN)' \
 	  -v yellow='$(COLOR_YELLOW)' -v red='$(COLOR_RED)' -v reset='$(COLOR_RESET)' \
 	  -v go='$(GO_VERSION)' -v node='$(NODE_VERSION)' -v bin='$(bin_dir)' \
-	  -v common='$(help_common)' -v full='$(1)' \
+	  -v common='$(help_common)' -v full='$(1)' -v only='$(2)' -v suites='$(vm_suites)' \
 	  -f "$(scripts_dir)/help.awk" $(MAKEFILE_LIST)
 help:
 	@$(call help_awk,$(if $(FULL),1,))
@@ -289,25 +292,38 @@ help:
 help-full:
 	@$(call help_awk,1)
 
+# help-full and help-overrides are explicit rules, which Make prefers to this one.
+help-%:
+	@$(call help_awk,1,$*)
+
 ##@ Run / Clean|red
 help-overrides: ## Show documented Make variables and overrides
 	@$(PRINTC) "$(COLOR_BLUE)  Override reference: docs/development/development.md$(COLOR_RESET)"
-	@$(PRINTC) "$(COLOR_CYAN)  Example: make check-backend-quiet quiet_failure_lines=80$(COLOR_RESET)"
-	@echo "  Variables a command line may set:"
+	@$(PRINTC) "$(COLOR_CYAN)  The ones a person sets:$(COLOR_RESET)"
+	@printf '    %-16s %-34s %s\n' \
+	  GO_TEST_PKGS 'Go packages for test-go' "make test-go GO_TEST_PKGS=./bridge/handlers/filebrowser/..." \
+	  GO_TEST_FLAGS 'flags for go test' "make test-go GO_TEST_FLAGS='-run TestExtract'" \
+	  VITEST_FILE 'one frontend test file' "make test-frontend VITEST_FILE=src/theme/cssVariables.test.ts" \
+	  PLAYWRIGHT_ARGS 'one browser spec' "make test-frontend-browser PLAYWRIGHT_ARGS=src/test/browser/router.spec.ts" \
+	  SUITES 'root suites to run in the VMs' "make test-vm-backend SUITES='docker relay'" \
+	  VMS 'how many VMs a test run uses' "make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=login.spec.ts" \
+	  VM 'the VM a vm-* target acts on' "make vm-ssh VM=2" \
+	  DISTRO 'fedora or debian (default Ubuntu)' "make vm-create DISTRO=fedora"
+	@echo "  Every variable a command line may set:"
 	@echo "$(command_line_vars)" | fold -s -w 76 | sed 's/^/    /'
 
 # Run any public validation target with bounded output. The underlying target
 # is unchanged, and its complete output remains available for diagnosis.
 ##@ Quality checks|green
-$(quiet_aliases): ## Run a validation target with compact output and a saved full log
+$(quiet_aliases): ## <target>-quiet: Run a validation target with compact output and a saved full log
 	@MAKE="$(MAKE)" "$(scripts_dir)/quiet.sh" "$(patsubst %-quiet,%,$@)" "$(quiet_log_dir)" "$(quiet_failure_lines)" "$(setsid_cmd)"
 
 # Every public target, in one place. File targets (the frontend install stamp,
 # placeholder assets, the auth frame tool) are deliberately not phony.
 .PHONY: default help help-full help-overrides $(quiet_aliases)
 .PHONY: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck ensure-actionlint
-.PHONY: setup setup-system setup-vm setup-frontendupdate-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
-.PHONY: lint lint-only lint-ci lint-ci-only tsc tsc-only tsc-ci golint golint-only
+.PHONY: setup setup-system setup-vm setup-frontend update-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
+.PHONY: lint lint-only lint-ci tsc tsc-only tsc-ci golint golint-only
 .PHONY: test test-full check-actions check-docs check-make-vars check-systemd check-frontend check-backend
 .PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser check-frontend-browser test-frontend-browser update-frontend-screenshots
 .PHONY: test-backend test-go test-auth test-auth-protocol test-auth-pam
@@ -315,5 +331,5 @@ $(quiet_aliases): ## Run a validation target with compact output and a saved ful
 .PHONY: deadcode deadcode-only analyze analyze-auth bundle-metrics compiler-coverage check-c-build-deps
 .PHONY: dev-prep dev dev-stop dev-status-install dev-status-uninstall generate
 .PHONY: build build-nocheck fastbuild build-vite build-backend build-bridge build-cli build-docker-update build-indexer build-monitoring build-worker build-claude-relay build-auth build-leak-profile build-go-binaries build-binaries third-party-notices print-binaries print-bin-dir
-.PHONY: localinstall package-root package-deb package-rpm clean cloc
-.PHONY: check-vm-host vm-createvm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser vm-test-btrfs-integration vm-test-memory-integration vm-test-filebrowser-root vm-test-relay-root test-vm-browser-rerun test-vm-backend test-vm-all
+.PHONY: reinstall package-root package-deb package-rpm clean cloc
+.PHONY: check-vm-host vm-create vm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser $(vm_suite_targets) test-vm-browser-rerun test-vm-backend test-vm-all

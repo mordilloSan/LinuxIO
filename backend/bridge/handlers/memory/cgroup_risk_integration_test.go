@@ -21,7 +21,7 @@ import (
 //
 // LINUXIO_MEMORY_DRAIN_DEVICE names the swap file the data parks on, and
 // LINUXIO_MEMORY_DRAIN_MIB how much. It needs root, so it runs only in the
-// disposable test VM: `make vm-test-memory-integration`.
+// disposable test VM: `make test-vm-memory`.
 func TestMemoryLimitedCgroupIntegration(t *testing.T) {
 	if os.Getenv("LINUXIO_RUN_MEMORY_INTEGRATION") != "1" {
 		t.Skip("set LINUXIO_RUN_MEMORY_INTEGRATION=1 and run as root in the test VM")

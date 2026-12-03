@@ -595,7 +595,7 @@ libpam, libsystemd and libc.
 
 Both package scripts take the file from the build folder, the test VM gets it
 with the programs, and a release carries it from the compile job to the RPM
-job in the tar of the programs, so the DEB, the RPM, `make localinstall` and
+job in the tar of the programs, so the DEB, the RPM, `make reinstall` and
 the VMs install the same text. `package-contents.sh` holds a package's copy
 to the build's.
 
@@ -626,7 +626,7 @@ unattended test on Ubuntu 26.04 and Fedora 45 too (2026-11-24, test VMs);
 the DEB's removal, purge and install again and the RPM's erase and install
 again were checked by hand on Debian 13 and Fedora 44.
 
-`make localinstall` builds this checkout and installs it as a package, and
+`make reinstall` builds this checkout and installs it as a package, and
 the test VMs assemble the package inside the VM, install it, and update it
 from a signed repository of their own
 ([Development](./development/development.md#development-install),

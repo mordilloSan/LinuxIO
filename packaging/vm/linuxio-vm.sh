@@ -747,7 +747,7 @@ push_checkout() {
 	tar -C "$1" --exclude=./packages --exclude=./repo -cf - . | vm_ssh 'tar -C linuxio/build -xf -'
 }
 
-# The root test suites of the vm-test-* targets and test-vm-backend, one
+# The root test suites of the test-vm-<suite> targets and test-vm-backend, one
 # suite_NAME function each; mk/vm.mk lists them. Make builds their test
 # binaries on the host into DIR and passes the test name patterns it shares
 # with the host targets; a suite copies its binaries into the VM and runs them

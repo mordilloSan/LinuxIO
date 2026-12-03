@@ -53,7 +53,7 @@ auth_libs = -lpam $(or $(shell command -v pkg-config >/dev/null 2>&1 && pkg-conf
 auth_test_env = CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" AUTH_LIBS="$(auth_libs)"
 
 ##@ Quality checks|green
-check-c-build-deps: ## Check C authentication build dependencies
+check-c-build-deps: # Check C authentication build dependencies
 	@missing=""; pkgs=""; \
 	if ! command -v $(CC) >/dev/null 2>&1; then \
 	  missing="$$missing\n  - C compiler ($(CC)) not found"; \
@@ -79,7 +79,7 @@ check-c-build-deps: ## Check C authentication build dependencies
 	fi
 
 ##@ Build|yellow
-build-auth: ## Build the PAM authentication helper
+build-auth: # Build the PAM authentication helper
 	@echo ""
 	@echo "🏗️  Building Session helper (C)..."
 	@set -euo pipefail; \
@@ -104,7 +104,7 @@ build-auth: ## Build the PAM authentication helper
 	fi
 
 ##@ Quality checks|green
-test-auth: check-c-build-deps ## Run C authentication helper tests
+test-auth: check-c-build-deps # Run C authentication helper tests
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running C authentication helper tests...$(COLOR_RESET)"
 	@$(auth_test_env) "$(scripts_dir)/test-auth.sh" unit "$(backend_auth_dir)"
 
@@ -117,7 +117,7 @@ auth_frametool_bin := $(backend_dir)/.cache/auth-frametool/linuxio-auth-frametoo
 $(auth_frametool_bin): $(backend_auth_dir)/linuxio-auth-frametool.c $(backend_auth_dir)/linuxio-auth.c $(backend_auth_dir)/linuxio_protocol.h | check-c-build-deps
 	@$(auth_test_env) "$(scripts_dir)/test-auth.sh" frametool "$(backend_auth_dir)" "$@"
 
-test-auth-protocol: $(auth_frametool_bin) $(GO_BUILD_PREREQ) ## Run cross-language (C<->Go) auth protocol frame tests
+test-auth-protocol: $(auth_frametool_bin) $(GO_BUILD_PREREQ) # Run cross-language (C<->Go) auth protocol frame tests
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running cross-language auth protocol tests...$(COLOR_RESET)"
 	@set -euo pipefail; \
 	cd "$(backend_dir)" && LINUXIO_AUTH_FRAMETOOL="$(auth_frametool_bin)" $(GO_CMD_ENV) \
@@ -129,7 +129,7 @@ test-auth-protocol: $(auth_frametool_bin) $(GO_BUILD_PREREQ) ## Run cross-langua
 # libuid-wrapper) and skips with a warning when they are missing.
 # Non-standard library location:
 #   make test-auth-pam LINUXIO_CWRAP_LIBDIR=/path/containing/the/so/files
-test-auth-pam: check-c-build-deps ## Run hermetic PAM integration tests (pam_wrapper)
+test-auth-pam: check-c-build-deps # Run hermetic PAM integration tests (pam_wrapper)
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running hermetic PAM integration tests (pam_wrapper)...$(COLOR_RESET)"
 	@$(auth_test_env) "$(scripts_dir)/test-auth.sh" pam "$(backend_auth_dir)" "$(LINUXIO_CWRAP_LIBDIR)"

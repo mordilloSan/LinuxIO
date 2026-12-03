@@ -21,7 +21,7 @@ import (
 )
 
 // The root tests run only in the disposable test VM, through
-// `make vm-test-memory-integration`; the helpers below serve them.
+// `make test-vm-memory`; the helpers below serve them.
 
 // needRoot skips a root test unless the rig asked for it and it runs as root.
 func needRoot(t *testing.T) {
@@ -385,7 +385,7 @@ func keepSwapFiles(t *testing.T) {
 // to zswap and back with its tmpfiles entry, and has the kernel refuse a
 // compressor it does not have. It needs root, a zram provider and a swap
 // file LinuxIO can remove, so it runs only in the disposable test VM:
-// `make vm-test-memory-integration`. A host that starts mixed, as a fresh
+// `make test-vm-memory`. A host that starts mixed, as a fresh
 // zram-generator install leaves it, goes to disk first. Cleanup puts the
 // host back as it was: its swap files, its mode, the files LinuxIO manages
 // and the copies it made, zram-tools' start at boot, and the live sysctls

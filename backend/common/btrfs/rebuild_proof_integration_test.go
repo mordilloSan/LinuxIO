@@ -31,7 +31,7 @@ import (
 // and comes back on the same backing file (a rescan of its port), which no
 // loop device or device-mapper target can stage. LINUXIO_REBUILD_DISKS puts
 // other disks in their place, the SCSI disks the rig attaches with a WWN
-// (make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi), each deleted
+// (make test-vm-btrfs BTRFS_REBUILD_DISKS=scsi), each deleted
 // from its SCSI host as a disk that drops off its link (sd's remove runs
 // del_gendisk too) and found again by a scan of its address. It runs only in
 // the test VM and only on blank disks, since a PCI remove on a host would
@@ -385,7 +385,7 @@ func newRebuildRig(t *testing.T, wantBlank bool) *rebuildRig {
 	t.Helper()
 	serial, err := os.ReadFile("/sys/class/dmi/id/product_serial")
 	if err != nil || !strings.HasPrefix(string(serial), rigSerialPrefix) {
-		t.Skip("runs only in the LinuxIO test VM (make vm-test-btrfs-integration): it pulls its data disks off their bus")
+		t.Skip("runs only in the LinuxIO test VM (make test-vm-btrfs): it pulls its data disks off their bus")
 	}
 	t.Setenv("TMPDIR", "/var/tmp")
 	dir := t.TempDir()
@@ -403,7 +403,7 @@ func newRebuildRig(t *testing.T, wantBlank bool) *rebuildRig {
 		d := newRigDisk(t, specs[i], unusable)
 		if wantBlank {
 			if ok, err := blank(d.dev); err != nil || !ok {
-				unusable("%s is not blank (%v); run make vm-test-btrfs-integration without VM= so the VM is reverted first", d.dev, err)
+				unusable("%s is not blank (%v); run make test-vm-btrfs without VM= so the VM is reverted first", d.dev, err)
 			}
 		}
 		r.disks[name] = d
@@ -771,7 +771,7 @@ func (r *rebuildRig) unmount() {
 // and through Mount degraded.
 //
 // LINUXIO_REBUILD_PROOF_PHASE splits a check across a reboot, run by hand on
-// the VM N that a make vm-test-btrfs-integration run used (its home keeps
+// the VM N that a make test-vm-btrfs run used (its home keeps
 // btrfs.test), each phase with
 //
 //	make vm-ssh VM=N CMD='sudo env LINUXIO_RUN_BTRFS_INTEGRATION=1 LINUXIO_REBUILD_PROOF_PHASE=keep ./btrfs.test -test.run TestBtrfsRebuildProofIntegration -test.v'

@@ -11,7 +11,7 @@ and the longer shell programs behind them in `scripts/`.
 - [Running the checks](#running-the-checks): focused targets, `make test`,
   `make test-full`, the browser tests
 - [Development loop](#development-loop): hot reload and the VS Code tasks
-- [Builds and packages](#builds-and-packages): binaries, `make localinstall`,
+- [Builds and packages](#builds-and-packages): binaries, `make reinstall`,
   the DEB and RPM, the signed repositories
 - [Test VM](#test-vm): the disposable VMs for root, kernel, systemd and reboot
   checks
@@ -54,7 +54,7 @@ release does not carry is named at the end.
 | The build: Make, the C compiler, PAM and systemd headers | `build-essential`, `pkg-config`, `libpam0g-dev`, `libsystemd-dev` | `gcc`, `make`, `pkgconf-pkg-config`, `pam-devel`, `systemd-devel` | required |
 | nvm's download, and the version from git | `ca-certificates`, `curl`, `git` | the same | required |
 | `check-docs` (part of `make test`) and `update-build-pins` | `ripgrep`, `jq` | the same | required |
-| `make package-deb` or `make package-rpm`, and `make localinstall` | `debhelper` | `rpm-build`, `systemd-rpm-macros`, `selinux-policy-devel` | required |
+| `make package-deb` or `make package-rpm`, and `make reinstall` | `debhelper` | `rpm-build`, `systemd-rpm-macros`, `selinux-policy-devel` | required |
 | Go, only when no `go` is on PATH | `golang-go` | `golang` | required |
 | Checking and formatting shell scripts | `shellcheck`, `shfmt` | `ShellCheck` (Fedora packages no `shfmt`) | optional |
 | `test-auth-pam`, which skips without them | `libpam-wrapper`, `libnss-wrapper`, `libuid-wrapper` | `pam_wrapper`, `nss_wrapper`, `uid_wrapper` | optional |
@@ -143,7 +143,7 @@ cd LinuxIO
 make setup-system
 make setup
 make build
-make localinstall
+make reinstall
 ```
 
 The webserver embeds `backend/webserver/web/frontend/`, which is gitignored and
@@ -239,7 +239,7 @@ its log, `.cache/test-logs/test-frontend-browser.log`, is always without them.
 For frontend hot reload, start the backend through systemd and run `make dev`.
 Vite serves on port `3000` by default and proxies backend requests to port
 `8090`. Go/backend or bridge changes are rebuilt and installed with
-`make localinstall`.
+`make reinstall`.
 
 `make dev` starts only the Vite development server and tails LinuxIO logs. The
 backend still runs through systemd. `make dev-stop` stops Vite from any
@@ -280,11 +280,11 @@ a binding of the same key in the user's own `keybindings.json` wins over them.
 | --- | --- | --- |
 | `Ctrl+Shift+1` | `linuxioDevStatus.start` | Runs the `make dev` task. |
 | `Ctrl+Shift+2` | `linuxioDevStatus.stop` | Runs the `make dev-stop` task. |
-| `Ctrl+Shift+3` | `linuxioDevStatus.reinstall` | Asks for the sudo password in a masked prompt, then runs `make localinstall` in a visible terminal. |
+| `Ctrl+Shift+3` | `linuxioDevStatus.reinstall` | Asks for the sudo password in a masked prompt, then runs `make reinstall` in a visible terminal. |
 
-`make localinstall` calls `sudo` from the Makefile, and `sudo` caches credentials
+`make reinstall` calls `sudo` from the Makefile, and `sudo` caches credentials
 per terminal, so priming it first would not help. The reinstall command instead
-runs `make localinstall SUDO='sudo -A'` (`SUDO` defaults to `sudo` in
+runs `make reinstall SUDO='sudo -A'` (`SUDO` defaults to `sudo` in
 `mk/install.mk`) with `SUDO_ASKPASS` pointing at
 `.vscode/dev-status/askpass.sh`, which prints `$LINUXIO_SUDO_PASSWORD`. That
 variable is set only in the task's environment: the password is never written
@@ -325,7 +325,7 @@ report a version, at link time.
 
 ### Development install
 
-`make localinstall` installs this checkout as a package, the way a release
+`make reinstall` installs this checkout as a package, the way a release
 installs: it runs `make fastbuild`, picks the DEB or the RPM from
 `/etc/os-release` (the Debian or the RHEL family), assembles it as you from
 those programs (below) and installs it with `apt-get install --reinstall` or
@@ -401,7 +401,7 @@ make vm-create VM=2         # one more VM
 make vm-install             # make build-nocheck, then package this build in the VMs and install it
 make vm-ssh CMD='systemctl is-active linuxio.target'
 make test-vm-browser-rerun  # the Playwright specs in frontend/src/test/vm, on the VMs as they are
-make vm-test-btrfs-integration
+make test-vm-btrfs
 make vm-stop                # shut the VMs down; what is installed stays
 make vm-reset               # revert every disk to "clean" and stop the VMs
 make vm-update              # upgrade the packages in "clean" and take the snapshot again
@@ -563,13 +563,13 @@ shared lock can go once no checkout with the old lock is left.
 ### How a run picks its VMs
 
 A test target given no `VM` (`test-vm-backend`, `test-vm-browser` and the
-`vm-test-*` suites) picks its VMs. It first tries the lock of each of VMs 1 to
+`test-vm-<suite>` targets) picks its VMs. It first tries the lock of each of VMs 1 to
 9, so it sees every VM of its release other targets hold, then takes, in order,
 the free ones that exist and are off and hold no installed build, then those
 that hold one (`install` leaves `installed` in the VM's state folder; a revert,
 a create and a destroy remove it), then numbers that do not exist yet, which it
 creates (a first boot takes a few minutes), until it has what it wants: one for
-a `vm-test-*` suite, and for the others as many as the host's threads allow,
+a `test-vm-<suite>` run, and for the others as many as the host's threads allow,
 two for each VM, less the test VMs that run or that other targets hold
 (`test-vm-backend` no more than it has suites), or `VMS`.
 
@@ -592,7 +592,7 @@ fails, naming the busy VMs and what the memory check found. A first line that
 takes a VM holding a build says so (`VM 1 held an installed build, which the
 revert removes`).
 
-A picked VM's state is unknown, so a `vm-test-*` suite reverts it to `clean`
+A picked VM's state is unknown, so a `test-vm-<suite>` run reverts it to `clean`
 first (and creates it when it is missing), as the full runs do. With `VM=N` a
 suite runs on that VM as it is, and is refused when another target holds it;
 `VM` with a list is for the targets that act on several. `make vm-create VM=4`
@@ -632,7 +632,7 @@ release-update spec boots the first one again (not with `VM_KEEP=1`).
   created, counts as 4 GiB to come even when its target only stops or
   reverts it, so a run beside `vm-reset` may take fewer VMs than the host
   holds. Only a run that plans its own number is
-  held to the threads: one given `VMS` or `VM`, and a `vm-test-*` suite's one
+  held to the threads: one given `VMS` or `VM`, and a `test-vm-<suite>` run's one
   VM, start whatever else runs, with the memory checked.
 - Picking counts the VMs of its own release only: a VM of another release
   or distribution that another target holds and has not started yet is not
@@ -746,7 +746,7 @@ the profile's list with the assembling tools.
 
 Every target that needs the VM starts it if it is stopped and shuts it down
 when it ends, passed or failed (`vm-install`, `vm-ssh`, the `test-vm-*` and the
-`vm-test-*` ones), so no VM runs unused.
+`test-vm-<suite>` ones), so no VM runs unused.
 
 What was installed and the journal stay on its disks only until a target
 reverts it: a stopped VM may be reverted by any test target that picks it (one
@@ -780,7 +780,7 @@ create the socket at all (`docs/process-systemd-architecture.md`, "SELinux").
 `VM_RELEASE=noble` on a `vm-*` target selects a second VM on Ubuntu 24.04
 (kernel 6.8): the domain `linuxio-e2e-noble`, its `linuxio-e2e-noble-*`
 volumes and `~/.cache/linuxio-vm-noble`, beside the first one. It is there for
-`make vm-test-btrfs-integration VM_RELEASE=noble`, the root btrfs tests on a
+`make test-vm-btrfs VM_RELEASE=noble`, the root btrfs tests on a
 kernel before 6.19, where a signal does not abort a scrub or a replace. The
 test program is built without cgo, so it runs on the older glibc. The browser
 specs run there too (`make vm-install VM_RELEASE=noble`, then
@@ -1032,15 +1032,19 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
 
 ### Root suites
 
-The `vm-test-*` targets are the root suites. Each builds its test binaries on
+The `test-vm-<suite>` targets are the root suites, one for each suite:
+`test-vm-memory`, `test-vm-btrfs`, `test-vm-indexer`, `test-vm-docker`,
+`test-vm-packagekit`, `test-vm-relay`, `test-vm-userconfig`,
+`test-vm-filebrowser` and `test-vm-network` (made from `vm_suites` in
+`mk/vm.mk`, so a new suite gets its target with its name), each with a
+`-quiet` form. Each builds its test binaries on
 the host into `.cache/vm`, static so they also run on the older glibc of
 `VM_RELEASE=noble`, and the script's `test` command copies them into the VM,
 prints its kernel version and runs them as root, with the test patterns of the
 matching host target. Without `VM` a suite picks a free VM and reverts it to
 `clean` first; with `VM=N` it runs on that VM as it is.
 
-`test-vm-backend` runs every root suite: the four with a target of their own
-(below), and five without. It picks as many free VMs as the CPUs and the memory
+`test-vm-backend` runs every root suite. It picks as many free VMs as the CPUs and the memory
 allow, one for each suite at most, creates the ones it needs and reverts each
 to `clean` so the run starts from a known state; it installs no build, since
 the suites bring their own test binaries.
@@ -1057,7 +1061,7 @@ after another on it, the later ones on what the earlier left. The first failure
 ends that VM's suites; the other VMs take what is left of the queue. With more
 than one VM each one's output is in `.cache/test-logs/vm-N-test.log`.
 
-The five without a target:
+Five of the suites:
 
 - `indexer` is the disposable-host smoke test
   ([Indexer](../indexer.md#disposable-host-smoke-test)). It needs the
@@ -1091,11 +1095,11 @@ The five without a target:
   after which its dnf backend finds nothing until a refresh; without that
   transaction it fetches a cache itself. Both backends answer an empty
   result, not PackageKit's package-not-found error. Run it with
-  `make test-vm-backend SUITES=packagekit VMS=1`, and `DISTRO=fedora`.
+  `make test-vm-packagekit`, and `DISTRO=fedora`.
 
 #### btrfs and file browser
 
-`vm-test-btrfs-integration` builds the `common/btrfs` and
+`test-vm-btrfs` builds the `common/btrfs` and
 `bridge/handlers/storage` test binaries on the host, prints the VM's kernel
 version and runs the same tests as `test-btrfs-integration`, as root in the VM.
 
@@ -1128,14 +1132,14 @@ udev stopped.
 `BTRFS_INTEGRATION_RUN` applies to the storage test binary too, and the rig
 fails a pattern that matches none of a binary's tests, so a run narrowed to the
 rebuild names one of the storage tests as well:
-`make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
+`make test-vm-btrfs BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild|Member)Integration$$'`.
 
-`vm-test-filebrowser-root` does the same for the file browser's root-only
+`test-vm-filebrowser` does the same for the file browser's root-only
 ownership tests (`test-filebrowser-root`).
 
 #### Memory
 
-`vm-test-memory-integration` builds the `bridge/handlers/memory` test binary on
+`test-vm-memory` builds the `bridge/handlers/memory` test binary on
 the host and runs the memory suite (`suite_memory` in
 `packaging/vm/linuxio-vm.sh`) as root in the VM: the swap files LinuxIO
 creates, resizes, removes and moves, the modes and the drain, through the
@@ -1219,7 +1223,7 @@ changes stay in the VM until `make vm-reset` reverts its disks.
 
 #### Relay
 
-`vm-test-relay-root` builds the `bridge/cmd` test binary on the host and runs
+`test-vm-relay` builds the `bridge/cmd` test binary on the host and runs
 the bridge-to-job-host relay tests (`jobs_relay_test.go`) as root in the VM.
 The tests serve a host in-process and the relay dials it without starting its
 socket unit, which as root would call systemd, so they also run as the invoking
@@ -1254,7 +1258,7 @@ itself, such as the `CC` and `CXX` that scan-build passes in `analyze-auth`.
 | `BACKEND_DIR` | Auto-detected `backend/` or repository root | Go module directory. |
 | `CACHE_DIR` | `$(REPO_ROOT)/.cache` | Make caches, logs, and analysis artifacts. |
 | `BIN_DIR` | `$(REPO_ROOT)/build` | Built binary output directory. |
-| `PACKAGES_DIR` | `$(BIN_DIR)/packages` | Where `package-deb`, `package-rpm` and `localinstall` put the packages, and where `test-packages`, `repo-apt` and `repo-rpm` read them; `make clean` removes the LinuxIO packages in it. |
+| `PACKAGES_DIR` | `$(BIN_DIR)/packages` | Where `package-deb`, `package-rpm` and `reinstall` put the packages, and where `test-packages`, `repo-apt` and `repo-rpm` read them; `make clean` removes the LinuxIO packages in it. |
 | `RELEASE_NOTES` | none | The release notes (Markdown) `package-deb` and `package-rpm` write into the packages' changelog; without them it names the version alone. |
 | `REPO_DIR` | `$(BIN_DIR)/repo` | The signed repositories `repo-apt` and `repo-rpm` add to, `apt/` and `rpm/`. |
 | `REPO_SIGNING_KEY` | none | The key in the GnuPG keyring that `repo-apt` and `repo-rpm` sign with; required by both. |
@@ -1293,7 +1297,7 @@ an intentional user-local tool directory.
 | `GOVULNCHECK_VERSION` | the pin in `packaging/build/pins.env` | govulncheck version installed by Make. |
 | `ACTIONLINT` | `$(GO_TOOLS_DIR)/bin/actionlint` | actionlint executable, which `check-actions` runs. |
 | `ACTIONLINT_VERSION` | the pin in `packaging/build/pins.env` | actionlint version installed by Make. |
-| `SUDO` | `sudo` | The command `setup-system`, `setup-vm` and `localinstall` run the package manager through. |
+| `SUDO` | `sudo` | The command `setup-system`, `setup-vm` and `reinstall` run the package manager through. |
 | `GOLANGCI_LINT_OPTS` | `--modules-download-mode=mod` | Additional golangci-lint options. |
 
 Go is not installed by `make setup`: any Go 1.21 or newer on PATH works
@@ -1338,7 +1342,7 @@ These are consumed by particular targets rather than global defaults:
 
 - `BRIDGE_SHA256` supplies the bridge digest embedded by `build-backend`.
 - `PACKAGE_VERSION` is the version `package-deb`, `package-rpm`,
-  `localinstall` and the test VMs' install give the package; from git unless
+  `reinstall` and the test VMs' install give the package; from git unless
   given.
 - `LINUXIO_CWRAP_LIBDIR` points `test-auth-pam` at wrapper libraries installed
   outside standard system library directories.
@@ -1376,6 +1380,11 @@ runs an audit, applies `npm audit fix` only if the audit fails, and reports
 any remaining vulnerabilities. A clean audit skips fixes. Audit fixes
 can also update dependencies outside the selection. Selecting nothing skips
 installation and audit fixes; Go dependencies are not updated by this target.
+
+`make audit-fix-frontend` runs `npm audit fix` alone, with no picker, for a
+security alert on a transitive package whose fix the existing version ranges
+already allow. Without `--force` it never moves a package to a new major
+version, and it prints no commit message.
 
 After a successful update the target prints a suggested Conventional Commits
 message built from the `package.json` changes: `chore(deps): update dependency
@@ -1443,42 +1452,54 @@ colour, as every dashboard card's does.
 ## Target index
 
 `make help` prints the common targets only (the `help_common` list in the
-`Makefile`); `make help-full` (or `make help FULL=1`) prints the full index.
-`make help --full` is not possible, because Make parses dashed words itself.
-The full index groups the supported targets as follows:
+`Makefile`); `make help-full` (or `make help FULL=1`) prints every target a
+person runs, and `make help-<group>` those of one section: `setup`, `checks`,
+`test`, `vm`, `dev`, `build`, `install` or `other`. `make help --full` is not
+possible, because Make parses dashed words itself. `make help-overrides`
+prints the few variables a person sets, with an example of each, and then
+every name a command line may set.
 
-- setup: `setup-system`, `setup`, `setup-vm`, `setup-frontend`, `ensure-node`, `ensure-go`,
-  `ensure-golint`, `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
-  `ensure-actionlint`,
-  `update-deps`, `update-go-deps`, `update-build-pins`, `update-agent-pins`,
-  `record-subagent-trace`
-- frontend checks: `lint`, `lint-only`, `format-frontend` (Oxfmt alone, for
-  when Oxlint fails on files you are not changing), `tsc`, `tsc-only`, `test-frontend`,
-  `test-frontend-only`, `lint-ci`, `tsc-ci`, `test-frontend-ci`,
-  `check-frontend`, `setup-frontend-browser`, `check-frontend-browser`,
-  `test-frontend-browser`,
-  `update-frontend-screenshots`
-- backend checks: `golint`, `golint-only`, `test-backend`, `test-go`, `deadcode`,
-  `deadcode-only`, `check-backend`, `test-auth`, `test-auth-protocol`,
-  `test-auth-pam`, `test-docker-update-integration`,
-  `test-assistant-agent-integration`,
-  `test-filebrowser-root`, `check-c-build-deps`
-- analysis: `bundle-metrics`, `compiler-coverage`, `analyze`, `analyze-auth`
-- builds and development: `test`, `test-full`, `build`, `build-nocheck`, `fastbuild`,
-  `build-vite`, `build-backend`, `build-bridge`, `build-auth`, `build-cli`,
-  `build-docker-update`, `build-leak-profile`, `third-party-notices`,
-  `generate`, `dev-prep`, `dev`, `dev-stop`, `dev-status-install`,
-  `dev-status-uninstall`, `clean`, `cloc`
-- installation: `localinstall`, `package-root`, `package-deb`,
-  `package-rpm`, `test-packages`, `test-packaging-scripts`, `repo-apt`,
-  `repo-rpm`
-- test VM: `check-vm-host`, `test-vm-browser`, `vm-create`, `vm-install`, `vm-ssh`, `vm-stop`, `vm-reset`, `vm-update`, `vm-update-build`, `vm-destroy`,
-  `vm-test-btrfs-integration`, `vm-test-memory-integration`,
-  `vm-test-filebrowser-root`, `vm-test-relay-root`, `test-vm-backend`,
-  `test-vm-browser-rerun`, `test-vm-all`
-- documentation: `help-overrides`, `check-docs` (the docs index in
-  `docs/README.md`, and the paths and links docs name), `check-make-vars`
-  (the variables make command lines set, against `command_line_vars`)
+The index is generated from the `## text` beside each target
+(`scripts/help.awk`), so it is not repeated here. A target that only another
+target, a workflow or `scripts/lanes.sh` runs has a plain `# text` in place of
+the `## text` and is in no list. It stays callable, and Tab completion still
+offers it:
 
-`_build-binaries` is an internal implementation target. It remains callable
-for diagnostics but is not part of the normal user workflow.
+- tool installers: `ensure-node`, `ensure-go`, `ensure-golint`,
+  `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
+  `ensure-actionlint`, `setup-frontend`, `dev-prep`, `check-c-build-deps`
+- the lanes of `make test`, without their setup: `lint-only`, `tsc-only`,
+  `test-frontend-only`, `golint-only`, `deadcode-only`, `test-backend`,
+  `test-auth`, `test-auth-protocol`, `test-auth-pam`
+- the workflows' own: `ci-frontend-deps`, `lint-ci`, `tsc-ci`,
+  `test-frontend-ci`, `print-binaries`, `print-bin-dir`, `test-packages`,
+  `repo-apt`, `repo-rpm`
+- the parts of a build: `build-vite`, `build-binaries`, `build-go-binaries`,
+  `build-backend`, `build-bridge`, `build-auth`, `build-cli`,
+  `build-docker-update`, `build-worker`, `build-claude-relay`,
+  `build-indexer`, `build-monitoring`, `third-party-notices`, `package-root`
+
+A new target gets a `## text` when a person is meant to type it, and a `# text`
+otherwise.
+
+### What a pull request runs
+
+The `Check` workflow (`.github/workflows/lint-test.yml`) runs the parts of
+`make test` through the same targets, one job each:
+
+| Job | Target |
+| --- | --- |
+| `lint-backend` | `make golint`, then fails when it rewrote a file |
+| `lint-frontend`, `typescript-checks`, `frontend-tests` | `make lint-ci`, `make tsc-ci`, `make test-frontend-ci` |
+| `backend-tests` | `make test-backend` |
+| `auth-analysis` | `make analyze-auth` |
+| `repo-checks` | `make check-docs check-make-vars check-actions check-systemd test-packaging-scripts` |
+| `host-tests` | `make test-docker-update-integration` and `make test-filebrowser-root`, which need Docker and root and no test VM |
+
+The dead-code scan of `make test` is informational and has no job. A check
+added to `make test` gets a job here, or a place in `repo-checks`.
+
+No job starts a test VM: the `test-vm-*` targets, the browser specs
+(`test-frontend-browser`, whose screenshots are compared with ones made on the
+development machine) and the assistant agent install test (which needs
+`claude` on the PATH) are run from a checkout.

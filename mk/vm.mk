@@ -17,8 +17,8 @@ VM_RELEASE ?=
 export LINUXIO_VM_RELEASE := $(VM_RELEASE)
 # There can be several VMs of a release, numbered from 1, so targets run side
 # by side and the browser specs run on several at once. The test targets
-# (test-vm-backend, test-vm-browser, vm-test-*) pick free VMs when VM names
-# none (pick in the script): one for a vm-test-* suite, and as many as the
+# (test-vm-backend, test-vm-browser, test-vm-<suite>) pick free VMs when VM names
+# none (pick in the script): one for a test-vm-<suite> run, and as many as the
 # CPUs and the memory allow for the others (test-vm-backend no more than it has
 # suites), or VMS. vm-create, vm-destroy and vm-ssh act on VM 1 or the one VM
 # names; the other targets on every VM that exists, 1 to 9 (asked of the
@@ -45,7 +45,7 @@ vm_all = "$(vm_script)" $(if $(filter 1,$(words $(VM))),,each "$$vm_set")
 VM_KEEP ?=
 vm_stop := $(if $(VM_KEEP),true,"$(vm_script)" stop)
 vm_stop_all = $(if $(VM_KEEP),true,$(vm_all) stop)
-# The VM that vm-create, vm-destroy and vm-ssh act on, and a vm-test-* target
+# The VM that vm-create, vm-destroy and vm-ssh act on, and a test-vm-<suite> target
 # given VM.
 vm_one = $(if $(word 2,$(VM)),$(error VM='$(VM)' names several VMs; $@ acts on one),$(or $(VM),1))
 # A target locks the VMs it acts on as the first line of its recipe, in the
@@ -190,7 +190,7 @@ endif
 endif
 endif
 
-# $(call vm_suite,SUITE) is the recipe of one vm-test-* target. Without VM it
+# $(call vm_suite,SUITE) is the recipe of one test-vm-<suite> target. Without VM it
 # picks a free VM, whose state it cannot know, so it brings it to clean first
 # (prepare: created when missing, reverted); VM=N runs on that VM as it is.
 define vm_suite
@@ -203,19 +203,15 @@ $(if $(VM),,"$(vm_script)" prepare)
 "$(vm_script)" test "$(vm_test_dir)" $(1)
 endef
 
-vm-test-btrfs-integration: ensure-go ## Run the root btrfs and partition kernel tests in the test VM
-	@$(call vm_suite,btrfs)
-
-vm-test-memory-integration: ensure-go ## Run the root swap file, mode and drain tests in the test VM
-	@$(call vm_suite,memory)
-
-vm-test-filebrowser-root: ensure-go ## Run the root-only file browser ownership tests in the test VM
-	@$(call vm_suite,filebrowser)
-
-vm-test-relay-root: ensure-go ## Run the bridge-to-job-host relay tests as root in the test VM
-	@$(call vm_suite,relay)
-
 ##@ Tests|green
+# One target for each suite of vm_suites, so one suite needs no SUITES. The
+# indexer suite installs the LinuxIO build, as test-vm-backend does for it.
+vm_suite_targets := $(addprefix test-vm-,$(vm_suites))
+quiet_aliases += $(addsuffix -quiet,$(vm_suite_targets))
+test-vm-indexer: build-nocheck
+$(vm_suite_targets): test-vm-%: ensure-go ## test-vm-<suite>: Run one root suite in a free test VM, reverted to clean first (VM=N: on that VM as it is). The suites: @SUITES@
+	@$(call vm_suite,$*)
+
 # As many free VMs as the host's threads and the memory allow, one for each suite at
 # most, since a VM without a suite would only be reverted (pick); VMS=1 runs
 # them one after another on one. Each is created when it is missing and
