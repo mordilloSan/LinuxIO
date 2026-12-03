@@ -676,7 +676,13 @@ make vm-destroy             # delete the first VM and its volumes; the cache sta
   the domain off for what is missing: libvirt's DHCP server offers an address without
   its 3 s ping when it pinged it in the last 30 s, which is fast enough for
   the initrd's DHCP client to take the VM's address, and the system then
-  gets another, where no spec looks for it. `jobs-phase2.spec.ts`
+  gets another, where no spec looks for it. Each returns once the new boot
+  answers SSH, before the boot has ended: the root job host starts only after
+  `linuxio-btrfs-degraded.service`, which takes 12 s in some boots of a VM
+  with a pool (those where udev held the pool's mount back), and a
+  mutation of a session signed in before that answers `503` (`docs/jobs.md`).
+  `jobs-phase5b.spec.ts`, which may follow a file that ends with a reboot,
+  waits for the host before each save of its page. `jobs-phase2.spec.ts`
   removes its slow package's apt source when it ends (PackageKit fails every
   refresh while a source without a Release file is there),
   installs Docker's Compose plugin, creates a btrfs pool on `vdb` and `vdc`
