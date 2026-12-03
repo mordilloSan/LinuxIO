@@ -26,7 +26,7 @@ Everything a release is built from is named in the repository:
 `packaging/build/pins.env` is `KEY=value` lines: the Makefile reads Node and
 the Go tools from it (`make setup` installs exactly those versions, and
 reinstalls a Go tool whose build information names another version), and the
-workflows read it into their environment. `make localinstall` and the test VMs
+workflows read it into their environment. `make reinstall` and the test VMs
 build with the developer's own system libraries; only a release is built in
 the pinned images.
 

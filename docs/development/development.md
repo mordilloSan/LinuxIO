@@ -11,7 +11,7 @@ and the longer shell programs behind them in `scripts/`.
 - [Running the checks](#running-the-checks): focused targets, `make test`,
   `make test-full`, the browser tests
 - [Development loop](#development-loop): hot reload and the VS Code tasks
-- [Builds and packages](#builds-and-packages): binaries, `make localinstall`,
+- [Builds and packages](#builds-and-packages): binaries, `make reinstall`,
   the DEB and RPM, the signed repositories
 - [Test VM](#test-vm): the disposable VMs for root, kernel, systemd and reboot
   checks
@@ -54,7 +54,7 @@ release does not carry is named at the end.
 | The build: Make, the C compiler, PAM and systemd headers | `build-essential`, `pkg-config`, `libpam0g-dev`, `libsystemd-dev` | `gcc`, `make`, `pkgconf-pkg-config`, `pam-devel`, `systemd-devel` | required |
 | nvm's download, and the version from git | `ca-certificates`, `curl`, `git` | the same | required |
 | `check-docs` (part of `make test`) and `update-build-pins` | `ripgrep`, `jq` | the same | required |
-| `make package-deb` or `make package-rpm`, and `make localinstall` | `debhelper` | `rpm-build`, `systemd-rpm-macros`, `selinux-policy-devel` | required |
+| `make package-deb` or `make package-rpm`, and `make reinstall` | `debhelper` | `rpm-build`, `systemd-rpm-macros`, `selinux-policy-devel` | required |
 | Go, only when no `go` is on PATH | `golang-go` | `golang` | required |
 | Checking and formatting shell scripts | `shellcheck`, `shfmt` | `ShellCheck` (Fedora packages no `shfmt`) | optional |
 | `test-auth-pam`, which skips without them | `libpam-wrapper`, `libnss-wrapper`, `libuid-wrapper` | `pam_wrapper`, `nss_wrapper`, `uid_wrapper` | optional |
@@ -143,7 +143,7 @@ cd LinuxIO
 make setup-system
 make setup
 make build
-make localinstall
+make reinstall
 ```
 
 The webserver embeds `backend/webserver/web/frontend/`, which is gitignored and
@@ -239,7 +239,7 @@ its log, `.cache/test-logs/test-frontend-browser.log`, is always without them.
 For frontend hot reload, start the backend through systemd and run `make dev`.
 Vite serves on port `3000` by default and proxies backend requests to port
 `8090`. Go/backend or bridge changes are rebuilt and installed with
-`make localinstall`.
+`make reinstall`.
 
 `make dev` starts only the Vite development server and tails LinuxIO logs. The
 backend still runs through systemd. `make dev-stop` stops Vite from any
@@ -280,11 +280,11 @@ a binding of the same key in the user's own `keybindings.json` wins over them.
 | --- | --- | --- |
 | `Ctrl+Shift+1` | `linuxioDevStatus.start` | Runs the `make dev` task. |
 | `Ctrl+Shift+2` | `linuxioDevStatus.stop` | Runs the `make dev-stop` task. |
-| `Ctrl+Shift+3` | `linuxioDevStatus.reinstall` | Asks for the sudo password in a masked prompt, then runs `make localinstall` in a visible terminal. |
+| `Ctrl+Shift+3` | `linuxioDevStatus.reinstall` | Asks for the sudo password in a masked prompt, then runs `make reinstall` in a visible terminal. |
 
-`make localinstall` calls `sudo` from the Makefile, and `sudo` caches credentials
+`make reinstall` calls `sudo` from the Makefile, and `sudo` caches credentials
 per terminal, so priming it first would not help. The reinstall command instead
-runs `make localinstall SUDO='sudo -A'` (`SUDO` defaults to `sudo` in
+runs `make reinstall SUDO='sudo -A'` (`SUDO` defaults to `sudo` in
 `mk/install.mk`) with `SUDO_ASKPASS` pointing at
 `.vscode/dev-status/askpass.sh`, which prints `$LINUXIO_SUDO_PASSWORD`. That
 variable is set only in the task's environment: the password is never written
@@ -325,7 +325,7 @@ report a version, at link time.
 
 ### Development install
 
-`make localinstall` installs this checkout as a package, the way a release
+`make reinstall` installs this checkout as a package, the way a release
 installs: it runs `make fastbuild`, picks the DEB or the RPM from
 `/etc/os-release` (the Debian or the RHEL family), assembles it as you from
 those programs (below) and installs it with `apt-get install --reinstall` or
@@ -1258,7 +1258,7 @@ itself, such as the `CC` and `CXX` that scan-build passes in `analyze-auth`.
 | `BACKEND_DIR` | Auto-detected `backend/` or repository root | Go module directory. |
 | `CACHE_DIR` | `$(REPO_ROOT)/.cache` | Make caches, logs, and analysis artifacts. |
 | `BIN_DIR` | `$(REPO_ROOT)/build` | Built binary output directory. |
-| `PACKAGES_DIR` | `$(BIN_DIR)/packages` | Where `package-deb`, `package-rpm` and `localinstall` put the packages, and where `test-packages`, `repo-apt` and `repo-rpm` read them; `make clean` removes the LinuxIO packages in it. |
+| `PACKAGES_DIR` | `$(BIN_DIR)/packages` | Where `package-deb`, `package-rpm` and `reinstall` put the packages, and where `test-packages`, `repo-apt` and `repo-rpm` read them; `make clean` removes the LinuxIO packages in it. |
 | `RELEASE_NOTES` | none | The release notes (Markdown) `package-deb` and `package-rpm` write into the packages' changelog; without them it names the version alone. |
 | `REPO_DIR` | `$(BIN_DIR)/repo` | The signed repositories `repo-apt` and `repo-rpm` add to, `apt/` and `rpm/`. |
 | `REPO_SIGNING_KEY` | none | The key in the GnuPG keyring that `repo-apt` and `repo-rpm` sign with; required by both. |
@@ -1297,7 +1297,7 @@ an intentional user-local tool directory.
 | `GOVULNCHECK_VERSION` | the pin in `packaging/build/pins.env` | govulncheck version installed by Make. |
 | `ACTIONLINT` | `$(GO_TOOLS_DIR)/bin/actionlint` | actionlint executable, which `check-actions` runs. |
 | `ACTIONLINT_VERSION` | the pin in `packaging/build/pins.env` | actionlint version installed by Make. |
-| `SUDO` | `sudo` | The command `setup-system`, `setup-vm` and `localinstall` run the package manager through. |
+| `SUDO` | `sudo` | The command `setup-system`, `setup-vm` and `reinstall` run the package manager through. |
 | `GOLANGCI_LINT_OPTS` | `--modules-download-mode=mod` | Additional golangci-lint options. |
 
 Go is not installed by `make setup`: any Go 1.21 or newer on PATH works
@@ -1342,7 +1342,7 @@ These are consumed by particular targets rather than global defaults:
 
 - `BRIDGE_SHA256` supplies the bridge digest embedded by `build-backend`.
 - `PACKAGE_VERSION` is the version `package-deb`, `package-rpm`,
-  `localinstall` and the test VMs' install give the package; from git unless
+  `reinstall` and the test VMs' install give the package; from git unless
   given.
 - `LINUXIO_CWRAP_LIBDIR` points `test-auth-pam` at wrapper libraries installed
   outside standard system library directories.

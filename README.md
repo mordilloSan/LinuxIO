@@ -142,7 +142,7 @@ The package puts the `linuxio` command in `/usr/bin` and eight programs in
 `linuxio-docker-update`, `linuxio-indexer`, `linuxio-monitoring`,
 `linuxio-worker`, and `linuxio-claude-relay`. Only `linuxio` is a command to
 type (`man linuxio`); the programs systemd runs as root are installed so only
-root can start them. From a checkout, `make localinstall` builds the binaries
+root can start them. From a checkout, `make reinstall` builds the binaries
 in `build/`, packages them as a DEB or an RPM and installs that package with
 `apt` or `dnf`.
 

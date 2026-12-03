@@ -71,11 +71,13 @@ test-frontend-only: # Run frontend unit tests without setup prerequisites
 test-frontend-ci: ci-frontend-deps # Install locked frontend deps and run frontend tests
 	@$(MAKE) --no-print-directory test-frontend-only
 
-setup-frontend-browser: ensure-node setup-frontend ## Install Playwright Chromium
+##@ Toolchain setup|green
+setup-frontend-browser: ensure-node setup-frontend ## Install Playwright Chromium, which only the browser tests need
 	@echo "🌐 Installing Playwright Chromium..."
 	@cd "$(frontend_dir)" && ./node_modules/.bin/playwright install chromium
 	@echo "✅ Playwright Chromium installed!"
 
+##@ Tests|green
 # Playwright lists the folders `install chromium` fills for the version in
 # package.json; one that is missing means the download has not run for it, and
 # every spec would fail on the same launch error after the frontend is built.

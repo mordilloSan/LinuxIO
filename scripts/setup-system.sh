@@ -35,7 +35,7 @@ case " ${ID} ${ID_LIKE} " in
 		ca-certificates curl git
 		# make test: check-docs, update-build-pins and the shell checks
 		ripgrep jq
-		# make package-deb and make localinstall
+		# make package-deb and make reinstall
 		debhelper
 	)
 	optional=(
@@ -54,7 +54,7 @@ case " ${ID} ${ID_LIKE} " in
 		gcc make pkgconf-pkg-config pam-devel systemd-devel
 		ca-certificates curl git
 		ripgrep jq
-		# make package-rpm and make localinstall
+		# make package-rpm and make reinstall
 		rpm-build systemd-rpm-macros selinux-policy-devel
 	)
 	optional=(

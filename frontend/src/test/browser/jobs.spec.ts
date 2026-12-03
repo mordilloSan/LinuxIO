@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// Opt-in check against an installed LinuxIO (`make localinstall`) with Docker,
+// Opt-in check against an installed LinuxIO (`make reinstall`) with Docker,
 // not the browser fixture: it really updates LINUXIO_E2E_CONTAINER, a running
 // container with an update available whose update takes a few seconds.
 const enabled = process.env.LINUXIO_E2E_DOCKER === "1";
