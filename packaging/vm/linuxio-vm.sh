@@ -180,6 +180,8 @@ readonly SSH_OPTS=(
 	-i "${STATE}/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes
 	-o UserKnownHostsFile="${STATE}/known_hosts" -o StrictHostKeyChecking=accept-new
 	-o ConnectTimeout=5 -o ServerAliveInterval=15 -o LogLevel=ERROR
+	# The host's ssh_config may send the developer's LC_* to a VM without that locale.
+	-o SetEnv=LC_ALL=C.UTF-8
 )
 SEED_PID=""
 IP=""
