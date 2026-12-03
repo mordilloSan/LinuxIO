@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, render } from "@/test/render";
+import { act, fireEvent, render } from "@/test/render";
 
 import Terminal from "./Terminal";
 
@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => {
     resize: vi.fn(),
     write: vi.fn(),
     onData: null as ((data: Uint8Array) => void) | null,
+    onClose: null as (() => void) | null,
+    onProgress: null as ((progress: unknown) => void) | null,
     status: "open",
   });
   return {
@@ -26,17 +28,25 @@ const mocks = vi.hoisted(() => {
     getStream: vi.fn(),
     openTerminalStream: vi.fn(),
     openTerminalLoginStream: vi.fn(),
+    // The terminal's search: whether the text was found.
+    find: vi.fn(),
     terminal: {
       cols: 80,
       rows: 24,
-      focus() {},
+      focus: vi.fn(),
       clear() {},
-      reset() {},
+      clearSelection: vi.fn(),
+      dispose: vi.fn(),
+      // As xterm does: a reset terminal has no mode on.
+      reset() {
+        mocks.terminal.modes.bracketedPasteMode = false;
+      },
       write(_data: string, done?: () => void) {
         done?.();
       },
       input: vi.fn(),
       modes: { bracketedPasteMode: false },
+      options: { disableStdin: false },
       parser: {
         registerCsiHandler: vi.fn(),
       },
@@ -71,16 +81,35 @@ vi.mock("@/utils/terminalTab", () => ({
 }));
 // xterm itself needs a real canvas; run onReady with a fake terminal instead.
 vi.mock("@/hooks/useXtermStreamTerminal", async () => {
-  const { useEffect } = await import("react");
+  const { useEffect, useEffectEvent } = await import("react");
   return {
     useXtermStreamTerminal: ({
+      keep,
       onReady,
+      sessionKey,
+      streamRef,
     }: {
+      keep?: { current: unknown };
       onReady?: (terminal: unknown) => (() => void) | void;
+      sessionKey?: string;
+      streamRef: { current: unknown };
     }) => {
-      useEffect(() => onReady?.(mocks.terminal), [onReady]);
+      const hasStream = useEffectEvent(() => streamRef.current !== null);
+      // As the hook does: set up once per session, not on every render.
+      const ready = useEffectEvent(() => onReady?.(mocks.terminal));
+      useEffect(() => {
+        if (keep) keep.current = null;
+        const cleanup = ready();
+        return () => {
+          // As the hook does: a terminal whose stream is open is kept.
+          const park = keep != null && hasStream();
+          cleanup?.();
+          if (park) keep.current = { fitAddon: {}, terminal: mocks.terminal };
+        };
+      }, [keep, sessionKey]);
       return {
         containerRef: { current: null },
+        find: mocks.find,
         terminalRef: { current: mocks.terminal },
         writeData: vi.fn(),
       };
@@ -108,6 +137,12 @@ beforeEach(() => {
   mocks.stopListening.mockReset();
   mocks.terminal.modes.bracketedPasteMode = false;
   mocks.terminal.input.mockReset();
+  mocks.terminal.dispose.mockReset();
+  mocks.terminal.clearSelection.mockReset();
+  mocks.terminal.focus.mockReset();
+  mocks.find.mockReset().mockReturnValue(true);
+  mocks.terminal.options.disableStdin = false;
+  sessionStorage.clear();
   mocks.existing = mocks.fakeStream();
   mocks.getStream.mockReset().mockImplementation(() => mocks.existing);
   mocks.openTerminalStream
@@ -335,18 +370,22 @@ describe("Terminal command from the Assistant in another tab", () => {
     }
   });
 
-  it("forgets what a reattached shell did last once the shell says otherwise", () => {
-    // Left at a prompt that takes pastes, then found again.
+  it("finds the paste mode its kept terminal read while the page was away", () => {
+    // Left at a prompt that takes pastes.
     const first = render(<Terminal />);
     act(() => mocks.pasteMode(true));
     first.unmount();
+    // The shell started a program with nobody looking: its terminal, which
+    // it went on writing to, saw bracketed paste go off.
     mocks.terminal.modes.bracketedPasteMode = false;
     render(<Terminal />);
-    // The shell starts a program that takes no paste.
-    act(() => mocks.pasteMode(false));
 
-    act(() => mocks.fromOtherTab?.("one\ntwo"));
+    act(() => mocks.fromOtherTab?.("uptime"));
     expect(mocks.terminal.input).not.toHaveBeenCalled();
+
+    act(() => mocks.pasteMode(true));
+    act(() => mocks.existing.onData?.(new Uint8Array([36])));
+    expect(mocks.terminal.input).toHaveBeenCalledWith("uptime");
   });
 
   it("types one line into a shell that never shows a paste mode", () => {
@@ -379,5 +418,229 @@ describe("Terminal command from the Assistant in another tab", () => {
     render(<Terminal />).unmount();
     expect(mocks.fromOtherTab).not.toBeNull();
     expect(mocks.stopListening).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Terminal shell lifetime", () => {
+  it("says so when the shell ends", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />);
+      act(() => mocks.existing.onClose?.());
+      expect(write).toHaveBeenCalledWith(
+        expect.stringContaining("The shell has ended"),
+      );
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("types into a shell that Reset started as into the first", () => {
+    vi.useFakeTimers();
+    try {
+      const { getByRole } = render(<Terminal />);
+      const fresh = mocks.fakeStream();
+      mocks.openTerminalStream.mockImplementation(() => fresh);
+      act(() => getByRole("button", { name: "Reset terminal" }).click());
+      expect(mocks.existing.close).toHaveBeenCalledTimes(1);
+
+      // A program has the new shell's terminal when the command comes.
+      act(() => mocks.pasteMode(true));
+      act(() => mocks.pasteMode(false));
+      act(() => mocks.fromOtherTab?.("uptime"));
+      act(() => void vi.advanceTimersByTime(5000));
+      expect(mocks.terminal.input).not.toHaveBeenCalled();
+
+      act(() => mocks.pasteMode(true));
+      act(() => fresh.onData?.(new Uint8Array([36])));
+      expect(mocks.terminal.input).toHaveBeenCalledWith("uptime");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not take what the shell before a Reset did for the new shell's", () => {
+    vi.useFakeTimers();
+    try {
+      // Left at a prompt that takes pastes, then found again in its terminal.
+      const first = render(<Terminal />);
+      act(() => mocks.pasteMode(true));
+      first.unmount();
+      const { getByRole } = render(<Terminal />);
+
+      // Reset resets the terminal too; the new shell has shown no prompt yet.
+      act(() => getByRole("button", { name: "Reset terminal" }).click());
+      act(() => mocks.fromOtherTab?.("uptime"));
+      expect(mocks.terminal.input).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the shell writing to its terminal while the page is away", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />).unmount();
+      const output = new Uint8Array([104, 105]);
+      act(() => mocks.existing.onData?.(output));
+      expect(write).toHaveBeenCalledWith(output);
+      expect(mocks.existing.close).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("disposes of the kept terminal when its shell ends while the page is away", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />).unmount();
+      act(() => mocks.existing.onClose?.());
+      expect(mocks.terminal.dispose).toHaveBeenCalledTimes(1);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+});
+
+describe("Terminal search", () => {
+  it("looks for the text from the bottom, then for the match before or after", () => {
+    const { getByLabelText } = render(<Terminal />);
+    const field = getByLabelText("Search the terminal");
+
+    fireEvent.change(field, { target: { value: "error" } });
+    // A new text starts again from the latest output.
+    expect(mocks.terminal.clearSelection).toHaveBeenCalledTimes(1);
+    expect(mocks.find).toHaveBeenLastCalledWith("error", false);
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(mocks.find).toHaveBeenLastCalledWith("error", false);
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(mocks.find).toHaveBeenLastCalledWith("error", true);
+    expect(mocks.find).toHaveBeenCalledTimes(3);
+    expect(mocks.terminal.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the text is nowhere, and returns to the terminal on Escape", () => {
+    mocks.find.mockReturnValue(false);
+    const { getByLabelText, getByRole } = render(<Terminal />);
+    const field = getByLabelText("Search the terminal");
+
+    fireEvent.change(field, { target: { value: "nowhere" } });
+    expect(getByRole("status").textContent).toBe("No match");
+
+    // Escape clears the text first, and leaves the field once it is empty.
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(getByRole("status").textContent).toBe("");
+    expect(mocks.terminal.focus).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(mocks.terminal.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the search with the output Reset clears, and the selection with the visit", () => {
+    mocks.find.mockReturnValue(false);
+    const { getByLabelText, getByRole, unmount } = render(<Terminal />);
+    const field = getByLabelText("Search the terminal") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "nowhere" } });
+
+    act(() => getByRole("button", { name: "Reset terminal" }).click());
+    expect(field.value).toBe("");
+    expect(getByRole("status").textContent).toBe("");
+
+    // The kept terminal shows no match of a search the next visit has not made.
+    mocks.terminal.clearSelection.mockReset();
+    unmount();
+    expect(mocks.terminal.clearSelection).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Terminal shell kept by the bridge", () => {
+  const shellIds = () =>
+    mocks.openTerminalStream.mock.calls.map(([, , id]) => id as string);
+
+  it("asks for the shell by the tab's name, which a reload keeps", () => {
+    mocks.getStream.mockImplementation(() => null);
+    render(<Terminal />).unmount();
+    // After a reload there is no stream, and the name is still in storage.
+    render(<Terminal />);
+
+    const [first, second] = shellIds();
+    expect(first).toMatch(/^[0-9a-z-]{8,64}$/);
+    expect(second).toBe(first);
+    expect(mocks.openTerminalStream).toHaveBeenLastCalledWith(80, 24, first);
+  });
+
+  it("asks for a shell under a new name after Reset ended the old one", () => {
+    mocks.getStream.mockImplementation(() => null);
+    const { getByRole } = render(<Terminal />);
+    act(() => getByRole("button", { name: "Reset terminal" }).click());
+
+    const [first, second] = shellIds();
+    expect(second).not.toBe(first);
+    // The new name is the tab's from here on.
+    expect(sessionStorage.getItem("linuxio-terminal-shell")).toBe(second);
+  });
+
+  it("sends nothing while the shell's earlier output is shown again", () => {
+    const fresh = mocks.fakeStream();
+    mocks.getStream.mockImplementation(() => null);
+    mocks.openTerminalStream.mockImplementation(() => fresh);
+    const reset = vi.spyOn(mocks.terminal, "reset");
+    try {
+      render(<Terminal />);
+      // A new shell's terminal is reset once when it is set up.
+      reset.mockClear();
+
+      act(() => fresh.onProgress?.({ replay: true }));
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(mocks.terminal.options.disableStdin).toBe(true);
+
+      act(() => fresh.onProgress?.({ replay: false }));
+      expect(mocks.terminal.options.disableStdin).toBe(false);
+
+      // Anything else on that channel changes nothing.
+      act(() => fresh.onProgress?.({ percent: 5 }));
+      act(() => fresh.onProgress?.(null));
+      expect(mocks.terminal.options.disableStdin).toBe(false);
+      expect(reset).toHaveBeenCalledTimes(1);
+    } finally {
+      reset.mockRestore();
+    }
+  });
+
+  it("types an Assistant command only once the replay is over", () => {
+    const fresh = mocks.fakeStream();
+    mocks.getStream.mockImplementation(() => null);
+    mocks.openTerminalStream.mockImplementation(() => fresh);
+    mocks.location = { state: { terminalCommand: "uptime" } };
+    render(<Terminal />);
+
+    // The shell's old prompt, with bracketed paste on, comes in the replay.
+    act(() => fresh.onProgress?.({ replay: true }));
+    act(() => mocks.pasteMode(true));
+    act(() => fresh.onData?.(new Uint8Array([36])));
+    expect(mocks.terminal.input).not.toHaveBeenCalled();
+
+    act(() => fresh.onProgress?.({ replay: false }));
+    expect(mocks.terminal.input).toHaveBeenCalledExactlyOnceWith("uptime");
+  });
+
+  it("gives the bridge's reason for closing a stream whose shell goes on", () => {
+    const write = vi.spyOn(mocks.terminal, "write");
+    try {
+      render(<Terminal />);
+      act(() =>
+        mocks.existing.onProgress?.({ notice: "This shell moved to a tab." }),
+      );
+      act(() => mocks.existing.onClose?.());
+      expect(write).toHaveBeenCalledWith(
+        expect.stringContaining("[This shell moved to a tab.]"),
+      );
+      expect(write).not.toHaveBeenCalledWith(
+        expect.stringContaining("The shell has ended"),
+      );
+    } finally {
+      write.mockRestore();
+    }
   });
 });

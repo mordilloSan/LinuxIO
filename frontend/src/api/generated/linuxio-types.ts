@@ -1978,6 +1978,20 @@ export interface JobSettings {
 
 export type KeptReason = string;
 
+export interface LimitedCgroup {
+  container_id: string;
+  limit: number;
+  memory: number;
+  path: string;
+  swap: number;
+  unit: string;
+}
+
+export interface LimitedCgroups {
+  cgroups: LimitedCgroup[];
+  more: number;
+}
+
 export interface LiveCPU {
   percent: number;
   per_core_percent: number[];
@@ -2824,6 +2838,15 @@ export interface RunReport {
   errors: string[];
 }
 
+export interface SELinuxAllowRequest {
+  service: string;
+}
+
+export interface SELinuxStatus {
+  sambaBlocked: boolean;
+  rsyncBlocked: boolean;
+}
+
 export interface SMBSettings {
   minProtocol: string;
   encryption: string;
@@ -3351,9 +3374,11 @@ export interface SwapModeResult {
   devices: SwapDevice[];
   drain_blocked_reason: SwapDrainBlockedReason;
   foreign_zram_config?: ForeignZramConfig;
+  limited_cgroups: LimitedCgroups;
   mem_available: number;
   mem_total: number;
   mode: SwapMode;
+  mode_saved_for_boot: boolean;
   page_cluster: number;
   presets: SwapModePreset[];
   recommended_mode: SwapMode;
@@ -3389,9 +3414,11 @@ export interface SwapStatus {
   devices: SwapDevice[];
   drain_blocked_reason: SwapDrainBlockedReason;
   foreign_zram_config?: ForeignZramConfig;
+  limited_cgroups: LimitedCgroups;
   mem_available: number;
   mem_total: number;
   mode: SwapMode;
+  mode_saved_for_boot: boolean;
   page_cluster: number;
   presets: SwapModePreset[];
   recommended_mode: SwapMode;
@@ -3587,6 +3614,7 @@ export interface TerminalOpenRequest {
   rows: number;
   agent?: string;
   args?: string[];
+  id?: string;
 }
 
 export interface TerminateSessionRequest {
@@ -3662,6 +3690,12 @@ export interface TrashRestoreRequest {
   names?: Record<string, string>;
   overwrite?: boolean;
   keepBoth?: string[];
+}
+
+export interface TrashUsageResponse {
+  size: number;
+  pending: boolean;
+  partial: boolean;
 }
 
 export interface TunedProfile {
@@ -4639,6 +4673,7 @@ export interface LinuxIOSchema {
       request: PathRequest;
       result: DirectorySizeData;
     };
+    trash_usage: { input: []; request: void; result: TrashUsageResponse };
     upload: {
       input: [request: FileUploadRequest];
       request: FileUploadRequest;
@@ -4930,6 +4965,11 @@ export interface LinuxIOSchema {
   };
 
   shares: {
+    allow_selinux: {
+      input: [service: string];
+      request: SELinuxAllowRequest;
+      result: SELinuxStatus;
+    };
     create_folder: {
       input: [request: SharedFolderCreateRequest];
       request: SharedFolderCreateRequest;
@@ -4966,6 +5006,7 @@ export interface LinuxIOSchema {
       request: RsyncSSHRequest;
       result: RsyncSSHStatus;
     };
+    get_selinux: { input: []; request: void; result: SELinuxStatus };
     get_smb_settings: { input: []; request: void; result: SMBSettings };
     list_folders: { input: []; request: void; result: SharedFolder[] };
     list_nfs_shares: { input: []; request: void; result: NFSExport[] };
@@ -5767,6 +5808,7 @@ export interface LinuxIOCallSchema {
   };
   "filebrowser.trash_list": { request: void; result: TrashListResponse };
   "filebrowser.trash_size": { request: PathRequest; result: DirectorySizeData };
+  "filebrowser.trash_usage": { request: void; result: TrashUsageResponse };
   "filebrowser.users_groups": { request: void; result: UsersGroupsResponse };
   "indexer.get_config": { request: void; result: IndexerConfig };
   "indexer.get_status": { request: void; result: IndexerDaemonStatus };
@@ -5846,6 +5888,7 @@ export interface LinuxIOCallSchema {
   "schedules.list": { request: void; result: SchedulesListResult };
   "shares.get_rsync": { request: void; result: RsyncStatus };
   "shares.get_rsync_ssh": { request: RsyncSSHRequest; result: RsyncSSHStatus };
+  "shares.get_selinux": { request: void; result: SELinuxStatus };
   "shares.get_smb_settings": { request: void; result: SMBSettings };
   "shares.list_folders": { request: void; result: SharedFolder[] };
   "shares.list_nfs_shares": { request: void; result: NFSExport[] };

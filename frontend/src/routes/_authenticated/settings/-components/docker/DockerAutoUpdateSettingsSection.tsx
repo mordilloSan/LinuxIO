@@ -175,12 +175,7 @@ const DockerAutoUpdateSettingsSection = ({
                   gap: "var(--app-space-4)",
                 }}
               >
-                <AppChip
-                  color="warning"
-                  label={name}
-                  size="small"
-                  variant="soft"
-                />
+                <AppChip color="warning" label={name} variant="soft" />
                 <AppTypography color="text.secondary" variant="body2">
                   {reason}
                 </AppTypography>
@@ -263,16 +258,10 @@ const DockerAutoUpdateSettingsSection = ({
             label={
               serverState?.timer_enabled ? "Timer enabled" : "Timer disabled"
             }
-            size="small"
             variant="soft"
           />
           {serverState?.timer_active && (
-            <AppChip
-              color="info"
-              label="Timer active"
-              size="small"
-              variant="soft"
-            />
+            <AppChip color="info" label="Timer active" variant="soft" />
           )}
           <AppSwitch
             aria-label="Enable scheduled update checks"
@@ -329,7 +318,6 @@ const DockerAutoUpdateSettingsSection = ({
               checked={currentOptions.include_stopped}
               disabled={controlsDisabled}
               onChange={(_, checked) => updateDraft("include_stopped", checked)}
-              size="small"
             />
           </div>
 
@@ -350,7 +338,6 @@ const DockerAutoUpdateSettingsSection = ({
                 updateDraft("update_stopped", checked);
                 if (!checked) updateDraft("revive_stopped", false);
               }}
-              size="small"
             />
           </div>
 
@@ -366,7 +353,6 @@ const DockerAutoUpdateSettingsSection = ({
               checked={currentOptions.revive_stopped}
               disabled={controlsDisabled || !currentOptions.update_stopped}
               onChange={(_, checked) => updateDraft("revive_stopped", checked)}
-              size="small"
             />
           </div>
         </div>
@@ -420,7 +406,6 @@ const DockerAutoUpdateSettingsSection = ({
             checked={currentOptions.update_all}
             disabled={controlsDisabled}
             onChange={(_, checked) => updateDraft("update_all", checked)}
-            size="small"
           />
         </div>
 
@@ -442,7 +427,6 @@ const DockerAutoUpdateSettingsSection = ({
           options={selectableNames}
           placeholder="Select containers"
           shrinkLabel
-          size="small"
           value={currentOptions.container_names}
         />
 
@@ -474,7 +458,6 @@ const DockerAutoUpdateSettingsSection = ({
             label="Daily time"
             onChange={(event) => updateDraft("time", event.target.value)}
             shrinkLabel
-            size="small"
             type="time"
             value={currentOptions.time}
           />
@@ -520,7 +503,6 @@ const DockerAutoUpdateSettingsSection = ({
           checked={currentOptions.cleanup}
           disabled={controlsDisabled}
           onChange={(_, checked) => updateDraft("cleanup", checked)}
-          size="small"
         />
       </FrostedCard>
 
@@ -570,7 +552,6 @@ const DockerAutoUpdateSettingsSection = ({
           }
           placeholder="Off"
           shrinkLabel
-          size="small"
           style={{ width: 120 }}
           type="number"
           value={currentOptions.min_free_gib || ""}
@@ -603,7 +584,6 @@ const DockerAutoUpdateSettingsSection = ({
                 color="warning"
                 key={name}
                 label={name}
-                size="small"
                 title="Selected container is not currently present"
                 variant="soft"
               />

@@ -170,6 +170,7 @@ export default function AssistantPage({
             onClick={() =>
               void navigate({ to: "/settings", search: { tab: "assistant" } })
             }
+            size="small"
           >
             Choose an agent
           </AppButton>
@@ -192,6 +193,7 @@ export default function AssistantPage({
                 search: { tab: "capabilities" },
               })
             }
+            size="small"
           >
             Open Capabilities
           </AppButton>
@@ -254,7 +256,11 @@ export default function AssistantPage({
   // The plugin manager stays reachable when the composer is disabled: a
   // plugin can be what keeps the agent from starting.
   const managePlugins = agentEntry?.plugins ? (
-    <AppButton onClick={() => setPluginsOpen(true)} variant="outlined">
+    <AppButton
+      onClick={() => setPluginsOpen(true)}
+      size="small"
+      variant="outlined"
+    >
       Manage plugins
     </AppButton>
   ) : null;
@@ -317,13 +323,17 @@ export default function AssistantPage({
                           },
                         })
                       }
+                      size="small"
                       variant="outlined"
                     >
                       {method.name}
                     </AppButton>
                   ) : null,
                 )}
-                <AppButton onClick={() => void assistantStore.restart()}>
+                <AppButton
+                  onClick={() => void assistantStore.restart()}
+                  size="small"
+                >
                   Reconnect
                 </AppButton>
               </div>
@@ -335,7 +345,10 @@ export default function AssistantPage({
               action={
                 <>
                   {managePlugins}
-                  <AppButton onClick={() => void assistantStore.restart()}>
+                  <AppButton
+                    onClick={() => void assistantStore.restart()}
+                    size="small"
+                  >
                     Restart
                   </AppButton>
                 </>
@@ -355,7 +368,10 @@ export default function AssistantPage({
                 state.status === "error" ? (
                   <>
                     {managePlugins}
-                    <AppButton onClick={() => void assistantStore.restart()}>
+                    <AppButton
+                      onClick={() => void assistantStore.restart()}
+                      size="small"
+                    >
                       Restart
                     </AppButton>
                   </>
@@ -444,6 +460,7 @@ export default function AssistantPage({
             onSetMode={(modeId) => void assistantStore.setMode(modeId)}
             onStop={() => assistantStore.stop()}
             running={state.status === "running"}
+            suggestion={state.suggestion}
             usage={state.usage}
           />
           <AssistantDock
@@ -464,8 +481,12 @@ export default function AssistantPage({
             canDelete={state.canDeleteSession}
             canList={state.canListSessions}
             canLoad={state.canLoadSession}
+            canRename={state.canRenameSession}
             currentId={state.sessionId}
             onDelete={setDeleteTarget}
+            onRename={(sessionId, title) =>
+              void assistantStore.renameSession(sessionId, title)
+            }
             onSelect={(sessionId) =>
               void assistantStore.selectSession(sessionId)
             }

@@ -260,7 +260,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
             label="Time zone"
             onChange={(v) => setTimezone(v)}
             options={timezones ?? []}
-            size="small"
             value={timezone}
           />
 
@@ -278,7 +277,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
             label="Set time"
             onChange={handleModeChange}
             options={TIME_MODE_OPTIONS}
-            size="small"
             value={TIME_MODE_LABELS[timeMode]}
           />
 
@@ -299,13 +297,13 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
                     label={i === 0 ? "NTP server" : undefined}
                     onChange={(e) => updateServer(i, e.target.value)}
                     placeholder="e.g. time.cloudflare.com"
-                    size="small"
                     value={server}
                     variant="outlined"
                   />
                   <AppIconButton
                     aria-label="Add NTP server"
                     onClick={addServer}
+                    size="small"
                     style={{ marginTop: i === 0 ? "var(--app-space-4)" : 0 }}
                     title="Add server"
                   >
@@ -314,6 +312,7 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
                   <AppIconButton
                     aria-label="Remove NTP server"
                     onClick={() => removeServer(i)}
+                    size="small"
                     style={{ marginTop: i === 0 ? "var(--app-space-4)" : 0 }}
                     title="Remove server"
                   >
@@ -329,7 +328,6 @@ const SetDateTimeDialog = ({ open, onClose }: Props) => {
               fullWidth
               label="Date &amp; Time"
               onChange={(e) => setManualTime(e.target.value)}
-              size="small"
               type="datetime-local"
               value={manualTime}
               variant="outlined"

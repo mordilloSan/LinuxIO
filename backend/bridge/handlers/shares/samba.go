@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,17 +135,15 @@ func CreateSambaShare(ctx context.Context, name string, properties map[string]st
 	if reservedSections[strings.ToLower(name)] {
 		return fmt.Errorf("%w: reserved share name %q", bridgeipc.ErrInvalidArgs, name)
 	}
-	path, ok := properties["path"]
-	if !ok || path == "" {
-		return fmt.Errorf("%w: share path", bridgeipc.ErrInvalidArgs)
+	properties, err := sambaShareProperties(properties)
+	if err != nil {
+		return err
 	}
-	if !validExportPath.MatchString(path) {
-		return fmt.Errorf("%w: share path %q", bridgeipc.ErrInvalidArgs, path)
-	}
+	path := properties["path"]
 
 	// Preflight before touching the filesystem so an uninstalled Samba returns a
 	// clear error and never leaves an orphan share directory behind.
-	if err := requireSambaServerAvailability(); err != nil {
+	if err = requireSambaServerAvailability(); err != nil {
 		return err
 	}
 
@@ -187,13 +186,11 @@ func UpdateSambaShare(ctx context.Context, oldName, newName string, properties m
 	if reservedSections[strings.ToLower(newName)] {
 		return fmt.Errorf("%w: reserved share name %q", bridgeipc.ErrInvalidArgs, newName)
 	}
-	path, ok := properties["path"]
-	if !ok || path == "" {
-		return fmt.Errorf("%w: share path", bridgeipc.ErrInvalidArgs)
+	properties, err := sambaShareProperties(properties)
+	if err != nil {
+		return err
 	}
-	if !validExportPath.MatchString(path) {
-		return fmt.Errorf("%w: share path %q", bridgeipc.ErrInvalidArgs, path)
-	}
+	path := properties["path"]
 
 	if err := requireSambaServerAvailability(); err != nil {
 		return err
@@ -218,6 +215,23 @@ func UpdateSambaShare(ctx context.Context, oldName, newName string, properties m
 	}
 	slog.Info("Samba share updated", "name", oldName, "new_name", newName, "path", path)
 	return reloadSamba(ctx)
+}
+
+// sambaShareProperties checks the share path in properties, which ends up
+// verbatim in smb.conf, and returns a copy of properties with that path
+// cleaned, as an NFS export's is: the folder mkdirShareDir makes and the path
+// Samba shares are then the same, whatever .. or trailing slash it was given.
+func sambaShareProperties(properties map[string]string) (map[string]string, error) {
+	path := properties["path"]
+	if path == "" {
+		return nil, fmt.Errorf("%w: share path", bridgeipc.ErrInvalidArgs)
+	}
+	if !validExportPath.MatchString(path) {
+		return nil, fmt.Errorf("%w: share path %q", bridgeipc.ErrInvalidArgs, path)
+	}
+	properties = maps.Clone(properties)
+	properties["path"] = filepath.Clean(path)
+	return properties, nil
 }
 
 // DeleteSambaShare removes a share section from smb.conf and reloads samba

@@ -90,7 +90,11 @@ function Notice({ children }: { children: ReactNode }) {
 function LoadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <AppAlert
-      action={<AppButton onClick={onRetry}>Retry</AppButton>}
+      action={
+        <AppButton onClick={onRetry} size="small">
+          Retry
+        </AppButton>
+      }
       severity="error"
     >
       {error.message}
@@ -356,11 +360,11 @@ function MarketplacesTab({
           helperText="A GitHub repository (owner/repo) or an https URL."
           onChange={(event) => setSource(event.target.value)}
           placeholder="owner/repo"
-          size="small"
           value={source}
         />
         <AppButton
           disabled={!trimmed || add.isPending}
+          size="small"
           type="submit"
           variant="outlined"
         >
@@ -465,6 +469,7 @@ export default function PluginsDialog({
                     onNewChat();
                     onClose();
                   }}
+                  size="small"
                 >
                   New chat
                 </AppButton>

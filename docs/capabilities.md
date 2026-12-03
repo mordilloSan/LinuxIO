@@ -116,21 +116,6 @@ An install may bring more than the detection asks for: WireGuard is detected
 by `wg-quick` alone and installs `iptables` as well, which the NAT rules of a
 new interface need ([WireGuard Interfaces](./wireguard.md#forwarding)).
 
-### Tests
-
-`TestCapabilityRegistryEntriesAreValid` (`registry_test.go`) asserts that every
-registry name is non-empty and unique and that each entry sets exactly one
-detector; `TestCapabilityNamesArePublished` asserts that the `CapabilityName`
-enum is the registry's names. `TestBuildCapabilitiesResponseReportsEveryCapability`
-(`response_test.go`) runs every registry name through a stub detector and
-checks that each one keys its own status, with its error, in the JSON
-response.
-`TestBuildCapabilitiesResponseReportsTheRestWhenOneProbeDoesNotAnswer` holds
-the scan to its 6 seconds for one detector. On the frontend, `capabilities.test.ts` asserts at typecheck that the
-`CAPABILITIES` names equal the generated `CapabilityName` union, so a
-capability added to the registry without a frontend entry, or the reverse,
-fails `make tsc-only` after `make generate`.
-
 ## Install Flow
 
 Installable capabilities set an `InstallSpec`. The runner
@@ -425,59 +410,6 @@ hidden for any other session.
 The two tools differ in configuration file and units; see
 [Memory overflow](./memory.md#the-zram-provider).
 
-`frontend/src/test/vm/capability-install.spec.ts` makes that round in the
-test VM: it takes the distribution's zram tool out with its package manager,
-follows the dialog's link to Capabilities, installs, waits for the job, and
-follows the row's link back to the dialog, which must name the tool as the
-provider. On Ubuntu it also checks that after the install no zram swaps,
-`zramswap.service` reads `disabled` and `inactive`, and its journal for
-this boot since Install was clicked shows the skipped start and no start. On 2026-11-18 it passed twice on Ubuntu
-26.04 (`zram-tools` in 5 s, with no refresh), before any hook, with zram
-left swapping. With the hold it passed the same day, the install taking
-6 s: the unit's journal held only
-`zramswap.service - Linux zramswap setup skipped, unmet condition check ConditionPathExists=!/`,
-the job host logged `zram service kept off during install` 3 s later, and
-no zram swapped. It passed again with the spec asserting that skipped
-start itself, the install again taking 6 s. On Fedora 45, with SELinux enforcing and LinuxIO as
-its package installs it ([SELinux](./process-systemd-architecture.md#selinux)),
-it passed after a fresh install and again after a reboot, installing
-`zram-generator` in 3 s each time; after the reboot the install showed
-"Refreshing the package lists" first.
-
-A second test of the spec, on Ubuntu only, cancels the install while dpkg
-runs ([Install Flow](#install-flow)). An apt drop-in,
-`/etc/apt/apt.conf.d/99linuxio-e2e-slow`, makes apt sleep 30 s before it
-runs dpkg (`DPkg::Pre-Invoke`). PackageKit's apt backend reads apt's
-configuration only as packagekitd starts (`pkgInitConfig` in
-`pk_backend_initialize`), so the test stops packagekitd, once it runs no
-transaction, after it writes the drop-in and again after it removes it. In
-test VM 2 an install by a packagekitd started before the drop-in ran dpkg
-with no sleep, and one started after it slept 30 s with the transaction at
-`AllowCancel` false. The test cancels from the task tray once that sleep
-runs and PackageKit's install transaction reads `AllowCancel` false. It
-then checks that:
-
-- the job stays running, with the tray reading "Cancelling…", while the
-  sleep runs;
-- the transaction's status never reads Cancel (19), which PackageKit's
-  Cancel handler and apt's backend set as soon as a Cancel reaches them;
-- the job ends cancelled no earlier than dpkg's `status installed` line in
-  `/var/log/dpkg.log`, with the package installed;
-- `zramswap.service` is not enabled and its start was skipped, no zram
-  swaps, the hold's folder in `/run` is gone, and `dpkg --audit` prints
-  nothing.
-
-The drop-in is always removed. On 2026-11-19 in test VM 2 (Ubuntu 26.04,
-PackageKit 1.3.4) the test passed: all 20 probes during the sleep after the
-cancel read the job `running` and the transaction's status 3 (Running);
-dpkg installed zram-tools 33 s after Install was clicked, and the job ended
-cancelled 3 s after that. Fedora is
-skipped: dnf5's backend does nothing on a cancel, and dnf has no
-`Pre-Invoke`. A cancel while apt downloads is not tested: a download slow
-enough to cancel in cannot be set up reliably (the package is small and may
-already be in apt's cache, and a rate limit depends on the mirror's
-scheme).
-
 ## Filesystem tools
 
 The `e2fsprogs` and `xfsprogs` capabilities check for `mkfs.ext4` and
@@ -490,7 +422,8 @@ chosen type; the `btrfs` capability above covers `mkfs.btrfs`.
 The `node` capability resolves `npx` on the PATH the session user's
 interactive login shell reports, through `DetectAsUser` rather than `Detect`,
 because version managers such as nvm install under the home directory, add
-themselves in `~/.bashrc`, and never appear on the bridge's `PATH`. Installing
+themselves in `~/.bashrc` (or `~/.zshrc`: the shell asked is the user's own,
+see [Terminal](./terminal.md)), and never appear on the bridge's `PATH`. Installing
 it from the UI runs the pinned nvm install script and then
 `nvm install --lts && nvm alias default 'lts/*'` as the session user, never
 as root, so Node.js lands in that user's `~/.nvm` and nvm adds itself to their
@@ -630,7 +563,22 @@ Worked example: the `wireguard` capability.
 5. **Gate** — add `requiredCapabilities: ["xAvailable"]` to the route, and/or
    gate in-page with `useCapability`.
 
-## Verification
+## Tests
+
+`TestCapabilityRegistryEntriesAreValid` (`registry_test.go`) asserts that every
+registry name is non-empty and unique and that each entry sets exactly one
+detector; `TestCapabilityNamesArePublished` asserts that the `CapabilityName`
+enum is the registry's names. `TestBuildCapabilitiesResponseReportsEveryCapability`
+(`response_test.go`) runs every registry name through a stub detector and
+checks that each one keys its own status, with its error, in the JSON
+response.
+`TestBuildCapabilitiesResponseReportsTheRestWhenOneProbeDoesNotAnswer` holds
+the scan to its 6 seconds for one detector. On the frontend, `capabilities.test.ts` asserts at typecheck that the
+`CAPABILITIES` names equal the generated `CapabilityName` union, so a
+capability added to the registry without a frontend entry, or the reverse,
+fails `make tsc-only` after `make generate`.
+
+Run them with:
 
 ```bash
 make generate                              # regenerates the TS contract
@@ -644,6 +592,59 @@ installing it and refreshing capabilities re-enables the feature. For zram the
 test VM does this in a browser:
 `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=capability-install.spec.ts`
 (see [zram](#zram)).
+
+`frontend/src/test/vm/capability-install.spec.ts` makes that round in the
+test VM: it takes the distribution's zram tool out with its package manager,
+follows the dialog's link to Capabilities, installs, waits for the job, and
+follows the row's link back to the dialog, which must name the tool as the
+provider. On Ubuntu it also checks that after the install no zram swaps,
+`zramswap.service` reads `disabled` and `inactive`, and its journal for
+this boot since Install was clicked shows the skipped start and no start. On 2026-11-18 it passed twice on Ubuntu
+26.04 (`zram-tools` in 5 s, with no refresh), before any hook, with zram
+left swapping. With the hold it passed the same day, the install taking
+6 s: the unit's journal held only
+`zramswap.service - Linux zramswap setup skipped, unmet condition check ConditionPathExists=!/`,
+the job host logged `zram service kept off during install` 3 s later, and
+no zram swapped. It passed again with the spec asserting that skipped
+start itself, the install again taking 6 s. On Fedora 45, with SELinux enforcing and LinuxIO as
+its package installs it ([SELinux](./process-systemd-architecture.md#selinux)),
+it passed after a fresh install and again after a reboot, installing
+`zram-generator` in 3 s each time; after the reboot the install showed
+"Refreshing the package lists" first.
+
+A second test of the spec, on Ubuntu only, cancels the install while dpkg
+runs ([Install Flow](#install-flow)). An apt drop-in,
+`/etc/apt/apt.conf.d/99linuxio-e2e-slow`, makes apt sleep 30 s before it
+runs dpkg (`DPkg::Pre-Invoke`). PackageKit's apt backend reads apt's
+configuration only as packagekitd starts (`pkgInitConfig` in
+`pk_backend_initialize`), so the test stops packagekitd, once it runs no
+transaction, after it writes the drop-in and again after it removes it. In
+test VM 2 an install by a packagekitd started before the drop-in ran dpkg
+with no sleep, and one started after it slept 30 s with the transaction at
+`AllowCancel` false. The test cancels from the task tray once that sleep
+runs and PackageKit's install transaction reads `AllowCancel` false. It
+then checks that:
+
+- the job stays running, with the tray reading "Cancelling…", while the
+  sleep runs;
+- the transaction's status never reads Cancel (19), which PackageKit's
+  Cancel handler and apt's backend set as soon as a Cancel reaches them;
+- the job ends cancelled no earlier than dpkg's `status installed` line in
+  `/var/log/dpkg.log`, with the package installed;
+- `zramswap.service` is not enabled and its start was skipped, no zram
+  swaps, the hold's folder in `/run` is gone, and `dpkg --audit` prints
+  nothing.
+
+The drop-in is always removed. On 2026-11-19 in test VM 2 (Ubuntu 26.04,
+PackageKit 1.3.4) the test passed: all 20 probes during the sleep after the
+cancel read the job `running` and the transaction's status 3 (Running);
+dpkg installed zram-tools 33 s after Install was clicked, and the job ended
+cancelled 3 s after that. Fedora is
+skipped: dnf5's backend does nothing on a cancel, and dnf has no
+`Pre-Invoke`. A cancel while apt downloads is not tested: a download slow
+enough to cancel in cannot be set up reliably (the package is small and may
+already be in apt's cache, and a rate limit depends on the mirror's
+scheme).
 
 ## Known limits
 

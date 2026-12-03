@@ -1051,6 +1051,28 @@ func (p *itPool) replaceCancelEarly() {
 	p.must("blank the disk", wipeDeviceEdges(p.disks[2]))
 }
 
+// continuedTargetWatched checks that the kernel links the target of the
+// replace of device 2 it continued at the mount, target, under the pool's
+// devices, as it does one it starts, so ResumeReplace watches the target by
+// that link (watchFollowedTarget). The source's scrub speed limit paces the
+// copy meanwhile, set as soon as the mount made the pool's devices appear;
+// a replace that ended before is a check not made, which fails the test.
+func (p *itPool) continuedTargetWatched(target string) {
+	p.t.Helper()
+	speed := filepath.Join(sysFSBtrfs, p.uuid, "devinfo", "2", "scrub_speed_max")
+	p.must("throttle the continued replace", sysWrite(speed, strconv.Itoa(16<<20)))
+	defer func() { p.must("lift the throttle", sysWrite(speed, "0")) }()
+	state, _, _, err := replaceStatusOf(p.mnt)
+	if err != nil || state != replaceStateStarted {
+		p.t.Fatalf("the continued replace ended before its watch could be checked (state %d, %v); raise the fill size", state, err)
+	}
+	w := watchFollowedTarget(p.uuid, p.mnt, 2)
+	if w.device != target || w.link == "" || !linked(w.link) || linkDangles(w.link) {
+		p.t.Fatalf("watch of the continued replace's target: path %q, link %q (there %v, reaches nothing %v), want %s linked under the pool's devices", w.device, w.link, linked(w.link), linkDangles(w.link), target)
+	}
+	p.t.Logf("the continued replace's target %s is watched at %s", w.device, w.link)
+}
+
 // mountShelf mounts an ext4 of size bytes on a loop device at dir/shelf,
 // for a test's disk images and state: freezing it and copying them
 // (copyFrozen) takes exactly the writes that reached the disks, as a power
@@ -1158,6 +1180,7 @@ func (p *itPool) replacePowerCut() {
 	if err != nil || fs.Degraded {
 		t.Fatalf("after the boot check: %v, degraded %v", err, fs.Degraded)
 	}
+	cut.continuedTargetWatched(copies[2].dev)
 	// The kernel names the source of a running replace, so the job of another
 	// device's replace must not follow this one. Once it finished there is no
 	// source left to compare.

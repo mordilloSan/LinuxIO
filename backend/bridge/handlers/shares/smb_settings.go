@@ -67,9 +67,11 @@ var windowsDiscovery = windowsDiscoveryOps{
 		state, err := systemd.GetUnitFileState(ctx, unit)
 		return err == nil && (state == "enabled" || state == "enabled-runtime")
 	},
-	enable:  systemd.EnableUnit,
-	start:   systemd.StartUnit,
-	stop:    systemd.StopUnit,
+	enable: systemd.EnableUnit,
+	start:  systemd.StartUnit,
+	// Waited for, so that a restart of smbd that follows finds the service
+	// stopped and leaves it so.
+	stop:    systemd.StopUnitAndWait,
 	disable: systemd.DisableUnit,
 }
 
@@ -295,13 +297,19 @@ func SetSMBSettings(ctx context.Context, req apischema.SMBSettings) (apischema.S
 	if err = reloadSamba(ctx); err != nil {
 		return apischema.SMBSettings{}, err
 	}
+	// The WS-Discovery service before smbd: Fedora's wsdd.service is bound to
+	// smb.service, so a restart of smbd restarts it too, and one still
+	// stopping for that restart reads as not running and would be left to
+	// start again. smbd restarts even when that fails: smb.conf already says
+	// what Macs are told, so a second save would not restart it.
+	discoveryErr := setWindowsDiscovery(ctx, unit, req.WindowsDiscovery)
 	if before.MacDiscovery != req.MacDiscovery {
 		if err = restartSamba(ctx); err != nil {
-			return apischema.SMBSettings{}, fmt.Errorf("the settings were saved, but Macs see the change only once the SMB service restarts: %w", err)
+			return apischema.SMBSettings{}, errors.Join(discoveryErr, fmt.Errorf("the settings were saved, but Macs see the change only once the SMB service restarts: %w", err))
 		}
 	}
-	if err = setWindowsDiscovery(ctx, unit, req.WindowsDiscovery); err != nil {
-		return apischema.SMBSettings{}, err
+	if discoveryErr != nil {
+		return apischema.SMBSettings{}, discoveryErr
 	}
 	return GetSMBSettings(ctx)
 }
@@ -344,18 +352,22 @@ func setWindowsDiscovery(ctx context.Context, unit string, wanted bool) error {
 		{!wanted && active, "stop", windowsDiscovery.stop},
 		{!wanted && enabled, "disable", windowsDiscovery.disable},
 	}
+	// A step that fails does not hold up the next: a stop that is waited for
+	// can end with the unit failed, and the unit is still disabled then.
+	var failed error
 	changed := false
 	for _, s := range steps {
 		if !s.needed {
 			continue
 		}
 		if err := s.do(ctx, unit); err != nil {
-			return fmt.Errorf("%s %s: %w", s.what, unit, err)
+			failed = errors.Join(failed, fmt.Errorf("%s %s: %w", s.what, unit, err))
+			continue
 		}
 		changed = true
 	}
 	if changed {
 		slog.Info("wsdd changed", "unit", unit, "shown", wanted)
 	}
-	return nil
+	return failed
 }

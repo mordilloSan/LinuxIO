@@ -922,6 +922,59 @@ func TestRebuildFailureIsLoudAndFinal(t *testing.T) {
 	}
 }
 
+// On 7.0 a returned disk that goes away again mid-copy, while the member it
+// replaces is still dropped out, fails a commit on both and the kernel forces
+// the pool read-only before the rebuild sees the disk go: the replace ends
+// with EROFS, the kernel still holding it as started. The rebuild fails,
+// saying what happened and the way out, LinuxIO's next mount, which erases
+// the disk first; and the pool's health alert no longer says that
+// reconnecting the disk rebuilds the pool. A job stopped at that moment fails
+// the rebuild all the same: its cancel is refused, so nothing destroyed the
+// target, and the failure is where the way out is said.
+func TestRebuildOnAPoolForcedReadOnly(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		rebuildOnAPoolForcedReadOnly(t, stopped)
+	}
+}
+
+func rebuildOnAPoolForcedReadOnly(t *testing.T, stopped bool) {
+	h := newRebuildHost(t)
+	h.health()
+	h.dropOut()
+	back := h.returnAs("sdc")
+	h.health()
+	h.health()
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	refused := -int64(unix.EROFS)
+	h.k.replaceCancel = func() uint64 { return uint64(refused) }
+	h.onReplace = func(string) error {
+		h.replace.Store(replaceStateStarted)
+		h.k.readOnly = true
+		if stopped {
+			stop()
+		}
+		return unix.EROFS
+	}
+	err := Rebuild(ctx, dataUUID, func(float64) {})
+	if !scheduledrun.AllReported(err) {
+		t.Fatalf("Rebuild = %v, want a reported failure", err)
+	}
+	want := "the replace of device 2 onto " + back + " failed: replace of device 2: " + ErrReplaceReadOnly.Error() + " (read-only file system); when LinuxIO next mounts the pool with " + back + " connected, it first erases what the replace left on it; the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2"
+	if s := h.state(); s.Rebuild == nil || s.Rebuild.Failed != want {
+		t.Fatalf("record = %+v, want failed with %q", s.Rebuild, want)
+	}
+	if a, ok := h.alert("rebuild-" + dataUUID); !ok || !strings.Contains(a.Message, "unmount it, mount it from the Disks page") {
+		t.Fatalf("rebuild alert = %+v, %v; want the way out", a, ok)
+	}
+	if a := h.health(); rebuilds(a) || len(a.Resync) != 0 {
+		t.Fatalf("after the failure: %+v, want neither a rebuild nor a resync", a)
+	}
+	if a, ok := h.alert("health-" + dataUUID); !ok || strings.Contains(a.Message, "rebuilds the pool onto it") || !strings.Contains(a.Message, "automatic rebuild of device 2 failed") {
+		t.Fatalf("health alert = %+v, %v; want the failed rebuild's advice", a, ok)
+	}
+}
+
 // Rule 7: a rebuild on record whose replace still runs in the boot it
 // started in, after the runner died, is followed and verified.
 func TestRebuildFollowsTheReplaceItStarted(t *testing.T) {
@@ -961,6 +1014,97 @@ func TestRebuildFollowsTheReplaceItStarted(t *testing.T) {
 	if s := h.state(); s.Rebuild != nil || len(s.Rebuilt) != 1 {
 		t.Fatalf("state = %+v, want the rebuild verified", s)
 	}
+}
+
+// A rebuild whose disk goes away mid-copy cancels its replace and fails, its
+// record kept and the disk refused, whether the run that started the replace
+// sees the disk go or a later run follows the replace in the boot it started
+// in (followRebuild): both leave the same record.
+func TestRebuildCanceledForItsGoneDiskFollowedOrNot(t *testing.T) {
+	fresh, followed := rebuildCanceledForGoneDisk(t, false), rebuildCanceledForGoneDisk(t, true)
+	if fresh.Rebuild == nil || followed.Rebuild == nil {
+		t.Fatalf("records = %+v and %+v, want both kept", fresh.Rebuild, followed.Rebuild)
+	}
+	if want := "the replace of device 2 onto /dev/sdc failed: replace of device 2 onto /dev/sdc canceled: " + ErrReplaceTargetGone.Error(); fresh.Rebuild.Failed != want || followed.Rebuild.Failed != want {
+		t.Fatalf("failures = %q and %q, want both %q", fresh.Rebuild.Failed, followed.Rebuild.Failed, want)
+	}
+	if fresh.Rebuild.Restart || followed.Rebuild.Restart || !slices.Equal(fresh.Refused, followed.Refused) || len(fresh.Refused) != 1 || fresh.Refused[0].Disk.Serial != "SB" {
+		t.Fatalf("records = %+v refused %+v and %+v refused %+v, want the same failure and the disk refused", fresh.Rebuild, fresh.Refused, followed.Rebuild, followed.Refused)
+	}
+}
+
+// rebuildCanceledForGoneDisk rebuilds member 2 onto its returned disk sdc,
+// pulled at the replace's first progress, and returns the pool's state
+// after the failure. With followed, the replace is one the kernel runs
+// after the runner that started it died, which the rebuild follows.
+func rebuildCanceledForGoneDisk(t *testing.T, followed bool) poolState {
+	t.Helper()
+	h := newRebuildHost(t)
+	h.health()
+	h.dropOut()
+	back := h.returnAs("sdc")
+	h.health()
+	if a := h.health(); !rebuilds(a) {
+		t.Fatalf("followed %v: the rebuild did not start", followed)
+	}
+	// The kernel links the replace's target under the pool's devices.
+	disk := filepath.Join(t.TempDir(), "sdc")
+	if err := os.WriteFile(disk, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk, filepath.Join(sysFSBtrfs, dataUUID, "devices", "sdc")); err != nil {
+		t.Fatal(err)
+	}
+	h.k.replaceCancel = func() uint64 {
+		h.replace.Store(replaceStateCanceled)
+		return 0
+	}
+	want := []string{"REPLACE_START 2 " + back, "REPLACE_CANCEL"}
+	if followed {
+		// The runner wrote its record, erased the disk, started the replace
+		// and died; the kernel copies on.
+		if err := writeRebuildRecord(context.Background(), dataUUID, &rebuildRecord{ID: 2, UUID: devUUID(2), Disk: BtrfsSpareDisk{Serial: "SB", SizeBytes: rebuildDiskBytes}, Device: back, Started: time.Now().Add(-time.Minute).Unix(), Boot: "boot-1"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.setSuper(back, Superblock{})
+		h.k.trees.items = []treeItem{replaceItem(2)}
+		h.k.devices[0] = &fakeDevice{path: back}
+		h.replace.Store(replaceStateStarted)
+		want = want[1:]
+	} else {
+		h.onReplace = func(string) error {
+			h.replace.Store(replaceStateStarted)
+			select {
+			case <-h.k.cancelled:
+				return unix.ECANCELED
+			case <-time.After(10 * time.Second):
+				return errors.New("the replace was not canceled")
+			}
+		}
+	}
+	var once sync.Once
+	reports := 0
+	err := Rebuild(context.Background(), dataUUID, func(float64) {
+		once.Do(func() {
+			if err := os.Remove(disk); err != nil {
+				t.Error(err)
+			}
+		})
+		// Left alone, the kernel finishes the replace onto the gone disk.
+		if reports++; reports > 100 {
+			h.replace.Store(replaceStateFinished)
+		}
+	})
+	if err == nil || !scheduledrun.AllReported(err) || !strings.Contains(err.Error(), ErrReplaceTargetGone.Error()) {
+		t.Fatalf("followed %v: Rebuild = %v, want a reported failure for the disk gone", followed, err)
+	}
+	if calls := h.k.Calls(); !slices.Equal(calls, want) {
+		t.Fatalf("followed %v: calls = %v, want %v", followed, calls, want)
+	}
+	if a, ok := h.alert("rebuild-" + dataUUID); !ok || a.Severity != alerts.SeverityError {
+		t.Fatalf("followed %v: alert = %+v, %v; want the failure", followed, a, ok)
+	}
+	return h.state()
 }
 
 // Rule 7: a replace the kernel finished after a reboot, at a mount LinuxIO
@@ -1167,6 +1311,46 @@ func TestRebuildWaitsForUdev(t *testing.T) {
 		t.Fatal("an alert while the disk waits for udev")
 	}
 	h.write(entry, string(saved))
+	h.health()
+	if a := h.health(); !rebuilds(a) {
+		t.Fatalf("no rebuild of %s once udev reported it", back)
+	}
+}
+
+// udev's entry for the returned disk's device number may be an earlier
+// disk's: udev writes one when the kernel sends a change event for a disk
+// already removed, and it stays until udev processes the next disk of that
+// number. Its by-diskseq link names the earlier disk, and it holds no WWN or
+// serial: the disk waits for udev, with no refusal, and is rebuilt onto once
+// udev reports it. A disk whose own entry has no WWN or serial is refused.
+func TestRebuildWaitsWhileUdevShowsAnEarlierDisk(t *testing.T) {
+	h := newRebuildHost(t)
+	h.health()
+	h.dropOut()
+	back := h.returnAs("sdc")
+	seq, err := os.ReadFile(filepath.Join(h.sys, "sdc", "diskseq"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := "S:disk/by-diskseq/" + strings.TrimSpace(string(seq)) + "\n"
+	entry := filepath.Join(h.udev, "b8:48")
+	h.write(entry, "S:disk/by-diskseq/1\nI:30153469\nE:ID_SCSI=1\nE:ID_BUS=scsi\n")
+	for range 3 {
+		if a := h.health(); rebuilds(a) {
+			t.Fatal("rebuild of a disk udev shows an earlier disk's entry for")
+		}
+	}
+	if s := h.state(); len(s.Refused) != 0 || s.RebuildRefusal != "" || s.Returned != nil {
+		t.Fatalf("state = %+v, want no refusal and no sighting", s)
+	}
+	if _, ok := h.alert("rebuild-" + dataUUID); ok {
+		t.Fatal("an alert while the disk waits for udev")
+	}
+	h.write(entry, own+"E:ID_SCSI=1\nE:ID_BUS=scsi\n")
+	if a := h.health(); rebuilds(a) || !strings.Contains(h.state().RebuildRefusal, back+" has no WWN or serial number") {
+		t.Fatalf("refusal = %q, want %s refused once its own entry has no identity", h.state().RebuildRefusal, back)
+	}
+	h.write(entry, own+"E:ID_SERIAL=SB\n")
 	h.health()
 	if a := h.health(); !rebuilds(a) {
 		t.Fatalf("no rebuild of %s once udev reported it", back)

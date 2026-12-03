@@ -420,8 +420,8 @@ ordinary 500 is a handler that ran and failed, so it is a failure, not unknown.
   webserver is not bounded. If neither a poll failed nor the connection closed,
   the overlay says the reboot could not be confirmed and offers to close, with
   no redirect. The client does not compare a boot identity (a boot id from the
-  host), which would need a backend route, so a reboot is confirmed only by the
-  webserver going away and coming back.
+  host), which would need a backend route open before sign-in, so a reboot is
+  confirmed only by the webserver going away and coming back.
 - **Power-off.** `control.power_off` starts as "requested". Only an answer from
   the route turns the overlay into "The system is shutting down". An unknown
   outcome, or 90 s without an answer (`POWER_OFF_ANSWER_TIMEOUT_MS`, for a host
@@ -511,6 +511,9 @@ func routeBindings(rt runtime.Runtime) apischema.BindingSet {
             "terminal.open",
             apischema.NoEndpoint(),
         ).Duplex(func(ctx context.Context, stream net.Conn, req apischema.TerminalOpenRequest) error {
+            if req.ID != "" {
+                return kept.open(ctx, rt, stream, req)
+            }
             return HandleTerminalSession(ctx, rt, stream, req)
         }),
     )
@@ -811,7 +814,7 @@ Refusals arrive as the error frame, before any job starts:
 | `409` | The `id` was used for another route or request. |
 | `409` | The host already runs 256 jobs (`too many running jobs`), a safety valve. |
 | `409` | `update_pending: LinuxIO update waits for N running jobs` (`1 running job`), `update_pending: LinuxIO was updated; new jobs can start shortly` when the older host runs no job, or `update_pending: LinuxIO update waits for running jobs` when the bridge cannot read its store: the job host refused the bridge's hello because it is of an older build, and an update waits for its jobs to end. The shared mutation wrapper's toast shows the text after the `update_pending:` prefix. The `BrowserBound()` routes run in the bridge and are not refused. Which reads still work is listed under [Ended jobs, saved output and updates](#ended-jobs-saved-output-and-updates). |
-| `503` | `job host unavailable`: the bridge has no connection to its job host yet; it keeps reconnecting. `tasks.get`, `tasks.cancel`, `tasks.watch` and `tasks.output` of a host job, and `tasks.history`, first wait up to 10 s for it. `job host is stopping` while the host shuts down. |
+| `503` | `job host unavailable`: the bridge has no connection to its job host yet; it keeps reconnecting. A mutation, `tasks.get`, `tasks.cancel`, `tasks.watch` and `tasks.output` of a host job, and `tasks.history`, first wait up to 10 s for it. `job host is stopping` while the host shuts down. |
 
 ### Where mutations run
 
@@ -827,7 +830,7 @@ a root bridge, so all admin logins share the root host, `linuxio-jobs@0`; any
 other login gets a host running as that user. The root host runs each admin's
 jobs with handlers acting for that admin and their config store, as their
 bridge would, while same-target admission spans all of them. See
-[Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs)
+[Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs--the-bridge-connects-to-its-job-host)
 for how hosts start.
 
 The host runs each job's handler in a goroutine whose context ends only on

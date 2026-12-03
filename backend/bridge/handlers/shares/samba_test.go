@@ -244,6 +244,45 @@ func TestCreateSambaShareAppendsOnFreshLine(t *testing.T) {
 	}
 }
 
+// The section names the path cleaned, as the folder made for it is, so a ..
+// or a trailing slash cannot make one folder and share another. The caller's
+// map keeps what it was given.
+func TestSambaShareWritesTheCleanedPath(t *testing.T) {
+	confFile := useTempSmbConf(t)
+	stubSambaAvailable(t, true, nil)
+	stubSmbcontrolReload(t)
+	base := t.TempDir()
+
+	for name, path := range map[string]string{"DotDot": base + "/a/../b", "Slash": base + "/c/"} {
+		props := map[string]string{"path": path}
+		if err := CreateSambaShare(context.Background(), name, props); err != nil {
+			t.Fatalf("CreateSambaShare(%s) error = %v", name, err)
+		}
+		if props["path"] != path {
+			t.Fatalf("caller's path changed to %q", props["path"])
+		}
+	}
+	if err := UpdateSambaShare(context.Background(), "Slash", "Slash", map[string]string{"path": base + "/b/"}); err != nil {
+		t.Fatalf("UpdateSambaShare() error = %v", err)
+	}
+
+	sections, err := parseSmbConf()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"DotDot": base + "/b", "Slash": base + "/b"} {
+		if got := sections[name]["path"]; got != want {
+			t.Errorf("[%s] path = %q, want %q", name, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, "a")); !os.IsNotExist(err) {
+		t.Fatalf("a folder was made for the name before .. (stat err = %v)", err)
+	}
+	if data, err := os.ReadFile(confFile); err != nil || strings.Contains(string(data), "..") {
+		t.Fatalf("smb.conf keeps a ..: %q (err %v)", data, err)
+	}
+}
+
 func TestSambaUpdateAndDeleteRejectReservedSections(t *testing.T) {
 	confFile := useTempSmbConf(t)
 	stubSambaAvailable(t, true, nil)

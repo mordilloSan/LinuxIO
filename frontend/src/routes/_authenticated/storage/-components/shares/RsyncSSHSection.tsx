@@ -39,7 +39,6 @@ export default function RsyncSSHSection({ status }: { status: RsyncStatus }) {
         subtitle="TOS encryption mode through a Linux account"
         titleAdornment={
           <AppChip
-            size="small"
             variant="soft"
             color={checked ? (available ? "success" : "warning") : "default"}
             label={
@@ -72,7 +71,6 @@ export default function RsyncSSHSection({ status }: { status: RsyncStatus }) {
             <SettingsGrid>
               <AppTextField
                 label="SSH port"
-                size="small"
                 fullWidth
                 type="number"
                 required
@@ -88,6 +86,7 @@ export default function RsyncSSHSection({ status }: { status: RsyncStatus }) {
             </SettingsGrid>
             <div className="rsync-page__actions">
               <AppButton
+                size="small"
                 type="submit"
                 disabled={isFetching || !validPort}
                 variant="outlined"

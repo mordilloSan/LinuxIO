@@ -23,7 +23,9 @@ import (
 // Agent is one ACP agent: the npm package that provides it, pinned to the
 // version LinuxIO installs and runs, and how to start it in stdio mode.
 // Packages and versions come from the ACP registry
-// (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json).
+// (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json);
+// make update-agent-pins moves the Version lines below, and reads each pair
+// as a Package line followed by its Version line.
 type Agent struct {
 	Package string
 	Version string
@@ -46,12 +48,13 @@ type Agent struct {
 	// no profile, which keeps its usual folder in the user's home.
 	ProfileEnv string
 	// WorkInProfile runs the agent's chats in its profile folder rather than
-	// in the user's home. An agent that reads a .gemini or .codex folder in
-	// the folder it works in as project settings would otherwise read the
-	// user's own ~/.gemini or ~/.codex there, the folder its profile keeps it
-	// away from. The home is then given to the agent as a further folder of
-	// its workspace: through IncludeDirFlag, or by the page on each session
-	// (additionalDirectories) for an agent that advertises it.
+	// in the user's home. An agent that reads a .claude, .gemini or .codex
+	// folder in the folder it works in as project settings would otherwise
+	// read the user's own ~/.claude, ~/.gemini or ~/.codex there, the folder
+	// its profile keeps it away from. The home is then given to the agent as
+	// a further folder of its workspace: through IncludeDirFlag, or by the
+	// page on each session (additionalDirectories) for an agent that
+	// advertises it.
 	WorkInProfile bool
 	// IncludeDirFlag is the flag that adds a folder to the agent's workspace
 	// on its command line.
@@ -83,7 +86,7 @@ var (
 	agents = map[string]Agent{
 		"claude": {
 			Package: "@agentclientprotocol/claude-agent-acp",
-			Version: "0.102.0",
+			Version: "0.113.0",
 			Bin:     "claude-agent-acp",
 			// The adapter's own copy of Claude Code is an optional dependency
 			// of its SDK; it runs the installed one instead.
@@ -91,11 +94,15 @@ var (
 			CLI:         "claude",
 			CLIEnv:      "CLAUDE_CODE_EXECUTABLE",
 			ProfileEnv:  "CLAUDE_CONFIG_DIR",
-			Panes:       true,
+			// The adapter reads the model, permission mode and effort from
+			// .claude/settings.json where a chat works, whatever the setting
+			// sources the CLI is given. The page adds the home to each session.
+			WorkInProfile: true,
+			Panes:         true,
 		},
 		"gemini": {
 			Package: "@google/gemini-cli",
-			Version: "0.67.0",
+			Version: "0.71.1",
 			Bin:     "gemini",
 			// The folder it works in is its profile, which is the user's
 			// alone; untrusted, it would turn off MCP servers and every
@@ -107,7 +114,7 @@ var (
 		},
 		"codex": {
 			Package: "@agentclientprotocol/codex-acp",
-			Version: "2.6.0",
+			Version: "2.12.1",
 			Bin:     "codex-acp",
 			// The adapter hands its environment on to the Codex it runs.
 			ProfileEnv:    "CODEX_HOME",

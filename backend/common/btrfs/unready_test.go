@@ -598,3 +598,49 @@ func stubKernelIoctls(t *testing.T, k *fakeKernel) {
 	fsIoctl = k.ioctl
 	t.Cleanup(func() { fsIoctl = old })
 }
+
+// udev's entry is found by device number, which a disk gone hands to the
+// next: an entry whose by-diskseq link names another sequence number than
+// the device's own is an earlier disk's, read as no entry; one with the
+// device's own link, or with none, or for a device without a sequence
+// number, is read as it is.
+func TestUdevPropertiesSkipsAnEarlierDisksEntry(t *testing.T) {
+	oldSys, oldUdev := sysBlockDir, udevDataDir
+	sysBlockDir, udevDataDir = t.TempDir(), t.TempDir()
+	t.Cleanup(func() { sysBlockDir, udevDataDir = oldSys, oldUdev })
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(sysBlockDir, "sdd", "dev"), "8:48\n")
+	write(filepath.Join(sysBlockDir, "sdd", "diskseq"), "24\n")
+	entry := filepath.Join(udevDataDir, "b8:48")
+	for _, c := range []struct {
+		name, db string
+		want     map[string]string
+	}{
+		{"an earlier disk's", "S:disk/by-diskseq/22\nI:30153469\nE:ID_SCSI=1\nE:ID_BUS=scsi\n", nil},
+		{"its own", "S:disk/by-id/wwn-0x5525400e20000002\nS:disk/by-diskseq/24\nE:ID_WWN=0x5525400e20000002\n", map[string]string{"ID_WWN": "0x5525400e20000002"}},
+		{"its own, without an identity", "S:disk/by-diskseq/24\nE:ID_SCSI=1\n", map[string]string{"ID_SCSI": "1"}},
+		{"without the link", "E:ID_SERIAL=SD\n", map[string]string{"ID_SERIAL": "SD"}},
+		// No kernel gives a partition a diskseq file today; one that did would give it its disk's.
+		{"a partition's own", "S:disk/by-diskseq/24-part1\nE:ID_PART_ENTRY_NUMBER=1\n", map[string]string{"ID_PART_ENTRY_NUMBER": "1"}},
+	} {
+		write(entry, c.db)
+		if got, err := udevProperties("sdd"); err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Fatalf("%s: udevProperties = %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
+	if err := os.Remove(filepath.Join(sysBlockDir, "sdd", "diskseq")); err != nil {
+		t.Fatal(err)
+	}
+	write(entry, "S:disk/by-diskseq/22\nE:ID_SERIAL=SD\n")
+	if got, err := udevProperties("sdd"); err != nil || got["ID_SERIAL"] != "SD" {
+		t.Fatalf("a device without a sequence number: udevProperties = %v, %v; want its entry", got, err)
+	}
+}

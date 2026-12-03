@@ -24,6 +24,7 @@ import InfoRow from "@/components/ui/InfoRow";
 import { useCapability } from "@/hooks/useCapabilities";
 
 import RsyncSSHSection from "./RsyncSSHSection";
+import SELinuxNotice from "./SELinuxNotice";
 
 import "./rsync-page.css";
 
@@ -87,7 +88,6 @@ function RsyncForm({
       />
       <SettingsGrid>
         <AppTextField
-          size="small"
           fullWidth
           label="Module name"
           value={config.module}
@@ -99,7 +99,6 @@ function RsyncForm({
           }
         />
         <AppTextField
-          size="small"
           fullWidth
           label="Module port"
           helperText="Default: 873. Choose a free port."
@@ -114,7 +113,6 @@ function RsyncForm({
       </SettingsGrid>
       <StatusGroupLabel>NAS access</StatusGroupLabel>
       <AppTextField
-        size="small"
         fullWidth
         label="TNAS IP address"
         value={config.nas_address}
@@ -128,7 +126,6 @@ function RsyncForm({
       />
       <SettingsGrid>
         <AppTextField
-          size="small"
           fullWidth
           label="Backup username"
           value={config.username}
@@ -141,7 +138,6 @@ function RsyncForm({
           }
         />
         <AppTextField
-          size="small"
           fullWidth
           label="Backup password"
           type="password"
@@ -209,6 +205,7 @@ export default function RsyncPage() {
           Manage schedules and retention in TOS.
         </AppTypography>
       </header>
+      {isEnabled && <SELinuxNotice service="rsync" />}
       <div className="rsync-page__modes">
         <section aria-label="Rsync module">
           <SectionCard
@@ -220,7 +217,6 @@ export default function RsyncPage() {
               <AppChip
                 label={status.active ? "Running" : "Stopped"}
                 color={status.active ? "success" : "default"}
-                size="small"
                 variant="soft"
               />
             }

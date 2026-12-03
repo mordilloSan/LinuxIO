@@ -308,6 +308,7 @@ const PoolOverview = ({
             ))}
             <AppButton
               onClick={() => onTab("disks")}
+              size="small"
               startIcon={<Icon height={20} icon="mdi:plus" width={20} />}
               style={{
                 border: "1px dashed var(--app-palette-divider)",

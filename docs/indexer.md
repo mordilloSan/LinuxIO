@@ -123,7 +123,7 @@ fail strict configuration decoding.
 Network mounts are skipped unless `include_network_mounts` is true. A mount
 counts as one by its filesystem type (NFS, SMB/CIFS, Ceph, GlusterFS, 9p,
 sshfs, rclone, s3fs, WebDAV, iSCSI) or by a source that is a share or a URL
-(`externalFSTypes` in `backend/indexer/internal/indexing/exclusions.go`). A
+(`ExternalFilesystem` in `backend/indexer/api/mounts.go`). A
 local disk reached through FUSE, such as an NTFS drive or a mergerfs pool, is
 not a network mount and is indexed.
 
@@ -368,6 +368,8 @@ by `POST /refresh` for that folder's real path, from a session with sudo; a
 session without it cannot use the index and asks for nothing. The listing is
 answered first and never waits for the refresh
 (`listOpenedDirectory` in `backend/bridge/handlers/filebrowser/resource_read.go`).
+The Trash's list does the same for the `files/` folder of each trash it read
+an item from ([Trash](./trash.md#disk-space)).
 The listing of an open folder is watched, by the session's bridge and not by
 the indexer: one inotify watch on the folder the page shows tells the page to
 read the listing again ([File Browser Live Listing](./filebrowser-live-listing.md)),
@@ -694,6 +696,7 @@ bridge before an indexer request is made.
 | `filebrowser.search` | Call | `query`, optional `basePath`, optional compatibility `limit` | `results` (matching entries; `size` absent for a folder of unknown size) and, for a search inside a folder, `walk`: `complete` or `partial` ([Search inside a folder](#search-inside-a-folder)) |
 | `filebrowser.dir_size` | Call | `path` | `size`, `fileCount`, `folderCount`, and `pending` while an update for the folder has not been applied |
 | `filebrowser.subfolders` | Call | `path`; empty means `/` | direct subfolder paths and sizes, and `pending` as above |
+| `filebrowser.trash_usage` | Call | none | `size` of what the session user's trashes on local mounts hold, `pending` as above, and `partial` when the index holds nothing for a trash in use ([Trash](./trash.md#disk-space)) |
 
 The daemon always caps search at 100 results. The public `limit` field remains
 in the bridge request shape for compatibility but cannot raise or lower that
@@ -847,6 +850,35 @@ LinuxIO, move `/var/lib/linuxio/indexer/indexer.db*` to a separate directory,
 start LinuxIO, and run a full index. Move rather than delete the files so the
 old cache remains available for inspection.
 
+## Tests
+
+### Disposable-host smoke test
+
+The repository includes an opt-in systemd smoke test
+(`packaging/scripts/tests/systemd-indexer-smoke.sh`). It installs a LinuxIO
+package with apt or dnf, checks the indexer's socket activation, idle exit
+and index timer, and removes the package again, checking that the removal
+stops the indexer and keeps `/var/lib/linuxio` and the index in it. It
+requires the package, root, systemd as PID 1, and a disposable host with no
+LinuxIO on it; at the end it purges what the package left and deletes
+`/etc/linuxio` and `/var/lib/linuxio`. The test VM is one:
+`make test-vm-backend SUITES=indexer` builds LinuxIO, creates the VM when it
+is missing, reverts it, assembles the package in the VM as `make vm-install`
+does and runs the script there with `LINUXIO_SMOKE_PACKAGE` naming it. On
+another disposable host:
+
+```bash
+make build package-deb   # or package-rpm
+sudo LINUXIO_SYSTEMD_SMOKE=1 \
+  LINUXIO_SYSTEMD_SMOKE_CONFIRM=disposable-linuxio-host \
+  LINUXIO_SMOKE_PACKAGE="$(echo build/packages/linuxio*)" \
+  packaging/scripts/tests/systemd-indexer-smoke.sh
+```
+
+`make test-indexer-systemd-integration` runs the same script with the
+variables of its environment. Without `LINUXIO_SYSTEMD_SMOKE=1`, the script
+exits without changing the host.
+
 ## Known limits
 
 - Every start of the index timer brings a full scan 15 minutes later,
@@ -972,30 +1004,3 @@ old cache remains available for inspection.
   per-link `lstat` stubbed out and without the hardlink snapshot taken when
   the reindex begins (`BenchmarkReconcileHardlinksAfterReindex` in
   `backend/indexer/internal/storage/hardlinks_bench_test.go`).
-
-## Disposable-host smoke test
-
-The repository includes an opt-in systemd smoke test
-(`packaging/scripts/tests/systemd-indexer-smoke.sh`). It installs a LinuxIO
-package with apt or dnf, checks the indexer's socket activation, idle exit
-and index timer, and removes the package again, checking that the removal
-stops the indexer and keeps `/var/lib/linuxio` and the index in it. It
-requires the package, root, systemd as PID 1, and a disposable host with no
-LinuxIO on it; at the end it purges what the package left and deletes
-`/etc/linuxio` and `/var/lib/linuxio`. The test VM is one:
-`make test-vm-backend SUITES=indexer` builds LinuxIO, creates the VM when it
-is missing, reverts it, assembles the package in the VM as `make vm-install`
-does and runs the script there with `LINUXIO_SMOKE_PACKAGE` naming it. On
-another disposable host:
-
-```bash
-make build package-deb   # or package-rpm
-sudo LINUXIO_SYSTEMD_SMOKE=1 \
-  LINUXIO_SYSTEMD_SMOKE_CONFIRM=disposable-linuxio-host \
-  LINUXIO_SMOKE_PACKAGE="$(echo build/packages/linuxio*)" \
-  packaging/scripts/tests/systemd-indexer-smoke.sh
-```
-
-`make test-indexer-systemd-integration` runs the same script with the
-variables of its environment. Without `LINUXIO_SYSTEMD_SMOKE=1`, the script
-exits without changing the host.

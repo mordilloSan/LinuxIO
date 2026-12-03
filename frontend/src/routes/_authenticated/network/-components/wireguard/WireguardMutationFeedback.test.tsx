@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { linuxio, type Peer, type WireGuardInterface } from "@/api";
 import * as core from "@/api/linuxio-core";
+import { testNetworkInterface } from "@/test/networkInterface";
 import {
   act,
   createTestQueryClient,
@@ -126,6 +127,40 @@ describe("WireGuard mutation feedback", () => {
     } else {
       Reflect.deleteProperty(window.URL, "revokeObjectURL");
     }
+  });
+
+  it("warns of a NIC that became a bridge's port and moves the interface to the bridge", async () => {
+    vi.spyOn(core, "request").mockImplementation((_handler, command) =>
+      Promise.resolve(
+        command === "get_network_info"
+          ? [
+              testNetworkInterface({ name: "eth0", master: "br-eth0" }),
+              testNetworkInterface({
+                name: "br-eth0",
+                ipv4: ["192.168.1.20/24"],
+              }),
+            ]
+          : [wg0],
+      ),
+    );
+    const mutationRequest = vi
+      .spyOn(core, "mutationRequest")
+      .mockResolvedValue(undefined);
+    const view = render(<WireGuardDashboard interfaces={[wg0]} />);
+
+    await view.user.click(
+      await screen.findByRole("button", { name: "Use br-eth0" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        mutationRequest.mock.calls.map((call) => call.slice(0, 3)),
+      ).toContainEqual([
+        "wireguard",
+        "update_interface",
+        { name: "wg0", egressNic: "br-eth0" },
+      ]);
+    });
   });
 
   it("retains interface action ownership across status polling", async () => {

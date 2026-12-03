@@ -1,6 +1,6 @@
 name: Release
 
-# docs/releases.md describes this workflow, its gates and the owner's setup.
+# docs/development/releases.md describes this workflow, its gates and the owner's setup.
 #
 # gh release-flow merges dev/vX.Y.Z into main. The pull_request run of that
 # merge only tags the merge commit and starts the release on the tag, then
@@ -22,10 +22,10 @@ on:
 env:
   # The name the repositories are served under. Installed hosts save it, so
   # it changes only before anyone else installs; the Pages custom domain and
-  # the DNS record follow it (docs/releases.md, "Owner setup").
+  # the DNS record follow it (docs/development/releases.md, "Owner setup").
   PACKAGES_DOMAIN: packages.engmariz.com
   # How many releases the repositories hold, the new one included. Older
-  # packages stay on GitHub Releases (docs/releases.md, "Repositories").
+  # packages stay on GitHub Releases (docs/development/releases.md, "Repositories").
   KEPT_RELEASES: "5"
 
 permissions: {}
@@ -386,7 +386,7 @@ jobs:
     container:
       image: ${{ needs.prepare.outputs.rpm_image }}
     # Holds LINUXIO_SIGNING_KEY. It admits only v* tags and waits for a
-    # required reviewer (docs/releases.md, "Owner setup").
+    # required reviewer (docs/development/releases.md, "Owner setup").
     environment: release
     permissions:
       contents: read # the earlier releases' packages
@@ -430,7 +430,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ -f packaging/keys/linuxio.asc ]] || {
-            echo "::error::packaging/keys/linuxio.asc is missing: commit the public key first (docs/releases.md)"
+            echo "::error::packaging/keys/linuxio.asc is missing: commit the public key first (docs/development/releases.md)"
             exit 1
           }
           [[ -n $LINUXIO_SIGNING_KEY ]] || { echo "::error::LINUXIO_SIGNING_KEY is empty"; exit 1; }

@@ -94,11 +94,7 @@ const OneItem = ({ entry }: { entry: TrashEntry }) => {
         }
         iconTint
         right={
-          <AppChip
-            label={entry.isDir ? "Folder" : "File"}
-            size="small"
-            variant="soft"
-          />
+          <AppChip label={entry.isDir ? "Folder" : "File"} variant="soft" />
         }
         subtitle={entry.originalPath || "Original location unknown"}
         title={trashShownName(entry)}

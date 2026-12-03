@@ -496,6 +496,7 @@ func TestBridgeFailsMutationWhenHostUnavailable(t *testing.T) {
 	t.Cleanup(func() { jobsConnect = oldConnect })
 	router, jr, sess := newRelayTestBridge(t)
 	waitRelay(t, jr, func(err error) bool { return err != nil && !errors.Is(err, errJobHostConnecting) })
+	shortHostWait(t, 50*time.Millisecond)
 
 	client := dispatchMutation(t, router, sess, relayTestJobID)
 	if result := readRelayTestResult(t, client); result.Code != 503 || result.Error != "job host unavailable" {
@@ -506,9 +507,6 @@ func TestBridgeFailsMutationWhenHostUnavailable(t *testing.T) {
 		t.Fatalf("remote List = %v, %v; want nothing", snapshots, err)
 	}
 	// A host job's state is unknown, not missing.
-	oldWait := hostWaitTimeout
-	hostWaitTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { hostWaitTimeout = oldWait })
 	if _, err := jr.Get(context.Background(), relayTestJobID); bridgeipc.StatusCode(err) != 503 {
 		t.Fatalf("remote Get = %v, want 503", err)
 	}
@@ -519,6 +517,35 @@ func TestBridgeFailsMutationWhenHostUnavailable(t *testing.T) {
 	watch := dispatchRoute(t, router, sess, "tasks.watch", "")
 	if result := readRelayTestResult(t, watch); result.Code != 503 {
 		t.Fatalf("tasks.watch = %+v, want 503", result)
+	}
+}
+
+// A mutation sent while the bridge's first connection is still being made (a
+// sign-in during a boot, before the host's unit has started) runs once the
+// host is there, rather than being refused.
+func TestBridgeMutationWaitsForTheFirstConnection(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "host.sock")
+	startRelayTestHost(t, socket, false)
+	relayTestSockets(t, socket)
+	connecting, release := gateRelayConnect(t)
+	router, jr, sess := newRelayTestBridge(t)
+	<-connecting
+
+	client := dispatchMutation(t, router, sess, relayTestJobID)
+	// Held: nothing answers while the connection is being made.
+	_ = client.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if frame, err := relay.ReadRelayFrame(client); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("answer before the host was connected = %+v, %v; want none", frame, err)
+	}
+	if _, err := jr.current(); !errors.Is(err, errJobHostConnecting) {
+		t.Fatalf("relay state = %v, want still connecting", err)
+	}
+
+	release <- struct{}{}
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	readRelayTestFrame(t, client, relay.OpStreamProgress)
+	if result := readRelayTestResult(t, client); result.Status != "ok" || string(result.Data) != `{"ok":true}` {
+		t.Fatalf("result = %+v, want the host's ok", result)
 	}
 }
 

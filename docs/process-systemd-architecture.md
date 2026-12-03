@@ -425,8 +425,8 @@ linuxio-bridge running as uid U (0 for a privileged login), at startup, in the b
           and the host checks SO_PEERCRED = U), retrying for 5 s while the socket starts
           yamux; first stream jobs.hello {protocol, session {username, uid, gid, privileged, session_ref}}
           protocol mismatch, or the host's binary replaced → the host refuses the hello: an update waits for this older host
-  failure or refusal → retry with backoff 1 s … 30 s; meanwhile mutations answer 503,
-          or 409 update_pending after a refusal (see below)
+  failure or refusal → retry with backoff 1 s … 30 s; meanwhile mutations wait up to 10 s
+          for a connection and then answer 503, or 409 update_pending at once after a refusal (see below)
 ```
 
 **While an update waits.** A host still running the binary of an older build
@@ -487,20 +487,16 @@ The webserver keeps its end of the socket it dialed; it is now wired straight to
 
 ## Build & Install
 
-The `Makefile` (recipes in `mk/go.mk` and `mk/auth.mk`) produces eight release artifacts into `build/` (`BIN_DIR` overrides it):
-
-| Target | Output | Notes |
-|--------|--------|-------|
-| `make build-cli` | `linuxio` | Go |
-| `make build-backend` | `linuxio-webserver` | Go; embeds version + **bridge SHA-256** |
-| `make build-bridge` | `linuxio-bridge` | Go; `CGO_ENABLED=1`, so `os/user` finds SSSD and LDAP users |
-| `make build-auth` | `linuxio-auth` | C; hardened flags (RELRO, PIE, FORTIFY, stack-clash, LTO), links `libpam` + `libsystemd` |
-| `make build-docker-update` | `linuxio-docker-update` | Go; scheduled Docker updater |
-| `make build-indexer` | `linuxio-indexer` | Go + SQLite; FTS5 enabled, extension loading left out |
-| `make build-monitoring` | `linuxio-monitoring` | Go + SQLite; `CGO_ENABLED=1`, plus the `glibc` tag on amd64 for NVML |
-| `make build-worker` | `linuxio-worker` | Go; the timer jobs and unit hooks systemd starts with a word |
-
-`make build-binaries` (used by `make build` and `make fastbuild`) builds all eight: `build-go-binaries` builds every Go binary, hashing the freshly built `linuxio-bridge` and passing it as `BRIDGE_SHA256` into the webserver build so the pin always matches, then `build-auth` builds the C helper, and `third-party-notices` writes the notices of what the programs hold beside them ([Packages](./packaging.md#third-party-notices)). `make print-binaries` prints the shipped-binary manifest that the release workflow and the package tests read. Only `common/version.Version` is stamped into the binaries that report a version. `make localinstall` assembles the DEB or the RPM for the host's family from them and installs it with `apt` or `dnf` ([Development](./development.md)). Where the package puts each file, and what its install, upgrade and removal steps do, is in [Packages, installation and updates](./packaging.md).
+The build produces eight programs. The webserver embeds the SHA-256 of the
+`linuxio-bridge` built in the same run, the pin it checks before it starts a
+bridge (above). `linuxio-bridge` and `linuxio-monitoring` are built with cgo,
+the bridge so that `os/user` finds SSSD and LDAP users, and the monitoring
+daemon with the `glibc` tag on amd64 for NVML. `linuxio-auth` is C, built with
+hardened flags (RELRO, PIE, FORTIFY, stack-clash, LTO) and linked to `libpam`
+and `libsystemd`. The Make targets that build each one are in
+[Development](./development/development.md#build-targets). Where the package puts each
+file, and what its install, upgrade and removal steps do, is in
+[Packages, installation and updates](./packaging.md).
 
 ### Login banner
 
@@ -689,9 +685,9 @@ context and the `getty_t` read sit in an optional block, so a policy without
 `motd_var_run_t` loads the rest and only the banner keeps `var_run_t`; the
 `kmscon_t` read sits in one of its own.
 
-**Turned down, likely to be proposed again** (one line each under Rejected
-in the [backlog](./TODO/backlog.md#rejected)): dropping `pam_selinux.so open`
-from the PAM file works, but every session then runs as
+**Turned down, likely to be proposed again** (one line each in
+[Rejected](./TODO/rejected.md#sign-in-where-selinux-is-enforcing)):
+dropping `pam_selinux.so open` from the PAM file works, but every session then runs as
 `unconfined_service_t`, a confined user's too. `SELinuxContext=` on
 `linuxio-auth@.service` worked as a drop-in on a running system and fails as
 installed: systemd creates the listening socket in that context, and the
@@ -772,6 +768,8 @@ again, within 1–30 s while a bridge is connected, so stop
 `restart` (no args) cycles only the control-plane units — `linuxio-bridge-socket-user.service`, `linuxio-auth.socket`, `linuxio-webserver.service` — and deliberately leaves `linuxio-webserver.socket` alone, so the listening TCP fd on :8090 stays bound and browser connections aren't dropped (`restartTargets` in `backend/cli/services.go`). `--full` restarts the whole `linuxio.target` and waits for `linuxio-webserver.socket` to listen again (`awaitWebSocket`). The `After=linuxio-auth.socket` ordering keeps LinuxIO's own helper off the old listener, but a helper any other unit forks in that window, such as a user's job host socket at a login, can still hold it for a moment, and the bind then fails with "Address already in use". systemd ends that start with the socket's result `resources` (the errno reaches only the journal), so on that result the CLI starts the socket again, up to three times half a second apart, and reports the result if the last start fails too; any other result is reported at once. Starting the socket again also starts `linuxio-indexer.socket`, which it wants and whose start failed with it, and `linuxio-webserver.service` starts on the next connection, as at boot.
 
 Known limits: a listener held for longer than the retries (about two seconds in all), or another program listening on :8090, still fails `restart --full`; `linuxio start` binds the socket once the port is free. The result `resources` also covers the socket's other failures to open its listener, such as running out of file descriptors, and those get the same three retries.
+
+`linuxio logs` lists template units by a name no instance has, so their lines are found through the program's log identifier.
 
 Journald, panic and `SIGQUIT` tracebacks, profiling builds, and core-dump limits
 follow the [Production Diagnostic Data Policy](./production-diagnostics.md).

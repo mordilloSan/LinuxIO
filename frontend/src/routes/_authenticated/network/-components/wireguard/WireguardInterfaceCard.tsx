@@ -25,13 +25,22 @@ export type WireguardInterfaceAction =
   | "down"
   | "enable"
   | "forward"
+  | "move"
   | "up";
 
 interface InterfaceCardProps {
+  /**
+   * The bridge or bond the interface's NIC became part of, "" when it is
+   * part of none: the NAT rules name the port and match nothing.
+   */
+  egressMaster: string;
+  /** The NIC in the NAT rules no longer exists. */
+  egressMissing: boolean;
   handleAddPeer: (name: string) => void;
   handleCheck: (name: string) => void;
   handleDelete: (name: string) => void;
   handleEdit: (name: string) => void;
+  handleMoveEgress: (name: string, nic: string) => void;
   handleRestoreForwarding: (name: string) => void;
   handleSelectInterface: (iface: WireGuardInterface) => void;
   handleToggleBootPersistence: (name: string, isEnabled: boolean) => void;
@@ -51,6 +60,8 @@ const cardStyle: CSSProperties = {
 };
 
 const InterfaceCard = ({
+  egressMaster,
+  egressMissing,
   iface,
   selectedInterface,
   selectedCardRef,
@@ -61,6 +72,7 @@ const InterfaceCard = ({
   handleEdit,
   handleAddPeer,
   handleCheck,
+  handleMoveEgress,
   handleRestoreForwarding,
   pendingAction,
 }: InterfaceCardProps) => {
@@ -69,15 +81,27 @@ const InterfaceCard = ({
   // card must not look healthy. Not while it is coming up, when the list can
   // be read before LinuxIO has turned the interface's own switch on.
   const notForwarding =
-    isActive && iface.forwardingOff && pendingAction !== "up";
-  const statusColor = notForwarding
+    isActive &&
+    iface.forwardingOff &&
+    pendingAction !== "up" &&
+    pendingAction !== "move";
+  // The same from the peers' side, for another reason: the NIC in the NAT
+  // rules is now a port, and nothing leaves by a port, or it is gone.
+  const wrongNic = egressMaster !== "" || egressMissing;
+  const nicProblem = egressMaster
+    ? `${iface.egressNic} is now part of ${egressMaster}`
+    : `${iface.egressNic} no longer exists`;
+  const unhealthy = notForwarding || (isActive && wrongNic);
+  const statusColor = unhealthy
     ? SEMANTIC_STATUS_COLORS.warning
     : getWireguardStatusColor(iface.isConnected);
   const statusLabel = notForwarding
     ? "Not forwarding"
-    : isActive
-      ? "Active"
-      : "Inactive";
+    : unhealthy
+      ? "Wrong NIC"
+      : isActive
+        ? "Active"
+        : "Inactive";
   const isSelected = iface.name === selectedInterface;
   const actionBusy = Boolean(pendingAction);
   const togglePending = pendingAction === "up" || pendingAction === "down";
@@ -145,7 +169,7 @@ const InterfaceCard = ({
               alignItems: "center",
               gap: GAP_SM,
               // Room for the status chip, whose warning label is longer.
-              paddingRight: notForwarding ? 116 : 72,
+              paddingRight: unhealthy ? 116 : 72,
             }}
           >
             <Icon
@@ -205,6 +229,39 @@ const InterfaceCard = ({
                   ? "Turning on…"
                   : "Turn on forwarding"}
               </AppButton>
+            </div>
+          </AppAlert>
+        )}
+
+        {wrongNic && (
+          <AppAlert severity="warning" style={{ marginTop: 12 }}>
+            <AppAlertTitle>Peers can&apos;t reach your network</AppAlertTitle>
+            {nicProblem}, so this interface&apos;s firewall rules match nothing:
+            peers connect but reach nothing beyond this server.
+            {isActive && " Changing the NIC restarts the interface."}
+            <div style={{ marginTop: 8 }}>
+              {egressMaster ? (
+                <AppButton
+                  aria-busy={pendingAction === "move"}
+                  disabled={actionBusy}
+                  onClick={() => handleMoveEgress(iface.name, egressMaster)}
+                  size="small"
+                  variant="contained"
+                >
+                  {pendingAction === "move"
+                    ? "Changing…"
+                    : `Use ${egressMaster}`}
+                </AppButton>
+              ) : (
+                <AppButton
+                  disabled={actionBusy}
+                  onClick={() => handleEdit(iface.name)}
+                  size="small"
+                  variant="contained"
+                >
+                  Choose a NIC
+                </AppButton>
+              )}
             </div>
           </AppAlert>
         )}

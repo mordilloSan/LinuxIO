@@ -325,7 +325,6 @@ const MountNFSDialog = ({ open, onClose }: MountNFSDialogProps) => {
             label="NFS Server"
             onChange={(e) => setServer(e.target.value)}
             placeholder="e.g., 192.168.1.100 or nas.local"
-            size="small"
             value={server}
           />
           <AppAutocomplete
@@ -340,7 +339,6 @@ const MountNFSDialog = ({ open, onClose }: MountNFSDialogProps) => {
             onInputChange={setExportPath}
             options={exports}
             placeholder="e.g., /shared/data"
-            size="small"
             value={exportPath}
           />
           <AppTextField
@@ -348,7 +346,6 @@ const MountNFSDialog = ({ open, onClose }: MountNFSDialogProps) => {
             label="Local Mountpoint"
             onChange={(e) => setMountpoint(e.target.value)}
             placeholder="e.g., /mnt/nfs/data"
-            size="small"
             value={mountpoint}
           />
           <AppTypography
@@ -383,7 +380,6 @@ const MountNFSDialog = ({ open, onClose }: MountNFSDialogProps) => {
             label="Custom Mount Options"
             onChange={(e) => setCustomOptions(e.target.value)}
             placeholder="e.g., soft,timeo=100,retrans=2"
-            size="small"
             value={customOptions}
           />
           {validationError && (
@@ -581,21 +577,18 @@ const EditNFSForm = ({ mount, onClose }: EditNFSFormProps) => {
             disabled
             fullWidth
             label="Server Address"
-            size="small"
             value={server}
           />
           <AppTextField
             disabled
             fullWidth
             label="Path on Server"
-            size="small"
             value={exportPath}
           />
           <AppTextField
             disabled
             fullWidth
             label="Local Mountpoint"
-            size="small"
             value={mount.mountpoint}
           />
           <AppTypography color="text.secondary" variant="caption">
@@ -697,7 +690,6 @@ const EditNFSForm = ({ mount, onClose }: EditNFSFormProps) => {
             label="Custom Mount Options"
             onChange={(e) => setCustomOptions(e.target.value)}
             placeholder="e.g., timeo=100,retrans=2,rsize=1048576"
-            size="small"
             value={customOptions}
           />
         </div>

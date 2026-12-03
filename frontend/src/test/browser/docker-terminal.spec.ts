@@ -4,8 +4,15 @@ test("types spaces in a container shell without dragging its card", async ({
   page,
 }) => {
   let input = "";
+  let endShell = () => {};
   await page.routeWebSocket("**/ws", (socket) => {
     let terminalId: number | undefined;
+    endShell = () => {
+      const fin = Buffer.alloc(5);
+      fin.writeUInt32BE(terminalId ?? 0, 0);
+      fin[4] = 0x08;
+      socket.send(fin);
+    };
     socket.onMessage((message) => {
       if (typeof message === "string") return;
       if (message[4] === 0x01) {
@@ -34,6 +41,16 @@ test("types spaces in a container shell without dragging its card", async ({
   await expect.poll(() => input).toBe("echo hello  world \r");
   await expect(page.locator(".sc-drag-overlay")).toHaveCount(0);
 
+  // Escape is the shell's (vi cannot do without it): it reaches the
+  // container and the dialog stays.
+  await page.keyboard.press("Escape");
+  await expect.poll(() => input).toBe("echo hello  world \r\u001b");
+  await expect(dialog).toBeVisible();
+  // Once the shell has ended the keyboard closes the dialog: exit, Escape.
+  endShell();
+  // The fake shell echoed the Escape, which takes the notice's first two
+  // characters as the rest of its sequence.
+  await expect(dialog.locator(".xterm-rows")).toContainText("shell has ended");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await page.locator(".sortable-card").focus();

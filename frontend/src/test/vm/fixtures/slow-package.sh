@@ -3,11 +3,22 @@
 # serves 2.0 from a local apt source, so PackageKit offers an update whose
 # postinst takes 20 seconds. The source names no changelog, as Docker's does
 # not, and the package has a Homepage, which the Updates page links to then.
+# "remove" as the first argument undoes it: the source has no Release file
+# and no translations, and PackageKit fails every refresh while it is there.
 set -euo pipefail
+
+repo=/srv/linuxio-e2e-repo
+list=/etc/apt/sources.list.d/linuxio-e2e.list
+
+if [[ "${1:-}" == remove ]]; then
+	dpkg --purge linuxio-e2e-slow >/dev/null
+	rm -rf "$repo" "$list"
+	apt-get update -qq
+	exit 0
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-repo=/srv/linuxio-e2e-repo
 for version in 1.0 2.0; do
 	mkdir -p "${work}/${version}/DEBIAN"
 	cat >"${work}/${version}/DEBIAN/control" <<CONTROL
@@ -36,5 +47,5 @@ cp "${work}/${deb}" "${repo}/"
 	echo "Size: $(stat -c %s "${repo}/${deb}")"
 	echo "SHA256: $(sha256sum "${repo}/${deb}" | cut -d' ' -f1)"
 } >"${repo}/Packages"
-echo "deb [trusted=yes] file:${repo} ./" >/etc/apt/sources.list.d/linuxio-e2e.list
+echo "deb [trusted=yes] file:${repo} ./" >"$list"
 apt-get update -qq

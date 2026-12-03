@@ -6,7 +6,7 @@ release. `.github/workflows/release.yml` builds and publishes it; nothing a
 release is built from changes unless a commit changes it. How the packages
 themselves are laid out and assembled, and what they do when they are
 installed, upgraded and removed, is in
-[Packages, installation and updates](./packaging.md).
+[Packages, installation and updates](../packaging.md).
 
 ## What a release is built from
 
@@ -17,7 +17,7 @@ Everything a release is built from is named in the repository:
 | The compile image, which also assembles the DEB | `COMPILE_IMAGE` in `packaging/build/pins.env` | `make update-build-pins` |
 | The Fedora image, which assembles the RPM and the signed repositories | `RPM_IMAGE` in `packaging/build/pins.env` | `make update-build-pins` |
 | Node | `NODE_VERSION` in `packaging/build/pins.env` | `make update-build-pins` |
-| golangci-lint, modernize, deadcode, govulncheck | `*_VERSION` in `packaging/build/pins.env` | `make update-build-pins` |
+| golangci-lint, modernize, deadcode, govulncheck, actionlint | `*_VERSION` in `packaging/build/pins.env` | `make update-build-pins` |
 | Every GitHub Action | its commit in `.github/workflows`, the version in a comment | `make update-build-pins` (and Dependabot) |
 | Go | `backend/go.mod` | by hand |
 | Go modules | `backend/go.sum` | `make update-go-deps` |
@@ -147,7 +147,7 @@ and the footers in the shared
 
 `prepare` reads the body once, as it stands when the release run starts, and
 the same text is the packages' changelog
-([Packages](./packaging.md#changelog)) and the GitHub release's notes: an
+([Packages](../packaging.md#changelog)) and the GitHub release's notes: an
 edit made on the PR before `gh release-flow merge` reaches both, one made
 before a later `open-pr` run does not, and one made on the merged PR after
 the release run started reaches neither. An introduction, or a correction,

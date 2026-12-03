@@ -151,6 +151,7 @@ const VMImagesPage = () => {
                 onClick={() =>
                   download.mutate({ imagePresetId: preset.imagePresetId })
                 }
+                size="small"
                 variant="outlined"
               >
                 {versions.length ? "Download update" : "Download"}

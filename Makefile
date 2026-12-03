@@ -28,6 +28,7 @@ quiet_targets := \
 	test \
 	check-actions \
 	check-docs \
+	check-make-vars \
 	check-systemd \
 	check-frontend \
 	check-backend \
@@ -219,6 +220,35 @@ ifneq ($(shell if test "$(VITE_DEV_PORT)" -ge 1 2>/dev/null && test "$(VITE_DEV_
 $(error VITE_DEV_PORT must be an integer from 1 to 65535)
 endif
 
+# The variables a command line may set: the overrides of docs/development/development.md
+# and the inputs of particular targets, including those a recipe passes to
+# $(MAKE). Any other fails before a target runs, so a misspelt
+# PLAYWRIGHT_ARG= or VMs= stops instead of the target running unnarrowed.
+# Make's own (.SHELLFLAGS) pass, and so does __BASH_MAKE_COMPLETION__, which
+# bash-completion sets to list the targets; the environment is not checked. A new
+# variable a person, a script or a recipe sets on the command line is added
+# here; CC and CXX are also set by scan-build (analyze-auth).
+command_line_vars := \
+	ACTIONLINT ACTIONLINT_VERSION BACKEND_DIR BIN_DIR BRIDGE_SHA256 BTRFS_INTEGRATION_RUN BTRFS_REBUILD_DISKS \
+	CACHE_DIR CC CFLAGS CMD CXX \
+	DEADCODE DEADCODE_CACHE DEADCODE_PARALLEL DEADCODE_VERSION DESTDIR DEV_LOG_LINES \
+	DISTRO DOCKER_UPDATE_RUN FILEBROWSER_ROOT_RUN FRONTEND_DIR FULL GIT_VERSION \
+	GO_BENCH GO_BENCH_TIME GO_BIN GO_BUILD_EXTRA_ENV GO_BUILD_TAGS GO_MODULES \
+	GO_TEST_FLAGS GO_TEST_PKGS GO_TOOLCHAIN GO_TOOLS_DIR GO_VERSION GOAMD64 GOARCH \
+	GOARCH_HOST GOLANGCI_LINT GOLANGCI_LINT_OPTS GOLANGCI_LINT_VERSION GOOS \
+	GOVULNCHECK GOVULNCHECK_VERSION LDFLAGS LINUXIO_CWRAP_LIBDIR LINUXIO_VM_LOG_DIR \
+	LOC_INCLUDE_EXT LTO MODEL MODERNIZE MODERNIZE_VERSION NODE_VERSION NVM_DIR \
+	NVM_VERSION PACKAGE_VERSION PACKAGES_DIR PLAYWRIGHT_ARGS RELAY_ROOT_RUN \
+	RELEASE_NOTES REPO_BASE_URL REPO_DIR REPO_ROOT REPO_SIGNING_KEY SKIP_ENSURE_GO \
+	STRIP SUDO SUITES VERBOSE VITE_DEV_LOG VITE_DEV_PID VITE_DEV_PORT VITEST_FILE \
+	VITEST_MAX_WORKERS VITEST_TEST_NAME VM VM_KEEP VM_RELEASE VMS \
+	VSCODE_EXTENSIONS_DIR WARNFLAGS WERROR ZRAM_PROVIDER \
+	quiet_failure_lines quiet_log_dir setsid_cmd sha256_cmd
+unknown_command_line_vars := $(filter-out $(command_line_vars) .% __BASH_MAKE_COMPLETION__,$(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))
+ifneq ($(unknown_command_line_vars),)
+$(error unknown variable on the command line: $(unknown_command_line_vars) (make help-overrides lists those LinuxIO reads))
+endif
+
 .ONESHELL:
 SHELL := /bin/bash
 
@@ -247,7 +277,7 @@ include $(mk_dir)/vm.mk
 # `make help` lists only help_common; `make help-full` (or `make help FULL=1`)
 # lists every annotated target. `make --full` is not possible: Make parses
 # dashed words itself and rejects unknown ones.
-help_common := setup dev dev-stop generate test test-vm-backend test-vm-browser build fastbuild localinstall clean help-overrides
+help_common := setup-system setup dev dev-stop generate test test-vm-backend test-vm-browser build fastbuild localinstall clean help-overrides
 help_awk = awk -v blue='$(COLOR_BLUE)' -v cyan='$(COLOR_CYAN)' -v green='$(COLOR_GREEN)' \
 	  -v yellow='$(COLOR_YELLOW)' -v red='$(COLOR_RED)' -v reset='$(COLOR_RESET)' \
 	  -v go='$(GO_VERSION)' -v node='$(NODE_VERSION)' -v bin='$(bin_dir)' \
@@ -261,8 +291,10 @@ help-full:
 
 ##@ Run / Clean|red
 help-overrides: ## Show documented Make variables and overrides
-	@$(PRINTC) "$(COLOR_BLUE)  Override reference: docs/development.md$(COLOR_RESET)"
+	@$(PRINTC) "$(COLOR_BLUE)  Override reference: docs/development/development.md$(COLOR_RESET)"
 	@$(PRINTC) "$(COLOR_CYAN)  Example: make check-backend-quiet quiet_failure_lines=80$(COLOR_RESET)"
+	@echo "  Variables a command line may set:"
+	@echo "$(command_line_vars)" | fold -s -w 76 | sed 's/^/    /'
 
 # Run any public validation target with bounded output. The underlying target
 # is unchanged, and its complete output remains available for diagnosis.
@@ -273,15 +305,15 @@ $(quiet_aliases): ## Run a validation target with compact output and a saved ful
 # Every public target, in one place. File targets (the frontend install stamp,
 # placeholder assets, the auth frame tool) are deliberately not phony.
 .PHONY: default help help-full help-overrides $(quiet_aliases)
-.PHONY: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck
-.PHONY: setup setup-frontend update-deps update-go-deps update-build-pins ci-frontend-deps
+.PHONY: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck ensure-actionlint
+.PHONY: setup setup-system setup-vm setup-frontendupdate-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
 .PHONY: lint lint-only lint-ci lint-ci-only tsc tsc-only tsc-ci golint golint-only
-.PHONY: test test-full check-actions check-docs check-systemd check-frontend check-backend
-.PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser test-frontend-browser update-frontend-screenshots
+.PHONY: test test-full check-actions check-docs check-make-vars check-systemd check-frontend check-backend
+.PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser check-frontend-browser test-frontend-browser update-frontend-screenshots
 .PHONY: test-backend test-go test-auth test-auth-protocol test-auth-pam
 .PHONY: test-packaging-scripts test-indexer-systemd-integration test-docker-update-integration test-assistant-agent-integration test-btrfs-integration
 .PHONY: deadcode deadcode-only analyze analyze-auth bundle-metrics compiler-coverage check-c-build-deps
 .PHONY: dev-prep dev dev-stop dev-status-install dev-status-uninstall generate
 .PHONY: build build-nocheck fastbuild build-vite build-backend build-bridge build-cli build-docker-update build-indexer build-monitoring build-worker build-claude-relay build-auth build-leak-profile build-go-binaries build-binaries third-party-notices print-binaries print-bin-dir
 .PHONY: localinstall package-root package-deb package-rpm clean cloc
-.PHONY: vm-create vm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser vm-test-btrfs-integration vm-test-memory-integration vm-test-filebrowser-root vm-test-relay-root test-vm-browser-rerun test-vm-backend test-vm-all
+.PHONY: check-vm-host vm-createvm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser vm-test-btrfs-integration vm-test-memory-integration vm-test-filebrowser-root vm-test-relay-root test-vm-browser-rerun test-vm-backend test-vm-all

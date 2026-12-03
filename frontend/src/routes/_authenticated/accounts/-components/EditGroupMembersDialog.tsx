@@ -100,7 +100,6 @@ const EditGroupMembersDialog = ({
             options={usersList
               .map((u) => u.username)
               .filter((u) => !selectedMembers.includes(u))}
-            size="small"
             value={[]}
           />
           {selectedMembers.length > 0 && (
@@ -129,13 +128,12 @@ const EditGroupMembersDialog = ({
         </div>
       </AppDialogContent>
       <AppDialogActions>
-        <AppButton disabled={isPending} onClick={onClose} size="small">
+        <AppButton disabled={isPending} onClick={onClose}>
           Cancel
         </AppButton>
         <AppButton
           disabled={isPending}
           onClick={handleSubmit}
-          size="small"
           variant="contained"
         >
           {isPending ? "Saving..." : "Save"}

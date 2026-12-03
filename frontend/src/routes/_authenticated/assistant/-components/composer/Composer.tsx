@@ -45,6 +45,8 @@ export interface ComposerProps {
   modes: acp.SessionModeState | null;
   connecting: boolean;
   usage: AssistantState["usage"];
+  /** The agent's guess at the next prompt, offered while the field is empty. */
+  suggestion?: string | null;
   onBtw: (text: string) => void;
   /** Opens the plugin manager; absent when the agent's plugins cannot be managed. */
   onPlugins?: () => void;
@@ -135,6 +137,7 @@ export default function Composer({
   modes,
   connecting,
   usage,
+  suggestion = null,
   onBtw,
   onPlugins,
   onSetConfigOption,
@@ -171,6 +174,8 @@ export default function Composer({
   ];
   // Attachments need a send that can actually happen.
   const locked = disabled || (running && !canSteer);
+  // A pasted image or long paste is a message by itself.
+  const empty = !draft.trim() && attachments.length === 0;
 
   const slashPrefix = SLASH_PREFIX.exec(draft)?.[1];
   const slashMatches =
@@ -184,6 +189,16 @@ export default function Composer({
   const activeSlash = Math.min(slashIndex, slashMatches.length - 1);
   const hint = commands.find((command) => draft === `/${command.name} `)?.input
     ?.hint;
+  // The suggestion stands in for the placeholder until the user writes or
+  // attaches something; Tab takes it.
+  const offered =
+    suggestion &&
+    !disabled &&
+    !running &&
+    draft === "" &&
+    attachments.length === 0
+      ? suggestion
+      : null;
 
   // After every render, so a send clearing the draft or a command filling it in also resizes.
   useLayoutEffect(() => fitHeight(inputRef.current));
@@ -229,7 +244,7 @@ export default function Composer({
 
   const submit = () => {
     const text = draft.trim();
-    if (!text || disabled) return;
+    if (empty || disabled) return;
     const btw = BTW.exec(text);
     if (btw) {
       runBtw(btw[1] ?? "");
@@ -291,6 +306,12 @@ export default function Composer({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Tab" && !event.shiftKey && offered) {
+      event.preventDefault();
+      setAttachError(null);
+      setDraft(offered);
+      return;
+    }
     if (event.key === "Tab" && event.shiftKey && modes) {
       // bypassPermissions stays a deliberate pick from the menu.
       const cycle = modes.availableModes.filter(
@@ -397,16 +418,17 @@ export default function Composer({
           ) : null}
           <div className="assistant__composer-input">
             <AppTextField
-              aria-keyshortcuts="Shift+Tab"
+              aria-keyshortcuts={offered ? "Tab Shift+Tab" : "Shift+Tab"}
               aria-label="Message"
               disabled={disabled}
               fullWidth
-              size="small"
-              helperText={hint}
+              helperText={
+                hint ?? (offered ? "Tab to use the suggestion" : undefined)
+              }
               multiline
               onChange={(event) => changeDraft(event.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Ask about this server"
+              placeholder={offered ?? "Ask about this server"}
               ref={inputRef}
               rows={1}
               value={draft}
@@ -470,7 +492,7 @@ export default function Composer({
                 />
               ) : null}
               <SendButton
-                disabled={running ? false : locked || !draft.trim()}
+                disabled={running ? false : locked || empty}
                 onClick={running ? onStop : submit}
                 running={running}
               />

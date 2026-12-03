@@ -217,6 +217,7 @@ export default function AssistantSettingsSection() {
                     search: { tab: "capabilities" },
                   })
                 }
+                size="small"
               >
                 Open Capabilities
               </AppButton>
@@ -261,7 +262,7 @@ export default function AssistantSettingsSection() {
             />
             {probe?.status === "logged_in" && probe.canLogout ? (
               <div>
-                <AppButton onClick={logOut} variant="outlined">
+                <AppButton onClick={logOut} size="small" variant="outlined">
                   Log out
                 </AppButton>
               </div>
@@ -281,6 +282,7 @@ export default function AssistantSettingsSection() {
                         <AppButton
                           key={method.id}
                           onClick={() => openLogin(method.args)}
+                          size="small"
                           variant="contained"
                         >
                           {method.name}
@@ -289,6 +291,7 @@ export default function AssistantSettingsSection() {
                         <AppButton
                           key={method.id}
                           onClick={() => authenticate(method.id)}
+                          size="small"
                           variant="outlined"
                         >
                           {method.name}

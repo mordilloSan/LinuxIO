@@ -74,10 +74,13 @@ describe("interactive cards", () => {
     const onToggle = vi.fn();
     const { user } = render(
       <WireguardInterfaceCard
+        egressMaster=""
+        egressMissing={false}
         handleAddPeer={vi.fn()}
         handleCheck={vi.fn()}
         handleDelete={vi.fn()}
         handleEdit={vi.fn()}
+        handleMoveEgress={vi.fn()}
         handleRestoreForwarding={vi.fn()}
         handleSelectInterface={onSelect}
         handleToggleBootPersistence={vi.fn()}

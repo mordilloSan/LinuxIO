@@ -105,6 +105,11 @@ label.memory-row__text {
   overflow-wrap: anywhere;
 }
 
+/* The warning of a step that takes swap away, above its size field. */
+.memory-overflow__risk {
+  margin-bottom: 12px;
+}
+
 /* The other zram-generator files, one path per line. */
 .memory-overflow__files {
   margin: 4px 0 0;

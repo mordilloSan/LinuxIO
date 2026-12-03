@@ -78,6 +78,7 @@ export interface AssistantState {
   canLoadSession: boolean;
   canSteer: boolean;
   canDeleteSession: boolean;
+  canRenameSession: boolean;
   canFork: boolean;
   /** A side question is being forked; the panel shows "Opening…" meanwhile. */
   sideOpening: boolean;
@@ -85,6 +86,11 @@ export interface AssistantState {
   configOptions: acp.SessionConfigOption[];
   modes: acp.SessionModeState | null;
   commands: acp.AvailableCommand[];
+  /**
+   * The prompt the agent predicts the user sends next, offered in an empty
+   * composer; null when there is none.
+   */
+  suggestion: string | null;
   usage: {
     used: number;
     size: number;
@@ -124,6 +130,7 @@ const sessionReset = (): Partial<AssistantState> => ({
   configOptions: [],
   modes: null,
   commands: [],
+  suggestion: null,
   usage: null,
   queuedPrompt: null,
   side: null,
@@ -147,12 +154,14 @@ const initialState = (): AssistantState => ({
   canLoadSession: false,
   canSteer: false,
   canDeleteSession: false,
+  canRenameSession: false,
   canFork: false,
   sideOpening: false,
   promptCapabilities: { image: false, embeddedContext: false },
   configOptions: [],
   modes: null,
   commands: [],
+  suggestion: null,
   usage: null,
   queuedPrompt: null,
   turnStartedAt: null,
@@ -244,6 +253,19 @@ function flushUpdates() {
   if (Object.keys(patch).length > 0) setState(patch);
 }
 
+// The first suggestion the composer can fill in: one made of text alone.
+function suggestionText(suggestions: acp.PromptSuggestion[]): string | null {
+  for (const { prompt } of suggestions) {
+    if (!prompt.every((block) => block.type === "text")) continue;
+    const text = prompt
+      .map((block) => block.text)
+      .join("")
+      .trim();
+    if (text) return text;
+  }
+  return null;
+}
+
 // Updates that describe the chat rather than add to the transcript.
 function statePatch(
   update: acp.SessionUpdate,
@@ -258,6 +280,8 @@ function statePatch(
         : {};
     case "config_option_update":
       return { configOptions: update.configOptions };
+    case "prompt_suggestions_update":
+      return { suggestion: suggestionText(update.suggestions) };
     case "usage_update":
       return {
         usage: {
@@ -388,6 +412,7 @@ async function openSession(
     canLoadSession: conn.canLoadSession,
     canSteer: conn.canSteer,
     canDeleteSession: conn.canDeleteSession,
+    canRenameSession: conn.canRenameSession,
     canFork: conn.canFork,
     promptCapabilities: conn.promptCapabilities,
   });
@@ -675,6 +700,7 @@ export const assistantStore = {
     setState({
       status: "running",
       turnStartedAt: now,
+      suggestion: null,
       blocks: appendUserMessage(
         state.blocks,
         display.text,
@@ -772,6 +798,33 @@ export const assistantStore = {
       if (isOpen) await assistantStore.newSession();
     } catch (error) {
       if (attempt === currentAttempt) setState({ error: errorMessage(error) });
+    }
+  },
+
+  /**
+   * Names a chat. The list shows the new title at once, then the one the
+   * agent stored (it may trim or shorten it), or the old one if it refuses.
+   */
+  async renameSession(sessionId: string, title: string) {
+    const conn = connection;
+    if (!conn?.canRenameSession) return;
+    const before = state.sessions.find((s) => s.sessionId === sessionId);
+    if (!before) return;
+    const retitle = (next: string | null | undefined) =>
+      setState({
+        sessions: state.sessions.map((s) =>
+          s.sessionId === sessionId ? { ...s, title: next } : s,
+        ),
+      });
+    const attempt = currentAttempt;
+    retitle(title);
+    try {
+      const stored = await conn.renameSession(sessionId, title);
+      if (attempt === currentAttempt) retitle(stored);
+    } catch (error) {
+      if (attempt !== currentAttempt) return;
+      retitle(before.title);
+      setState({ error: errorMessage(error) });
     }
   },
 

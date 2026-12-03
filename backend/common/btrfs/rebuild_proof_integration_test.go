@@ -29,9 +29,13 @@ import (
 // VM's data disks are virtio disks on PCIe root ports of their own, so a
 // disk is pulled for real (PCI remove: virtio_blk's remove runs del_gendisk)
 // and comes back on the same backing file (a rescan of its port), which no
-// loop device or device-mapper target can stage. It runs only in the test VM
-// and only on blank disks, since a PCI remove on a host would pull a real
-// disk.
+// loop device or device-mapper target can stage. LINUXIO_REBUILD_DISKS puts
+// other disks in their place, the SCSI disks the rig attaches with a WWN
+// (make vm-test-btrfs-integration BTRFS_REBUILD_DISKS=scsi), each deleted
+// from its SCSI host as a disk that drops off its link (sd's remove runs
+// del_gendisk too) and found again by a scan of its address. It runs only in
+// the test VM and only on blank disks, since a PCI remove on a host would
+// pull a real disk.
 
 const (
 	// The rig VM's SMBIOS serial (packaging/vm/linuxio-vm.sh define_domain).
@@ -42,27 +46,60 @@ const (
 	scrubReadOnly  = 1          // BTRFS_SCRUB_READONLY
 )
 
-var pciAddress = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
+var (
+	pciAddress  = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$`)
+	scsiAddress = regexp.MustCompile(`^[0-9]+:[0-9]+:[0-9]+:[0-9]+$`) // host:channel:target:lun
+)
 
-// pciDisk is a virtio disk of the VM that the test pulls from its PCI bus
-// and plugs back in.
-type pciDisk struct {
+// rigDisk is a data disk of the VM that the test pulls and plugs back in: a
+// virtio disk off its PCI bus, or a SCSI disk off its SCSI host.
+type rigDisk struct {
 	t    *testing.T
-	fn   string // the disk's PCI function
-	port string // the PCIe root port above it, which a rescan brings it back under
+	scsi bool
+	fn   string // the disk's PCI function, or its SCSI address
+	port string // the PCIe root port above it, or its SCSI host, which a rescan brings it back under
 	dev  string // its /dev path while plugged in, "" while pulled
+	// holdUdev has the next plug stop udev's event queue before the scan and
+	// return once the kernel made the disk's node, its add unprocessed;
+	// releaseUdev starts the queue again.
+	holdUdev bool
 }
 
-func newPCIDisk(t *testing.T, name string) *pciDisk {
+// rigDisks is what LINUXIO_REBUILD_DISKS names, three disks or their links,
+// or the virtio disks vdc, vdd and vde, with what a disk that cannot be used
+// does: skip the test, or fail it when the disks were named, so a run on the
+// disks it asked for never passes by skipping.
+func rigDisks(t *testing.T) (specs []string, unusable func(string, ...any)) {
+	if env := os.Getenv("LINUXIO_REBUILD_DISKS"); env != "" {
+		return strings.Fields(env), t.Fatalf
+	}
+	return []string{"vdc", "vdd", "vde"}, t.Skipf
+}
+
+func newRigDisk(t *testing.T, spec string, unusable func(string, ...any)) *rigDisk {
 	t.Helper()
+	if !filepath.IsAbs(spec) {
+		spec = filepath.Join("/dev", spec)
+	}
+	path, err := filepath.EvalSymlinks(spec)
+	if err != nil {
+		unusable("no disk %s: %v", spec, err)
+	}
+	name := filepath.Base(path)
 	target, err := filepath.EvalSymlinks(filepath.Join("/sys/block", name, "device"))
 	if err != nil {
-		t.Skipf("no virtio disk %s: %v", name, err)
+		unusable("no disk %s: %v", name, err)
+	}
+	d := &rigDisk{t: t, dev: "/dev/" + name}
+	if hctl := filepath.Base(target); scsiAddress.MatchString(hctl) { // .../virtio9/host6/target6:0:1:0/6:0:1:0
+		d.scsi, d.fn, d.port = true, hctl, "host"+strings.SplitN(hctl, ":", 2)[0]
+		t.Logf("%s is %s, SCSI address %s", spec, d.dev, hctl)
+		return d
 	}
 	fn := filepath.Dir(target) // .../0000:00:01.5/0000:06:00.0/virtio4
-	d := &pciDisk{t: t, fn: filepath.Base(fn), port: filepath.Base(filepath.Dir(fn)), dev: "/dev/" + name}
+	d.fn, d.port = filepath.Base(fn), filepath.Base(filepath.Dir(fn))
 	if !pciAddress.MatchString(d.fn) || !pciAddress.MatchString(d.port) || !strings.HasPrefix(filepath.Base(target), "virtio") {
-		t.Skipf("%s is not a virtio disk on a PCI port of its own: %s", name, target)
+		unusable("%s is neither a virtio disk on a PCI port of its own nor a SCSI disk: %s", name, target)
 	}
 	return d
 }
@@ -92,26 +129,32 @@ func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool)
 	}
 }
 
-// pull removes the disk's PCI function, as a disk that drops off the bus.
-func (d *pciDisk) pull() {
+// pull removes the disk's PCI function, or deletes its SCSI device, as a disk
+// that drops off the bus.
+func (d *rigDisk) pull() {
 	d.t.Helper()
 	if d.dev == "" {
 		d.t.Fatal("pull of a disk that is out")
 	}
-	if err := sysWrite(filepath.Join("/sys/bus/pci/devices", d.fn, "remove"), "1"); err != nil {
-		d.t.Fatalf("remove %s: %v", d.fn, err)
+	dir, remove := filepath.Join("/sys/bus/pci/devices", d.fn), "remove"
+	if d.scsi {
+		dir, remove = filepath.Join("/sys/bus/scsi/devices", d.fn), "delete"
+	}
+	if err := sysWrite(filepath.Join(dir, remove), "1"); err != nil {
+		d.t.Fatalf("%s %s: %v", remove, d.fn, err)
 	}
 	waitFor(d.t, d.fn+" to go", time.Minute, func() bool {
-		_, err := os.Stat(filepath.Join("/sys/bus/pci/devices", d.fn))
+		_, err := os.Stat(dir)
 		return errors.Is(err, os.ErrNotExist)
 	})
 	settle()
 	d.dev = ""
 }
 
-// plug rescans the port, which finds the same disk on the same backing file,
-// and returns the name the kernel gave it.
-func (d *pciDisk) plug() string {
+// plug rescans the port, or the disk's address on its SCSI host, which finds
+// the same disk on the same backing file, and returns the name the kernel
+// gave it.
+func (d *rigDisk) plug() string {
 	d.t.Helper()
 	if err := d.rescan(); err != nil {
 		d.t.Fatal(err)
@@ -119,23 +162,102 @@ func (d *pciDisk) plug() string {
 	return d.dev
 }
 
-func (d *pciDisk) rescan() error {
-	if err := sysWrite(filepath.Join("/sys/bus/pci/devices", d.port, "rescan"), "1"); err != nil {
+func (d *rigDisk) rescan() error {
+	scan, value, blocks := filepath.Join("/sys/bus/pci/devices", d.port, "rescan"), "1", filepath.Join("/sys/bus/pci/devices", d.fn, "virtio*", "block", "*")
+	if d.scsi {
+		scan = filepath.Join("/sys/class/scsi_host", d.port, "scan")
+		value = strings.Join(strings.Split(d.fn, ":")[1:], " ") // channel target lun
+		blocks = filepath.Join("/sys/bus/scsi/devices", d.fn, "block", "*")
+	}
+	held := d.holdUdev
+	if held {
+		d.holdUdev = false
+		if out, err := exec.Command("udevadm", "control", "--stop-exec-queue").CombinedOutput(); err != nil {
+			return fmt.Errorf("stop udev's event queue: %w: %s", err, out)
+		}
+		d.t.Cleanup(startUdevQueue)
+	}
+	if err := sysWrite(scan, value); err != nil {
 		return fmt.Errorf("rescan %s: %w", d.port, err)
 	}
 	deadline := time.Now().Add(time.Minute)
 	for time.Now().Before(deadline) {
-		m, _ := filepath.Glob(filepath.Join("/sys/bus/pci/devices", d.fn, "virtio*", "block", "*"))
+		m, _ := filepath.Glob(blocks)
 		if len(m) == 1 {
-			if _, err := os.Stat("/dev/" + filepath.Base(m[0])); err == nil {
-				settle()
-				d.dev = "/dev/" + filepath.Base(m[0])
-				return nil
+			dev := "/dev/" + filepath.Base(m[0])
+			if _, err := os.Stat(dev); err == nil {
+				d.dev = dev
+				if held {
+					return nil
+				}
+				// The disk's add event follows its partition scan, so a settle
+				// can return before udev has read the disk: wait for udev's
+				// entry, where a health run reads the disk's identity.
+				return waitUdevEntry(dev)
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("%s did not come back under %s", d.fn, d.port)
+}
+
+// releaseUdev starts udev's event queue that a held plug stopped and waits
+// until udev processed the disk.
+func (d *rigDisk) releaseUdev() {
+	d.t.Helper()
+	startUdevQueue()
+	if err := waitUdevEntry(d.dev); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// startUdevQueue starts udev's event queue, which a held plug stopped; it is
+// the same when it runs.
+func startUdevQueue() { _ = exec.Command("udevadm", "control", "--start-exec-queue").Run() }
+
+// udevEntry returns the path of udev's database entry for the block device
+// at dev, by its device number, and the by-diskseq link line an entry of
+// that disk carries, "" for a disk without a sequence number.
+func udevEntry(dev string) (entry, ownLink string, err error) {
+	name := filepath.Base(dev)
+	num, err := os.ReadFile(filepath.Join("/sys/class/block", name, "dev"))
+	if err != nil {
+		return "", "", err
+	}
+	if seq, err := os.ReadFile(filepath.Join("/sys/class/block", name, "diskseq")); err == nil {
+		ownLink = "S:disk/by-diskseq/" + strings.TrimSpace(string(seq)) + "\n"
+	}
+	return filepath.Join(udevDataDir, "b"+strings.TrimSpace(string(num))), ownLink, nil
+}
+
+// waitUdevEntry waits until udev processed the disk at dev: its entry
+// carries the disk's own by-diskseq link and is not being processed
+// (ID_PROCESSING). udevadm wait --settle is not enough: it takes an entry an
+// earlier disk of the device number left, which udev rewrites only once it
+// processes this disk's add (docs/btrfs.md, Missing disks). A disk without a
+// sequence number is left to udevadm wait.
+func waitUdevEntry(dev string) error {
+	entry, ownLink, err := udevEntry(dev)
+	if err != nil {
+		return err
+	}
+	if ownLink == "" {
+		if out, err := exec.Command("udevadm", "wait", "--settle", "--timeout=60", dev).CombinedOutput(); err != nil {
+			return fmt.Errorf("udevadm wait %s: %w: %s", dev, err, out)
+		}
+		return nil
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		data, _ := os.ReadFile(entry)
+		if strings.Contains(string(data), ownLink) && !strings.Contains(string(data), "E:ID_PROCESSING=1\n") {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("udev did not process %s within a minute: its entry is %q", dev, data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // diskIdentity is what a disk's own primary superblock says it is.
@@ -244,37 +366,44 @@ type proofState struct {
 }
 
 type rebuildRig struct {
-	t      *testing.T
-	ctx    context.Context
-	dir    string
-	mnt    string
-	uuid   string
-	disks  map[string]*pciDisk // by the name each had when the test started
-	files  map[string][32]byte
-	nocow  map[string][]byte
-	keep   bool // leave the pool on the disks for the next boot
-	logged int  // kernel log lines already shown
-	marks  bool // the kernel marked a pulled member missing itself (7.1)
+	t    *testing.T
+	ctx  context.Context
+	dir  string
+	mnt  string
+	uuid string
+	// By the name of the virtio disk whose place each takes, vdc, vdd and
+	// vde, which rigDisks may fill with other disks.
+	disks    map[string]*rigDisk
+	unusable func(string, ...any) // rigDisks'
+	files    map[string][32]byte
+	nocow    map[string][]byte
+	keep     bool // leave the pool on the disks for the next boot
+	logged   int  // kernel log lines already shown
 }
 
 func newRebuildRig(t *testing.T, wantBlank bool) *rebuildRig {
 	t.Helper()
 	serial, err := os.ReadFile("/sys/class/dmi/id/product_serial")
 	if err != nil || !strings.HasPrefix(string(serial), rigSerialPrefix) {
-		t.Skip("runs only in the LinuxIO test VM (make vm-test-btrfs-integration): it pulls virtio disks off the PCI bus")
+		t.Skip("runs only in the LinuxIO test VM (make vm-test-btrfs-integration): it pulls its data disks off their bus")
 	}
 	t.Setenv("TMPDIR", "/var/tmp")
 	dir := t.TempDir()
 	stubStatePaths(t, dir)
 	r := &rebuildRig{
 		t: t, ctx: context.Background(), dir: dir, mnt: filepath.Join(dir, "mnt"),
-		disks: map[string]*pciDisk{}, files: map[string][32]byte{}, nocow: map[string][]byte{},
+		disks: map[string]*rigDisk{}, files: map[string][32]byte{}, nocow: map[string][]byte{},
 	}
-	for _, name := range []string{"vdc", "vdd", "vde"} {
-		d := newPCIDisk(t, name)
+	specs, unusable := rigDisks(t)
+	if len(specs) != 3 {
+		t.Fatalf("LINUXIO_REBUILD_DISKS names %d disks, want 3", len(specs))
+	}
+	r.unusable = unusable
+	for i, name := range []string{"vdc", "vdd", "vde"} {
+		d := newRigDisk(t, specs[i], unusable)
 		if wantBlank {
 			if ok, err := blank(d.dev); err != nil || !ok {
-				t.Skipf("%s is not blank (%v); run make vm-test-btrfs-integration without VM= so the VM is reverted first", d.dev, err)
+				unusable("%s is not blank (%v); run make vm-test-btrfs-integration without VM= so the VM is reverted first", d.dev, err)
 			}
 		}
 		r.disks[name] = d
@@ -352,7 +481,7 @@ func (r *rebuildRig) kernelLog(label string) {
 	}
 	var shown []string
 	for _, l := range lines[r.logged:] {
-		if strings.Contains(l, "BTRFS") || strings.Contains(l, "virtio_blk") || strings.Contains(l, "btrfs") {
+		if strings.Contains(l, "BTRFS") || strings.Contains(l, "virtio_blk") || strings.Contains(l, "btrfs") || strings.Contains(l, " sd ") || strings.Contains(l, " scsi ") {
 			shown = append(shown, "    "+l)
 		}
 	}
@@ -612,7 +741,7 @@ func (r *rebuildRig) checkReturned(dev string, id uint64, devUUID string) diskId
 	return got
 }
 
-func (r *rebuildRig) createPool(meta string, disks ...*pciDisk) {
+func (r *rebuildRig) createPool(meta string, disks ...*rigDisk) {
 	r.t.Helper()
 	var devs []string
 	for _, d := range disks {
@@ -636,8 +765,10 @@ func (r *rebuildRig) unmount() {
 // on a kernel that does not call the pulled disk missing (one without
 // btrfs_remove_bdev) and after a degraded mount that does, with each mode of
 // reading the source, with two members and with three. It also stages what
-// can go wrong: a smaller target, a clone of the member, the returned disk
-// failing again mid-replace.
+// can go wrong: a smaller target, a clone of the member, and the returned
+// disk failing again mid-replace, a replace from the pool details whose new
+// disk LinuxIO's own mount erases once it is back, through the boot check
+// and through Mount degraded.
 //
 // LINUXIO_REBUILD_PROOF_PHASE splits a check across a reboot, run by hand on
 // the VM N that a make vm-test-btrfs-integration run used (its home keeps
@@ -645,10 +776,12 @@ func (r *rebuildRig) unmount() {
 //
 //	make vm-ssh VM=N CMD='sudo env LINUXIO_RUN_BTRFS_INTEGRATION=1 LINUXIO_REBUILD_PROOF_PHASE=keep ./btrfs.test -test.run TestBtrfsRebuildProofIntegration -test.v'
 //
-// targetgone alone, on a kernel that marks a gone disk missing (7.1), which
-// the run without a phase leaves out there: it pulls a replace's target,
-// after which that kernel's memory is corrupt, so the VM is reverted
-// afterwards (make vm-reset VM=N).
+// targetgone alone shows what the kernel does with a replace whose target
+// was pulled when nothing cancels it, which LinuxIO never lets happen: 7.0
+// takes it up again at the next mount past every extent, and a kernel that
+// marks a gone disk missing (7.1) finishes it onto the missing disk and
+// corrupts its own memory from then on, so the VM is reverted afterwards
+// (make vm-reset VM=N).
 //
 // keep then verify: vm-ssh shuts the VM down when it ends and the next one
 // boots it. cut then resume: cut resets the VM with sysrq b mid-replace, so
@@ -669,22 +802,16 @@ func TestBtrfsRebuildProofIntegration(t *testing.T) {
 	switch phase {
 	case "":
 		r.notMissing()
-		if r.marks {
-			// A kernel that marks a gone disk missing (7.1) finishes a
-			// replace onto its pulled target and corrupts its own memory
-			// from then on (docs/btrfs.md, Missing disks, Known limits):
-			// whatever ran after these legs would run on that kernel.
-			t.Log("skipping the legs that pull a replace's target: on this kernel they corrupt kernel memory; LINUXIO_REBUILD_PROOF_PHASE=targetgone runs them, on a VM to revert afterwards")
-		} else {
-			r.targetFailsMidReplace()
-			r.targetFailsThenWiped()
-		}
+		r.targetFailsMidReplace(throughBootCheck)
+		r.targetFailsMidReplace(throughMountDegraded)
+		r.sourcePresentTargetGone(throughBootCheck)
+		r.sourcePresentTargetGone(throughMount)
 		r.rebuiltDiskAlone()
 		r.missingState()
 		r.threeMembers()
 	case "targetgone":
 		r.notMissing()
-		r.targetFailsMidReplace()
+		r.targetLeftToTheKernel()
 	case "keep":
 		r.keepForReboot()
 	case "verify":
@@ -704,7 +831,7 @@ var raid1 = map[string]string{"data": "raid1", "metadata": "raid1", "system": "r
 // while it is out (new files and an in-place rewrite of the nodatacow file)
 // and plugs it back. It returns the member's device UUID and the disk's new
 // path.
-func (r *rebuildRig) dropout(d *pciDisk, id uint64, prefix string) (devUUID, returned string) {
+func (r *rebuildRig) dropout(d *rigDisk, id uint64, prefix string) (devUUID, returned string) {
 	r.t.Helper()
 	di, err := r.devInfo(id)
 	r.must("dev info", err)
@@ -713,9 +840,6 @@ func (r *rebuildRig) dropout(d *pciDisk, id uint64, prefix string) (devUUID, ret
 	r.observe("before " + prefix + ": " + was + " is member " + strconv.FormatUint(id, 10))
 	r.kernelLog("before " + prefix)
 	d.pull()
-	if data, err := os.ReadFile(filepath.Join(sysFSBtrfs, r.uuid, "devinfo", strconv.FormatUint(id, 10), "missing")); err == nil && strings.TrimSpace(string(data)) == "1" {
-		r.marks = true
-	}
 	pulledAt := r.generation()
 	r.write(prefix, 4, 32<<20)
 	r.rewriteNocow("nocow.bin", 16<<20, 16<<20)
@@ -816,7 +940,9 @@ func (r *rebuildRig) clonesAreRefused(returned, other string) {
 		if regErr == nil {
 			t.Errorf("the kernel took a clone of %s on %s into the mounted pool", src, loop)
 		}
-		_ = controlIoctl(iocForgetDev, loop)
+		// LinuxIO's later mounts of the pool read every block device, and
+		// refuse a pool two devices claim a disk of.
+		r.must("wipe the clone "+loop, zeroSignatures(loop))
 	}
 	r.kernelLog("clones")
 }
@@ -907,19 +1033,253 @@ func (r *rebuildRig) pullTargetMidReplace(prefix string) (time.Time, string, boo
 	return start, again, aborted
 }
 
-// targetFailsMidReplace: after the failed finish, mounted again with the
-// failed target present. The source is gone (7.0), or the member the finish
-// installed is (since 7.1), so only a degraded mount is allowed. On 7.0 it
-// resumes the replace from the cursor the last commit wrote, which is past
-// every extent, so the replace finishes at once and the target keeps
-// whatever it had: here, the disk's content from before this dropout. A
-// scrub finds the stale copies of checksummed data; those of nodatacow data
-// it cannot see. Since 7.1 the replace had finished onto the missing disk:
-// the kernel refuses even the degraded mount while it knows the disk with
-// the target's superblock, mounts once it forgets it, and nothing resumes.
-// The stale member, or the target's superblock, is then
-// erased and the pool rebuilt onto the disk from the start.
-func (r *rebuildRig) targetFailsMidReplace() {
+// mountPath is which of LinuxIO's mounts meets the pool once the new disk of
+// a replace that went away mid-copy is back.
+type mountPath int
+
+const (
+	throughBootCheck     mountPath = iota // MountDegradedPools, fstab naming the pool
+	throughMountDegraded                  // Mount degraded on the overview: MountOfflinePool
+	throughMount                          // Mount on the overview, a complete pool: MountOfflinePool, not degraded
+)
+
+func (p mountPath) String() string {
+	return [...]string{"through the boot check", "through Mount degraded", "through Mount"}[p]
+}
+
+// replaces are the replaces from the pool details on record for the pool.
+func (r *rebuildRig) replaces() []replaceRecord {
+	r.t.Helper()
+	states, err := loadPoolStates()
+	r.must("pool state", err)
+	return states[r.uuid].Replaces
+}
+
+// replaceAndPull replaces member 2 from the pool details onto d, throttled,
+// and pulls d mid-copy. LinuxIO cancels the replace, says what its next mount
+// does with the disk, and keeps the record, marked, with the device UUID the
+// kernel gave the target and avoided set when member 2 was missing. The pool
+// is then unmounted, forgotten by the kernel where the failure asks for a
+// restart (the test's stand-in for it: the kernel's count of the pool's
+// writable disks is one short until then, which refuses a read-write mount
+// with EACCES), and d plugged back, carrying that target's superblock
+// (devid 0), whose name it returns.
+func (r *rebuildRig) replaceAndPull(label string, d *rigDisk, avoided bool) string {
+	t := r.t
+	onto := d.dev
+	// Paced by the source's scrub speed limit, so it still copies when the
+	// target goes.
+	speed := filepath.Join(sysFSBtrfs, r.uuid, "devinfo", "2", "scrub_speed_max")
+	r.must("throttle the replace", sysWrite(speed, strconv.Itoa(16<<20)))
+	done := make(chan error, 1)
+	go func() { done <- Replace(r.ctx, r.uuid, 2, onto, func(float64) {}) }()
+	r.waitCopied(2, 96<<20, done)
+	recs := r.replaces()
+	if len(recs) != 1 || recs[0].Ended != "" || recs[0].Device != onto || recs[0].Avoided != avoided || recs[0].Target == "" {
+		t.Fatalf("%s: records while the replace copies = %+v, want the replace onto %s in flight, avoided %v, its target learned", label, recs, onto, avoided)
+	}
+	target := recs[0].Target
+	t.Logf("%s: pulling %s mid-replace, its target %s", label, onto, target)
+	d.pull()
+	var replaceErr error
+	select {
+	case replaceErr = <-done:
+	case <-time.After(10 * time.Minute):
+		t.Fatal("the replace did not end after its target was pulled")
+	}
+	_ = sysWrite(speed, "0")
+	r.kernelLog(label + ": target pulled")
+	t.Logf("%s: Replace = %v", label, replaceErr)
+	// Where the kernel does not mark the target missing (7.0) and member 2 is
+	// missing too, the pull fails a commit on both and the kernel forces the
+	// pool read-only before the cancel (ErrReplaceReadOnly): the record is
+	// kept, marked, all the same.
+	gone, forced := errors.Is(replaceErr, ErrReplaceTargetGone), errors.Is(replaceErr, ErrReplaceReadOnly)
+	if !gone && !forced || !strings.Contains(replaceErr.Error(), "LinuxIO keeps a record of that disk") {
+		t.Fatalf("%s: Replace = %v, want the new disk gone, or the pool forced read-only, and the next mount's erase said", label, replaceErr)
+	}
+	if recs := r.replaces(); len(recs) != 1 || recs[0].Ended == "" {
+		t.Fatalf("%s: records after the failure = %+v, want the replace kept, marked", label, recs)
+	}
+	readOnly, err := poolReadOnly(r.mnt)
+	r.must("statfs", err)
+	state, _, _, err := replaceStatusOf(r.mnt)
+	t.Logf("%s: after the failure the pool is read-only %v, replace state %d (%v)", label, readOnly, state, err)
+	if forced && (!readOnly || state != replaceStateStarted || replaceTargetMarkedMissing(r.uuid)) {
+		t.Fatalf("%s: forced read-only, yet the pool is read-only %v, replace state %d, the target marked missing %v", label, readOnly, state, replaceTargetMarkedMissing(r.uuid))
+	}
+	if said := strings.Contains(replaceErr.Error(), "the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2"); said != readOnly {
+		t.Fatalf("%s: Replace = %v; want the way out said exactly when the pool is read-only (%v)", label, replaceErr, readOnly)
+	}
+	r.observe(label + ": after the cancel")
+	r.unmount()
+	if strings.Contains(replaceErr.Error(), "restart the server") {
+		r.must("forget every unmounted btrfs device", controlIoctl(iocForgetDev, ""))
+	}
+	again := d.plug()
+	id, err := readIdentity(again)
+	t.Logf("%s: %s is back as %s: %+v, %v", label, onto, again, id, err)
+	if err != nil || id.FSID != r.uuid || id.DevID != replaceTargetDevID || id.DevUUID != target {
+		t.Fatalf("%s: %s carries %+v (%v), want the pool's replace target superblock with device UUID %s", label, again, id, err, target)
+	}
+	return again
+}
+
+// mountThrough mounts the pool as LinuxIO does through path, and checks
+// that it erased the returned target again, mounted the pool, ended the
+// replace the kernel held, and dropped the record.
+func (r *rebuildRig) mountThrough(label string, path mountPath, again string) {
+	t := r.t
+	switch path {
+	case throughBootCheck:
+		writeFstab(t, fmt.Sprintf("UUID=%s %s btrfs noatime,nofail 0 0\n", r.uuid, r.mnt))
+		r.must("boot check", MountDegradedPools(r.ctx, 0))
+		writeFstab(t, "")
+	case throughMountDegraded, throughMount:
+		pools, err := FindOfflinePools(r.ctx, BlockDevices())
+		r.must("offline pools", err)
+		i := slices.IndexFunc(pools, func(p BtrfsOfflinePool) bool { return p.UUID == r.uuid })
+		if i < 0 {
+			t.Fatalf("%s: offline pools = %+v, want %s", label, pools, r.uuid)
+		}
+		t.Logf("%s: offline pool %+v", label, pools[i])
+		r.must(path.String(), MountOfflinePool(r.ctx, pools[i], r.mnt, []string{"noatime"}, path == throughMountDegraded))
+	}
+	r.kernelLog(label + ": LinuxIO's mount")
+	if !r.mounted() {
+		t.Fatalf("%s: the pool is not mounted after LinuxIO's mount", label)
+	}
+	if erased, err := readIdentity(again); err != nil || len(erased.Copies) != 0 {
+		t.Fatalf("%s: %s still carries superblocks after LinuxIO's mount: %+v, %v", label, again, erased, err)
+	}
+	state, pct, _, err := replaceStatusOf(r.mnt)
+	t.Logf("%s: replace status after LinuxIO's mount: state %d at %.1f%%, %v", label, state, pct, err)
+	if err != nil || state != replaceStateCanceled {
+		t.Fatalf("%s: replace state %d after LinuxIO's mount (%v), want canceled", label, state, err)
+	}
+	if recs := r.replaces(); len(recs) != 0 {
+		t.Fatalf("%s: records after LinuxIO's mount = %+v, want none", label, recs)
+	}
+	r.observe(label + ": after LinuxIO's mount")
+}
+
+// targetFailsMidReplace: member 2 drops out and comes back, a person
+// replaces it from the pool details onto that disk, erased first (the pool
+// details refuse it as the disk that dropped out otherwise), and the disk is
+// pulled again mid-copy (replaceAndPull). The replace item on the other disk
+// still says started, so a read-write mount with the disk would continue the
+// replace onto it past the copies it missed (seen once on 7.3.4, a mount
+// that registered the disk: "continuing dev_replace ... @15%"; a read-only
+// mount there, as on 7.0, loaded the replace as running at 15.7%, and on
+// 7.3.4 left the disk refused to a later replace in that boot with EBUSY, so
+// the leg mounts with it neither way). Member 2 was missing when the replace
+// started, so the copy came from the mirror, which the pool still holds:
+// LinuxIO's own mount, through path, erases the disk first, mounts the pool
+// degraded without it, which the kernel answers "cannot continue dev_replace,
+// tgtdev is missing" (the item said started), cancels that suspended replace
+// and drops the record; a person's replace onto the erased disk then makes
+// the pool whole.
+func (r *rebuildRig) targetFailsMidReplace(path mountPath) {
+	t := r.t
+	vdc, vdd := r.disks["vdc"], r.disks["vdd"]
+	label := "target gone, " + path.String()
+	devUUID, returned := r.dropout(vdd, 2, label)
+	r.checkReturned(returned, 2, devUUID)
+	_, err := WipePoolSuperblocks(returned, r.uuid)
+	r.must("wipe the returned disk", err)
+	again := r.replaceAndPull(label, vdd, true)
+	r.mountThrough(label, path, again)
+	if fs := r.filesystem(); !slices.ContainsFunc(fs.Devices, func(d BtrfsDevice) bool { return d.ID == 2 && d.Missing }) {
+		t.Fatalf("%s: devices after LinuxIO's mount = %+v, want device 2 missing", label, fs.Devices)
+	}
+
+	// A person replaces the device onto the erased disk.
+	r.must(label+": a person's replace", Replace(r.ctx, r.uuid, 2, again, func(float64) {}))
+	_, err = ReplaceResult(r.ctx, r.uuid, 2, again)
+	r.must(label+": a person's replace, checked", err)
+	r.kernelLog(label + ": a person's replace")
+	if recs := r.replaces(); len(recs) != 0 {
+		t.Fatalf("%s: records after a person's replace = %+v, want none", label, recs)
+	}
+	r.convertIfMixed()
+	r.checkWhole(label+": after a person's replace", []int{1, 2}, raid1)
+	r.unmount()
+	r.must("register "+vdc.dev, RegisterDevice(vdc.dev))
+	r.must("register "+again, RegisterDevice(again))
+	r.must("mount whole", MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, false))
+	r.checkWhole(label+": after an unmount and mount", []int{1, 2}, raid1)
+}
+
+// sourcePresentTargetGone: a person replaces member 2, present and well,
+// from the pool details onto the blank disk vde, which is pulled mid-copy
+// (replaceAndPull). Member 2 still holds the copy the target was made from,
+// so LinuxIO's mount, through path, erases the returned target, and mounts
+// the pool, complete, degraded: with the replace item saying started and no
+// device carrying devid 0 the kernel refuses a mount without degraded (EIO,
+// "cannot mount because device replace operation is ongoing and tgtdev
+// (devid 0) is missing", btrfs_init_dev_replace), which the leg shows
+// through Mount with the target forgotten, before LinuxIO's own mount. The
+// pool ends whole with its old member 2, and mounts again without degraded.
+func (r *rebuildRig) sourcePresentTargetGone(path mountPath) {
+	t := r.t
+	vdc, vdd, vde := r.disks["vdc"], r.disks["vdd"], r.disks["vde"]
+	label := "source present, " + path.String()
+	again := r.replaceAndPull(label, vde, false)
+	if path == throughMount {
+		r.must("forget "+again, controlIoctl(iocForgetDev, again))
+		r.must("register "+vdc.dev, RegisterDevice(vdc.dev))
+		r.must("register "+vdd.dev, RegisterDevice(vdd.dev))
+		err := MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, false)
+		r.kernelLog(label + ": a mount without degraded and without the target")
+		t.Logf("%s: a mount without degraded and without the returned target: %v", label, err)
+		switch {
+		case err == nil:
+			r.unmount()
+			t.Logf("%s: the replace item no longer said started", label)
+		case !errors.Is(err, unix.EIO):
+			t.Fatalf("%s: a mount without degraded and without the returned target = %v, want EIO or a mount", label, err)
+		}
+	}
+	before := r.poolState()
+	r.mountThrough(label, path, again)
+	if fs := r.filesystem(); fs.Degraded {
+		t.Fatalf("%s: devices after LinuxIO's mount = %+v, want none missing", label, fs.Devices)
+	}
+	// The degraded mount of a complete pool opens no episode (recordMount
+	// marks one only with a device missing).
+	if st := r.poolState(); st.Degraded != before.Degraded || st.Since != before.Since || !slices.Equal(st.Present, before.Present) || len(st.Missing) != len(before.Missing) {
+		t.Fatalf("%s: pool state after LinuxIO's mount = %+v, want the episode as before it, %+v", label, st, before)
+	}
+	r.checkWhole(label+": after LinuxIO's mount", []int{1, 2}, raid1)
+	r.unmount()
+	r.must("register "+vdc.dev, RegisterDevice(vdc.dev))
+	r.must("register "+vdd.dev, RegisterDevice(vdd.dev))
+	r.must("mount whole", MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, false))
+	r.checkWhole(label+": after an unmount and mount", []int{1, 2}, raid1)
+}
+
+// poolState is LinuxIO's record of the pool.
+func (r *rebuildRig) poolState() poolState {
+	r.t.Helper()
+	states, err := loadPoolStates()
+	r.must("pool state", err)
+	return states[r.uuid]
+}
+
+// targetLeftToTheKernel: the replace of pullTargetMidReplace, which nothing
+// cancels, after the failed finish, mounted again with the failed target
+// present. The source is gone (7.0), or the member the finish installed is
+// (since 7.1), so only a degraded mount is allowed. On 7.0 it resumes the
+// replace from the cursor the last commit wrote, which is past every
+// extent, so the replace finishes at once and the target keeps whatever it
+// had: here, the disk's content from before this dropout. A scrub finds the
+// stale copies of checksummed data; those of nodatacow data it cannot see.
+// Since 7.1 the replace had finished onto the missing disk: the kernel
+// refuses even the degraded mount while it knows the disk with the target's
+// superblock, mounts once it forgets it, and nothing resumes. The stale
+// member, or the target's superblock, is then erased and the pool rebuilt
+// onto the disk from the start.
+func (r *rebuildRig) targetLeftToTheKernel() {
 	t := r.t
 	vdc := r.disks["vdc"]
 	start, again, aborted := r.pullTargetMidReplace("dropout2")
@@ -991,44 +1351,6 @@ func (r *rebuildRig) finishedOntoMissing(label string) {
 	if err != nil || state != replaceStateFinished || !missing {
 		r.t.Fatalf("%s: replace state %d (%v) and member 2 missing %v, want the replace finished and the member missing", label, state, err, missing)
 	}
-}
-
-// targetFailsThenWiped: the same failure, but the failed target is wiped
-// before the pool is mounted again. On 7.0 the degraded mount then finds no
-// target and leaves the replace suspended; a cancel ends it. Since 7.1 the
-// replace had finished onto the missing disk and there is none to cancel.
-// A new replace copies everything from the start.
-func (r *rebuildRig) targetFailsThenWiped() {
-	t := r.t
-	vdc := r.disks["vdc"]
-	_, again, aborted := r.pullTargetMidReplace("dropout3")
-	wiped, err := WipePoolSuperblocks(again, r.uuid)
-	t.Logf("WipePoolSuperblocks(%s), the failed target: wiped %v, %v", again, wiped, err)
-	r.must("wipe the failed target", err)
-	r.must("register "+vdc.dev, RegisterDevice(vdc.dev))
-	r.must("degraded mount", MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, true))
-	r.kernelLog("degraded mount without the failed target")
-	r.observe("mounted degraded without the failed target")
-	if aborted {
-		state, pct, _, err := replaceStatusOf(r.mnt)
-		t.Logf("replace status after the degraded mount without the target: state %d (4 suspended) at %.1f%%, %v", state, pct, err)
-		err = CancelReplace(r.ctx, r.uuid, 2)
-		state, pct, _, _ = replaceStatusOf(r.mnt)
-		t.Logf("CancelReplace: %v; status state %d at %.1f%%", err, state, pct)
-		r.kernelLog("cancel")
-		r.must("cancel the suspended replace", err)
-	} else {
-		r.finishedOntoMissing("degraded mount without the target the replace finished onto")
-	}
-	r.must("rebuild from the start", Replace(r.ctx, r.uuid, 2, again, func(float64) {}))
-	r.kernelLog("rebuild after the cancel")
-	r.convertIfMixed()
-	r.checkWhole("after the rebuild that followed the cancel", []int{1, 2}, raid1)
-	r.unmount()
-	r.must("register "+vdc.dev, RegisterDevice(vdc.dev))
-	r.must("register "+again, RegisterDevice(again))
-	r.must("mount whole", MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, false))
-	r.checkWhole("the rebuild that followed the cancel after an unmount and mount", []int{1, 2}, raid1)
 }
 
 // convertIfMixed converts the chunks a degraded mount, or the kernel with a
@@ -1131,7 +1453,7 @@ func (r *rebuildRig) missingState() {
 func (r *rebuildRig) threeMembers() {
 	t := r.t
 	vdc, vdd, vde := r.disks["vdc"], r.disks["vdd"], r.disks["vde"]
-	for _, d := range []*pciDisk{vdc, vdd} {
+	for _, d := range []*rigDisk{vdc, vdd} {
 		r.must("wipe "+d.dev, zeroSignatures(d.dev))
 	}
 	r.createPool("raid1c3", vdc, vdd, vde)
@@ -1151,7 +1473,7 @@ func (r *rebuildRig) threeMembers() {
 	r.convertTo(want)
 	r.checkWhole("three: after the rebuild", []int{1, 2, 3}, want)
 	r.unmount()
-	for _, d := range []*pciDisk{vdc, vdd, vde} {
+	for _, d := range []*rigDisk{vdc, vdd, vde} {
 		r.must("register "+d.dev, RegisterDevice(d.dev))
 	}
 	r.must("mount whole", MountPool(r.ctx, vdc.dev, r.mnt, []string{"noatime"}, false))

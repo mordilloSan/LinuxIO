@@ -37,6 +37,10 @@ var api = apischema.Bindings(
 	// all, as is the state of a unit.
 	apischema.Call[apischema.NoRequest, apischema.SMBSettings]("shares.get_smb_settings", apischema.RetrySafe()).Handle(handleGetSMBSettings),
 	apischema.Mutation("shares.set_smb_settings", SetSMBSettings, apischema.Privileged()),
+	// Whether SELinux keeps Samba or the rsync service out, and the button
+	// that lets them in (selinux.go). selinuxfs is readable by all.
+	apischema.Call[apischema.NoRequest, apischema.SELinuxStatus]("shares.get_selinux", apischema.RetrySafe()).Handle(handleGetSELinux),
+	apischema.Mutation("shares.allow_selinux", AllowSELinux, apischema.Privileged()),
 )
 
 var Routes = api.Routes()
@@ -72,6 +76,10 @@ func handleListSharedFolders(ctx context.Context, _ apischema.NoRequest) ([]apis
 
 func handleGetSMBSettings(ctx context.Context, _ apischema.NoRequest) (apischema.SMBSettings, error) {
 	return GetSMBSettings(ctx)
+}
+
+func handleGetSELinux(_ context.Context, _ apischema.NoRequest) (apischema.SELinuxStatus, error) {
+	return selinuxStatus()
 }
 
 func handleListSambaUsers(ctx context.Context, _ apischema.NoRequest) ([]apischema.SambaUser, error) {

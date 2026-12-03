@@ -115,6 +115,7 @@ function LogIn() {
           label="Username"
           onChange={(e) => setUsername(e.target.value)}
           shrinkLabel
+          size="medium"
           style={fieldStyle}
           value={username}
         />
@@ -145,6 +146,7 @@ function LogIn() {
           label="Password"
           onChange={(e) => setPassword(e.target.value)}
           shrinkLabel
+          size="medium"
           style={fieldStyle}
           type={showPassword ? "text" : "password"}
           value={password}

@@ -79,6 +79,31 @@ interface whose hooks hold no such lines, made by hand or with its NAT lines
 edited, has no NIC field; its hooks are edited as text, and an address change
 leaves the subnet they name as it is.
 
+**A NIC that became a port, or is gone.** When the card in those lines
+becomes a port of a bridge or a bond, the peers' traffic leaves by the bridge
+and the lines match nothing: peers connect, reach the server and nothing
+behind it. The [VM bridge handoff](./vm-bridge-networking.md) does this to the
+card it moves (`enp2s0` under `br-enp2s0`), and so does a bridge made by hand.
+Nothing rewrites the lines by itself, since a move restarts an interface that
+is up.
+
+The page reads the host's devices from `network.get_network_info`, as often as
+it reads the interface list, and the interface's card says which device the
+NIC is now part of (`getEgressMaster`, which follows a bond that is a bridge's
+port to the bridge). Its "Use br-enp2s0" button sends the same
+`update_interface` request an edit of the NIC sends. The list does not say
+what kind of device a master is, so addresses decide: the warning is for a
+card with no IPv4 address under a device that holds one. A VRF's member keeps
+its address and its rules still match, and nothing is routed out by Open
+vSwitch's `ovs-system` or a bridge that only joins VMs.
+
+When the list holds no device of the NIC's name (renamed, unplugged, or a
+bridge that was removed, as a reverted handoff removes its own), the card says
+so (`isEgressMissing`) and its "Choose a NIC" button opens the edit dialog.
+
+In both cases an interface that is up shows "Wrong NIC" in place of "Active".
+One that is down gets the same warning, and its move restarts nothing.
+
 **Address.** The new address is the first host of an IPv4 subnet from /24
 to /30 (the subnet's own address stands for it, as at create), and a subnet
 that overlaps another interface's is refused. The peers move with it
@@ -371,7 +396,7 @@ and the peer folder.
   so it does not stay listed as a failure for an interface that no longer
   exists. Neither stops the removal when it fails; it is logged.
 
-## Testing
+## Tests
 
 `frontend/src/test/vm/wireguard.spec.ts` runs the routes against the installed
 package in the test VM, on Ubuntu with wg-quick's AppArmor profile loaded:
@@ -395,6 +420,11 @@ device's peers, the listed peers, the links and the named namespaces are what
 they were.
 `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=wireguard.spec.ts`.
 
+The warning for a NIC that became a port has unit tests only
+(`wireguardEgressNICs.test.ts`, `WireguardInterfaceCard.test.tsx`,
+`WireguardMutationFeedback.test.tsx`, in `make check-frontend`); no VM spec
+puts a WireGuard interface's card under a bridge.
+
 ## Known limits
 
 - On a distribution that confines `wg-quick` (Ubuntu 26.04), LinuxIO cannot
@@ -417,9 +447,16 @@ they were.
   `net.ipv4.ip_forward` to 0, forwarding is off after every boot: the card
   says so and "Turn on forwarding" lasts until the next one. LinuxIO does not
   override that file.
-- The warning looks at the host's switch and the interface's own, not at the
-  switch of the network card the replies come in by, and not at the firewall
-  rules.
+- The forwarding warning looks at the host's switch and the interface's own,
+  not at the switch of the network card the replies come in by, and not at
+  the firewall rules.
+- The warning for a NIC that became a port is all LinuxIO does about it:
+  until its button is pressed the peers reach only the server. A port under a
+  device with no IPv4 address gets no warning, and neither does an interface
+  whose NAT lines LinuxIO did not write.
+- "Use br-enp2s0" restarts an interface that is up without asking, as a save
+  in the edit dialog does: an admin who reaches the page through that
+  interface loses the connection until the peer handshakes again.
 - An interface that was up and set to start at boot before this LinuxIO was
   installed gets the sysctl.d file at its next up or "start at boot" from
   LinuxIO, not at the upgrade.

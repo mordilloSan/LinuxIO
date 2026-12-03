@@ -57,6 +57,7 @@ import NFSOptionsDropdown, {
   parseNFSClients,
   type ClientOptions,
 } from "./NFSClientOptions";
+import SELinuxNotice from "./SELinuxNotice";
 import SharedFolderDialog from "./SharedFolderDialog";
 import { accessSummary } from "./sharedFolders";
 import SMBSettingsDialog from "./SMBSettingsDialog";
@@ -526,7 +527,6 @@ const FolderShareDialog = ({
               fullWidth
               label="Folder Path"
               shrinkLabel
-              size="small"
               value={group.path}
             />
           ) : (
@@ -559,7 +559,6 @@ const FolderShareDialog = ({
                   label="Share Name"
                   onChange={(event) => setSambaName(event.target.value)}
                   placeholder={inferShareName(path)}
-                  size="small"
                   value={sambaName}
                 />
                 <AppTextField
@@ -568,7 +567,6 @@ const FolderShareDialog = ({
                   label="Comment"
                   onChange={(event) => setComment(event.target.value)}
                   placeholder="Optional description"
-                  size="small"
                   value={comment}
                 />
                 <AppFormControlLabel
@@ -613,7 +611,6 @@ const FolderShareDialog = ({
                   label="Allowed NFS Clients"
                   onChange={(event) => setNFSClients(event.target.value)}
                   placeholder="* or 192.168.1.0/24"
-                  size="small"
                   style={{ flex: "2 1 260px" }}
                   value={nfsClients}
                 />
@@ -894,6 +891,7 @@ const SharesPage = () => {
   );
   const { privileged } = useAuth();
   const { isEnabled: btrfsEnabled } = useCapability("btrfsAvailable");
+  const { status: sambaStatus } = useCapability("sambaServerAvailable");
   const foldersAllowed = privileged && btrfsEnabled;
 
   // Stable, as the table's expanded rows are rendered through it.
@@ -1085,6 +1083,7 @@ const SharesPage = () => {
       }}
     >
       <RoutedTabActions>{sharesActions}</RoutedTabActions>
+      {sambaStatus !== "unavailable" && <SELinuxNotice service="samba" />}
       {content}
 
       <AppMenu

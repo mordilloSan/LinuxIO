@@ -621,7 +621,6 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
                 onChange={(e) => handleChange("ipv4", e.target.value)}
                 placeholder="192.168.1.10/24"
                 required
-                size="small"
                 value={editForm.ipv4 ?? ""}
               />
               <AppTextField
@@ -630,7 +629,6 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
                 onChange={(e) => handleChange("gateway", e.target.value)}
                 placeholder="192.168.1.1"
                 required
-                size="small"
                 value={editForm.gateway ?? ""}
               />
             </>
@@ -646,7 +644,6 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
                   : "Leave empty to use DHCP"
               }
               required={mode === "manual"}
-              size="small"
               value={editForm.dns ?? ""}
             />
           ) : null}
@@ -656,7 +653,6 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
                 label="Search Domains"
                 onChange={(e) => handleChange("search", e.target.value)}
                 placeholder="lan, home.arpa"
-                size="small"
                 style={{ flex: 1 }}
                 value={editForm.search}
               />
@@ -665,7 +661,6 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
               label="MTU"
               onChange={(e) => handleChange("mtu", e.target.value)}
               placeholder="1500"
-              size="small"
               style={{ flex: dnsOptions ? "0 0 96px" : 1 }}
               type="number"
               value={editForm.mtu}
@@ -708,15 +703,10 @@ const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
             marginTop: "auto",
           }}
         >
-          <AppButton disabled={saving} onClick={onClose} size="small">
+          <AppButton disabled={saving} onClick={onClose}>
             Cancel
           </AppButton>
-          <AppButton
-            disabled={saving}
-            onClick={handleSave}
-            size="small"
-            variant="contained"
-          >
+          <AppButton disabled={saving} onClick={handleSave} variant="contained">
             {saving ? "Saving…" : "Apply Configuration"}
           </AppButton>
         </div>

@@ -227,6 +227,7 @@ export default function HistoryPage({ selected, onSelectedChange }: Props) {
               <AppButton
                 disabled={query.isFetchingNextPage}
                 onClick={() => query.fetchNextPage()}
+                size="small"
               >
                 Load older
               </AppButton>

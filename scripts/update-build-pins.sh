@@ -121,6 +121,7 @@ update_tool GOLANGCI_LINT_VERSION github.com/golangci/golangci-lint/v2 golangci-
 update_tool MODERNIZE_VERSION golang.org/x/tools modernize
 update_tool DEADCODE_VERSION golang.org/x/tools deadcode
 update_tool GOVULNCHECK_VERSION golang.org/x/vuln govulncheck
+update_tool ACTIONLINT_VERSION github.com/rhysd/actionlint actionlint
 
 # ---- GitHub Actions ------------------------------------------------------
 shopt -s nullglob

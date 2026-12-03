@@ -75,19 +75,42 @@ setup-frontend-browser: ensure-node setup-frontend ## Install Playwright Chromiu
 	@cd "$(frontend_dir)" && ./node_modules/.bin/playwright install chromium
 	@echo "✅ Playwright Chromium installed!"
 
+# Playwright lists the folders `install chromium` fills for the version in
+# package.json; one that is missing means the download has not run for it, and
+# every spec would fail on the same launch error after the frontend is built.
+check-frontend-browser: ensure-node setup-frontend ## Check that the Playwright Chromium the browser tests start is installed
+	@set -e
+	@cd "$(frontend_dir)"
+	@folders="$$(./node_modules/.bin/playwright install --dry-run chromium | awk '/Install location:/ { print $$3 }')"
+	@[[ -n $$folders ]] || { echo "❌ playwright install --dry-run chromium named no install location" >&2; exit 1; }
+	@for folder in $$folders; do
+	@  [[ -d $$folder ]] && continue
+	@  echo "❌ Playwright Chromium is not installed ($$folder is missing): run make setup-frontend-browser" >&2
+	@  exit 1
+	@done
+	@echo "✅ Playwright Chromium is installed"
+
 # Every line also goes to frontend_browser_log, replaced by each run, so the
-# result of a test-full run outlives the terminal.
+# result of a test-full run outlives the terminal. Playwright writes to tee's
+# pipe and so leaves its colours out; on a terminal it is told to keep them,
+# and they are taken out of the log once the run ends.
 frontend_browser_log := $(cache_dir)/test-logs/test-frontend-browser.log
-test-frontend-browser: ensure-node setup-frontend ## Build frontend + run router browser tests
-	@set -eo pipefail
+test-frontend-browser: ensure-node setup-frontend check-frontend-browser ## Build frontend + run router browser tests
+	@set -o pipefail
 	@mkdir -p "$(dir $(frontend_browser_log))"
+	@color=; if [[ -t 1 && -z $${NO_COLOR:-} ]]; then color=1; fi
 	@(
+	  set -e
 	  cd "$(frontend_dir)"
 	  echo "🏗️  Building the production frontend for chunk-boundary checks..."
 	  ./node_modules/.bin/vite build --config config/vite.config.ts --configLoader native
 	  echo "🌐 Running frontend browser tests..."
+	  [[ -z $$color ]] || export FORCE_COLOR=1
 	  ./node_modules/.bin/playwright test --config config/playwright.config.ts $(PLAYWRIGHT_ARGS)
 	) 2>&1 | tee "$(frontend_browser_log)"
+	@code=$$?
+	@[[ -z $$color ]] || sed -i 's/\x1b\[[0-9;]*m//g' "$(frontend_browser_log)"
+	@((code == 0)) || exit $$code
 	@echo "✅ Frontend browser tests passed!"
 	@echo "every line in full: $(patsubst $(repo_root)/%,%,$(frontend_browser_log))"
 

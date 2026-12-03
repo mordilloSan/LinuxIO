@@ -143,7 +143,6 @@ const BtrfsReplicationJobDialog = ({
                 fullWidth
                 label="Host"
                 onChange={(event) => setTarget({ host: event.target.value })}
-                size="small"
                 value={draft.target.host ?? ""}
               />
               <AppTextField
@@ -152,7 +151,6 @@ const BtrfsReplicationJobDialog = ({
                 onChange={(event) =>
                   setTarget({ port: Math.max(0, Number(event.target.value)) })
                 }
-                size="small"
                 type="number"
                 value={port}
               />
@@ -160,7 +158,6 @@ const BtrfsReplicationJobDialog = ({
                 fullWidth
                 label="User"
                 onChange={(event) => setTarget({ user: event.target.value })}
-                size="small"
                 value={draft.target.user ?? ""}
               />
             </>
@@ -170,7 +167,6 @@ const BtrfsReplicationJobDialog = ({
             helperText="A btrfs subvolume dedicated to this job (created if missing); never shared with another job or host."
             label="Target path"
             onChange={(event) => setTarget({ path: event.target.value })}
-            size="small"
             value={draft.target.path}
           />
           <AppTextField
@@ -183,7 +179,6 @@ const BtrfsReplicationJobDialog = ({
                 keepOnTarget: Math.max(0, Number(event.target.value) || 0),
               })
             }
-            size="small"
             type="number"
             value={draft.keepOnTarget}
           />
@@ -223,7 +218,6 @@ const BtrfsReplicationJobDialog = ({
                 helperText="Add this key to ~/.ssh/authorized_keys of the target user (root, or a user allowed to run btrfs receive)."
                 label="Public key"
                 readOnly
-                size="small"
                 value={sshKey?.publicKey ?? ""}
               />
               <div>

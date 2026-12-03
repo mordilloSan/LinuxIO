@@ -1,6 +1,6 @@
 # The disposable test VM (linuxio-e2e on qemu:///system) and the tests that run
 # in it. packaging/vm/linuxio-vm.sh does the work; its state lives in
-# ~/.cache/linuxio-vm, never in git. docs/development.md, "Test VM".
+# ~/.cache/linuxio-vm, never in git. docs/development/development.md, "Test VM".
 
 vm_script := $(repo_root)/packaging/vm/linuxio-vm.sh
 # DISTRO=fedora or debian selects the distribution, a profile in the script:
@@ -48,55 +48,25 @@ vm_stop_all = $(if $(VM_KEEP),true,$(vm_all) stop)
 # The VM that vm-create, vm-destroy and vm-ssh act on, and a vm-test-* target
 # given VM.
 vm_one = $(if $(word 2,$(VM)),$(error VM='$(VM)' names several VMs; $@ acts on one),$(or $(VM),1))
-# A target locks the VMs it acts on, each by its domain's name, so targets on
-# different VMs, of any distribution or release, run side by side, and one on
-# a VM another target holds is refused: it would revert, reboot or stop the VM
-# under the first. $(call vm_lock,NUMBERS,lock) takes the VMs NUMBERS all or
-# none; $(call vm_lock,,pick WANT) picks free ones from 1 to MOST_VMS. The
-# shell opens the lock files and the script takes the locks on those
-# descriptors (locks, lock and pick in the script), so they stay with the
-# shell, which keeps the VMs it holds in vm_set, closes the descriptors of
-# the others and exports LINUXIO_VM_INDEX when it holds one. A lock file it cannot open refuses the target too. It is
-# the first line of a recipe, ahead of the trap that stops the VMs, so a
-# refused target stops nothing. Starting a VM has a memory check of its own in
-# the script (start_domain), and LINUXIO_VM_RUN, an ID for the target, is how
-# the script tells a VM this target started before.
-#
-# Checkouts and worktrees from before these locks take vm_lock_file
-# exclusively for every VM target. Every target here takes it shared, so an
-# old target and a new one refuse each other and new ones run together. It
-# can go once no checkout or worktree has the old mk/vm.mk.
-vm_lock_file := $(HOME)/.cache/linuxio-vm/lock
-define vm_lock
-mkdir -p "$(dir $(vm_lock_file))" || exit 1
-exec 9>"$(vm_lock_file)" || { echo "cannot open the lock $(vm_lock_file)" >&2; exit 1; }
-flock -n -s 9 || { echo "a VM target of a checkout without per-VM locks is running; wait for it to end" >&2; exit 1; }
-vm_files="$$("$(vm_script)" locks $(if $(filter pick%,$(2)),all,$(1)))" || exit 1
-vm_fds=""
-while read -r vm_n vm_file; do
-  exec {vm_fd}>"$$vm_file" || { echo "cannot open the lock $$vm_file" >&2; exit 1; }
-  vm_fds+=" $$vm_n:$$vm_fd"
-done <<<"$$vm_files"
-vm_set="$$("$(vm_script)" $(2) $$vm_fds)" || exit 1
-for vm_fd in $$vm_fds; do [[ " $$vm_set " == *" $${vm_fd%%:*} "* ]] || eval "exec $${vm_fd#*:}>&-"; done
-[[ $$vm_set == *" "* ]] || export LINUXIO_VM_INDEX=$$vm_set
-unset LINUXIO_VM_NO_START
-export LINUXIO_VM_RUN="$$$$-$$EPOCHREALTIME"
-endef
-# make vm-ssh VM_KEEP=1 stops nothing, so on a running VM it takes no lock and
-# may look into a VM another target holds; the script then refuses to start
-# the VM should it stop meanwhile (LINUXIO_VM_NO_START). A VM that is off it
-# starts, so then it takes the VM's lock like any target.
-define vm_keep_lock
-if "$(vm_script)" running; then
-  unset LINUXIO_VM_RUN
-  export LINUXIO_VM_NO_START=1
-else
-$(call vm_lock,$(vm_one),lock)
-fi
-endef
+# A target locks the VMs it acts on as the first line of its recipe, in the
+# recipe's own shell, which holds the locks until the recipe ends
+# (packaging/vm/vm-lock.sh says how). $(call vm_lock,NUMBERS,lock) takes the
+# VMs NUMBERS all or none; $(call vm_lock,,pick WANT) picks free ones from 1
+# to MOST_VMS. Both leave the VMs taken in vm_set. make vm-ssh VM_KEEP=1 takes
+# vm_keep_lock instead.
+vm_lock_lib := $(repo_root)/packaging/vm/vm-lock.sh
+vm_lock = source "$(vm_lock_lib)" && vm_lock "$(vm_script)" $(2) $(1) || exit 1
+vm_keep_lock = source "$(vm_lock_lib)" && vm_keep_lock "$(vm_script)" $(vm_one) || exit 1
 
 ##@ Test VM|yellow
+# Whether this host can run the test VMs at all, before a target builds for
+# them: virsh reaching qemu:///system, the default network and pool, and KVM.
+# Every lack is named with what fixes it, which is make setup-vm for most.
+check-vm-host: ## Check that this host has what the test VMs need (libvirt, its default network and pool, KVM)
+	@set -e
+	@"$(vm_script)" host-check
+	@echo "✅ This host can run the test VMs"
+
 vm-create: ## Create the test VM (VM=2 for one more) from the Ubuntu 26.04 cloud image (DISTRO=fedora: Fedora 45, DISTRO=debian: Debian 13) and snapshot it as clean
 	@$(call vm_lock,$(vm_one),lock)
 	@"$(vm_script)" create
@@ -147,7 +117,7 @@ vm_suites := memory btrfs indexer docker packagekit relay userconfig filebrowser
 # written for kernel 7.0's handling of a disk pulled off the bus
 # (docs/TODO/e2e-testing.md, "Distributions").
 vm_fedora_suites := memory indexer docker packagekit relay userconfig filebrowser network
-vm_fedora_specs := login.spec.ts capability-install.spec.ts package-repository.spec.ts indexer.spec.ts wireguard.spec.ts docker-host-ip-wait.spec.ts jobs-phase3.spec.ts jobs-phase4b.spec.ts jobs-journal.spec.ts
+vm_fedora_specs := login.spec.ts capability-install.spec.ts package-repository.spec.ts indexer.spec.ts wireguard.spec.ts docker-host-ip-wait.spec.ts network-bridge-nm.spec.ts jobs-phase3.spec.ts jobs-phase4b.spec.ts jobs-journal.spec.ts shared-folders.spec.ts rsync.spec.ts
 SUITES ?= $(if $(filter fedora,$(DISTRO)),$(vm_fedora_suites),$(vm_suites))
 # The bridge-to-job-host relay tests (backend/bridge/cmd/jobs_relay_test.go).
 RELAY_ROOT_RUN := ^Test(Bridge(Forwards|Fails|Watch|Events|Reports)|PrivilegedBridgeUsesRootHost|Relay|UpdatePendingMessage)
@@ -156,6 +126,11 @@ RELAY_ROOT_RUN := ^Test(Bridge(Forwards|Fails|Watch|Events|Reports)|PrivilegedBr
 # systemd's zram-generator, the Fedora and RHEL path, on a VM without
 # zram-tools (run make vm-reset first). docs/memory.md, "Tests".
 ZRAM_PROVIDER ?=
+# BTRFS_REBUILD_DISKS=scsi runs the btrfs suite's rebuild tests on three SCSI
+# disks with a WWN, attached for the suite (scsi-attach in the script), in
+# place of the virtio disks vdc, vdd and vde. docs/development/development.md, "Test VM".
+BTRFS_REBUILD_DISKS ?=
+export LINUXIO_VM_BTRFS_REBUILD_DISKS := $(BTRFS_REBUILD_DISKS)
 export LINUXIO_VM_BTRFS_RUN := $(BTRFS_INTEGRATION_RUN)
 export LINUXIO_VM_FILEBROWSER_RUN := $(FILEBROWSER_ROOT_RUN)
 export LINUXIO_VM_RELAY_RUN := $(RELAY_ROOT_RUN)
@@ -298,7 +273,7 @@ endef
 # (playwright.vm.config.ts).
 vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,--project=specs) $(if $(PLAYWRIGHT_ARGS),$(PLAYWRIGHT_ARGS),$(if $(filter fedora,$(DISTRO)),$(vm_fedora_specs)))
 
-test-vm-browser-rerun: ensure-node setup-frontend ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
+test-vm-browser-rerun: ensure-node setup-frontend check-frontend-browser ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
 	@set -e
 	@$(call vm_lock,$(vm_numbers),lock)
 	@trap '$(vm_stop_all)' EXIT
@@ -327,7 +302,7 @@ endef
 # --project=release-update reverts its VMs and installs nothing, since that
 # spec starts from a VM with no LinuxIO.
 test-vm-browser: export LINUXIO_VM_UPDATE_BUILD = $(vm_update_build)
-test-vm-browser: build-nocheck vm-update-build ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs, then the release-update spec on a VM reverted again
+test-vm-browser: check-frontend-browser build-nocheck vm-update-build ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs, then the release-update spec on a VM reverted again
 	@set -e
 	@$(if $(VM),$(call vm_lock,$(VM),lock),$(call vm_lock,,pick $(call vm_want)))
 	@trap '$(vm_stop_all)' EXIT
@@ -348,37 +323,6 @@ test-vm-browser: build-nocheck vm-update-build ensure-node setup-frontend ## Pic
 # stops, and the rest are shown as not run. It takes no SUITES,
 # PLAYWRIGHT_ARGS or DISTRO: a narrowed run is a run of one of the four.
 vm_all_logs := $(cache_dir)/test-logs/test-vm-all
-vm_all_logs_shown := $(patsubst $(repo_root)/%,%,$(vm_all_logs))
 test-vm-all: ## Run the root suites and the browser specs in the test VMs on Ubuntu, then on Fedora what is written for it, and end with the result of each
 	@$(if $(filter command line environment,$(origin SUITES) $(origin PLAYWRIGHT_ARGS))$(strip $(DISTRO)),echo "❌ test-vm-all takes no SUITES or PLAYWRIGHT_ARGS or DISTRO: run test-vm-backend or test-vm-browser for a narrowed run" >&2; exit 1)
-	@failed=0 stopped=0 recap=()
-	@if [[ -t 1 && -z $${NO_COLOR:-} ]]; then ok=$$'\e[32m✓\e[0m' bad=$$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
-	@trap 'stopped=1' INT
-	@for run in "ubuntu backend root suites" "ubuntu browser browser specs" "fedora backend root suites" "fedora browser browser specs"; do
-	  read -r distro kind label <<<"$$run"
-	  name="$$(printf '%-7s %-14s' "$$distro" "$$label")"
-	  if ((stopped)); then
-	    recap+=("  – $$name not run")
-	    continue
-	  fi
-	  logs="$(vm_all_logs)/$$distro-$$kind"
-	  rm -rf "$$logs" && mkdir -p "$$logs" || exit 1
-	  begun=$$EPOCHSECONDS code=0
-	  LINUXIO_VM_RESULTS_DIR="$$logs/results" $(MAKE) --no-print-directory "test-vm-$$kind" DISTRO="$${distro#ubuntu}" LINUXIO_VM_LOG_DIR="$$logs" || code=$$?
-	  took=$$((EPOCHSECONDS - begun))
-	  line="$$name $$(printf '%3dm %02ds' $$((took / 60)) $$((took % 60)))"
-	  if ((code == 0)); then
-	    recap+=("  $$ok $$line")
-	  else
-	    failed=1
-	    recap+=("  $$bad $$line  $(vm_all_logs_shown)/$$distro-$$kind/")
-	  fi
-	  for log in "specs test-vm-browser" "release-update test-vm-browser-release-update"; do
-	    read -r part file <<<"$$log"
-	    total="$$(grep -E '^[0-9]+ passed, ' "$$logs/$$file.log" 2>/dev/null | tail -n 1)"
-	    [[ -z $$total ]] || recap+=("      $$(printf '%-15s' "$$part") $$total")
-	  done
-	done
-	@printf '%s\n' "" "test-vm-all, logs in $(vm_all_logs_shown)/" "$${recap[@]}"
-	@((stopped == 0)) || exit 130
-	@exit "$$failed"
+	@MAKE="$(MAKE)" "$(scripts_dir)/test-vm-all.sh" "$(repo_root)" "$(vm_all_logs)"

@@ -1,5 +1,6 @@
 import type {
   ForeignZramConfig,
+  LimitedCgroup,
   SwapDevice,
   SwapFileCreate,
   SwapFileRow,
@@ -91,6 +92,22 @@ export const generatorDevice = (
   ...overrides,
 });
 
+/**
+ * A memory cgroup at risk: a service with a 256 MiB limit and 800 MiB in
+ * swap.
+ */
+export const limitedCgroup = (
+  overrides: Partial<LimitedCgroup> = {},
+): LimitedCgroup => ({
+  container_id: "",
+  limit: 256 * MIB,
+  memory: 80 * MIB,
+  path: "/system.slice/backup.service",
+  swap: 800 * MIB,
+  unit: "backup.service",
+  ...overrides,
+});
+
 /** A mode change's result: the status after it and what it left as it was. */
 export const swapModeResult = (
   status: SwapStatus,
@@ -105,9 +122,11 @@ export const swapStatus = (
   create: swapFileCreate(),
   devices: [zramDevice],
   drain_blocked_reason: "nothing_parked",
+  limited_cgroups: { cgroups: [], more: 0 },
   mem_available: 12 * GIB,
   mem_total: 16 * GIB,
   mode: "zram",
+  mode_saved_for_boot: true,
   page_cluster: 0,
   presets: [
     { mode: "zram", swappiness: 180 },

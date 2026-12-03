@@ -144,8 +144,9 @@ The current request performs one inventory and ownership scan. The selected
 backend then rechecks its mutation boundary and owns persistence:
 
 - **NetworkManager:** creates persistent bridge and port profiles inside a
-  checkpoint. Rollback uses checkpoint flags `0x02|0x04`, so NetworkManager
-  deletes the new profiles and disconnects new devices itself.
+  checkpoint of the member card with flag `0x02` (`DELETE_NEW_CONNECTIONS`),
+  as the handoff below does. A rollback deletes the new profiles, which takes
+  the bridge, and leaves the card, which had no profile, disconnected.
 - **Netplan:** writes a D-Bus configuration transaction, calls `Try`, verifies
   the link, and calls `Apply`. Failure calls `Cancel`.
 - **Native systemd-networkd:** writes `.netdev`/`.network` files atomically,
@@ -174,10 +175,26 @@ that bridge under a "Port of" row.
 
 1. Read the member's active profile with `GetSettings` and refuse non-Ethernet,
    already-enslaved, and 802.1X profiles. LinuxIO cannot safely copy 802.1X
-   secrets.
-2. Create a 90-second checkpoint with flags `0x02|0x04`.
+   secrets. A setting other than `connection`, `802-3-ethernet`, `ipv4` and
+   `ipv6` is refused too, except `proxy` while it is empty: NetworkManager
+   gives every profile with IP configuration one, empty while it holds the
+   default (no proxy), and the new bridge profile gets the same. `user` is
+   accepted and not copied: it holds notes of the profile's author, such as
+   the origin cloud-init writes there on Fedora's cloud image
+   (`cloud-init enp1s0`), and the new profiles are LinuxIO's.
+2. Create a 90-second checkpoint of the member card alone with flag `0x02`
+   (`DELETE_NEW_CONNECTIONS`). NetworkManager refuses
+   `DISCONNECT_NEW_DEVICES` (`0x04`) with a device list
+   (`nm_checkpoint_manager_create`, `src/core/nm-checkpoint-manager.c`), and a
+   checkpoint of every device would roll back the management card and
+   Docker's links as well.
 3. Add a persistent bridge profile containing copies of the active `ipv4` and
    `ipv6` maps, connection policy including the firewall zone, and the pinned MAC.
+   The copies leave out the deprecated `addresses` and `routes` that
+   `GetSettings` also returns: NetworkManager reads them in place of
+   `address-data`, `route-data` and `gateway` when they are sent, and godbus
+   sends IPv6's arrays of structs back with a signature NetworkManager
+   refuses.
    Dynamic IPv6 (`auto`/`dhcp`) is pinned to the cloned MAC on the bridge:
    `addr-gen-mode=eui64`, `ip6-privacy=0`, `dhcp-duid=ll`, `dhcp-iaid=mac`.
    Stock profiles use stable-privacy addresses and interface-name DHCPv6
@@ -190,6 +207,42 @@ that bridge under a "Port of" row.
    `CheckpointRollback`; no confirmation lets NetworkManager roll back by
    itself. Explicit rollback checks every device result returned by
    NetworkManager before reporting success.
+
+A rollback, explicit or at the timeout, is NetworkManager's
+`nm_checkpoint_rollback` (`src/core/nm-checkpoint.c`, 1.58) on a checkpoint
+of one device:
+
+- the member's original profile is put back as the checkpoint saved it, if it
+  changed, and activated on the card again, so its address returns;
+- every profile whose UUID was not there when the checkpoint was made is
+  deleted, the new bridge and port profiles among them; and
+- deleting the bridge profile deactivates the bridge, which NetworkManager
+  created and therefore deletes on deactivation
+  (`delete_on_deactivate_check_and_schedule`,
+  `src/core/devices/nm-device.c`). An explicit revert then also removes a
+  bridge left with no port (`removeEmptyRuntimeBridge`), as it does for
+  Netplan.
+
+A rollback does not touch any other device: the management card, when it is
+not the member, and Docker's links stay as they are.
+
+Known limits:
+
+- A rollback deletes every NetworkManager profile added on the host during
+  the 90 seconds, not only LinuxIO's two: `DELETE_NEW_CONNECTIONS` compares
+  all of the host's profiles with those the checkpoint saw.
+- After NetworkManager's own rollback, LinuxIO reports the handoff as
+  reverted only at its release deadline, the start timeout (60 s) after the
+  rollback window; until then its status still says it awaits confirmation,
+  and the page keeps Confirm and Revert off since the deadline has passed.
+- A start that fails after the bridge came up (the port's activation
+  refused) leaves the bridge's removal to NetworkManager, which deletes a
+  bridge it made when the rollback deletes its profile; LinuxIO does not
+  remove it by name there, where it could not tell it from an empty bridge
+  that was already on the host.
+- LinuxIO has no route that removes a bridge: an administrator deletes its
+  two profiles (`nmcli connection delete <bridge> <bridge>-<card>`), and
+  NetworkManager deletes the bridge with them.
 
 ### Netplan
 
@@ -262,6 +315,10 @@ or Netplan owns the timeout outside the authenticated session.
   elapsed time does not prove that native recovery succeeded.
 - A timeout is intentionally treated as a revert. Redoing a successful change
   is preferable to locking out the host.
+- A NetworkManager checkpoint covers the member card alone. Its rollback puts
+  the card's profile back and deletes every profile added since, which takes
+  the bridge with it, and leaves every other device as it is
+  ([NetworkManager](#networkmanager)).
 - Complex or secret-bearing layouts are refused rather than partially copied.
 - Dynamic IPv6 needs a portable address and DHCP identity. NetworkManager
   handoff re-derives it from the cloned MAC on the bridge and accepts that the
@@ -281,6 +338,11 @@ or Netplan owns the timeout outside the authenticated session.
   assigned again: Docker waits the full 30 s for it at every boot, and the
   Docker settings mark it as not assigned until it is replaced by hand there
   and in the container's port binding.
+- A WireGuard interface's NAT lines name a network card, and a handoff, its
+  confirmation and its revert leave them alone too. One that names the card
+  the handoff moved passes none of its peers' traffic afterwards: its card on
+  the WireGuard page says so and offers the bridge
+  ([WireGuard Interfaces](./wireguard.md), "A NIC that became a port").
 
 ## Deliberately not done
 
@@ -302,13 +364,15 @@ stable, Ubuntu LTS, current and previous Fedora):
   NICs that already carry a NetworkManager auto-profile.** Revisit only when a
   real host needs them.
 
-## Verification
+## Tests
 
 Automated coverage includes:
 
 - network enumeration, domain XML, and ARP/guest-agent fallback;
 - one-scan Phase 2a preflight and all three persistence backends;
-- NetworkManager setting copies, 802.1X refusal, checkpoint handle lifecycle;
+- NetworkManager setting copies (the `user` setting and the deprecated
+  `addresses` and `routes` left out), 802.1X refusal, the checkpoint flag,
+  checkpoint handle lifecycle;
 - Netplan `Set`/`Try` without early `Apply`, then confirm/revert calls; and
 - UID-bound durable status, confirmation, explicit revert, timeout, and
   exclusive claims after abandoned operations;
@@ -336,9 +400,27 @@ connectivity):
   `systemctl cat docker.service` is unchanged, that the port answers without
   restarting Docker, and that after a reboot the container is up and
   `systemd-analyze blame` shows no 30 s wait on `docker.service`. Revert a
-  second handoff and check the same.
-- [ ] Stock Fedora/NetworkManager host with `ipv6.method=auto` defaults: handoff
-  succeeds and the host keeps its IPv4 address.
+  second handoff and check the same. The test VM runs the boot part of that
+  check on Ubuntu and on Fedora (`docker-host-ip-wait.spec.ts`, [Bridge Configuration Storage](./config-storage.md#wait-for-published-host-ips)):
+  a handoff of a second card with a static address, confirmed, then a reboot.
+- [x] Stock Fedora/NetworkManager host with `ipv6.method=auto` defaults: handoff
+  succeeds and the host keeps its IPv4 address. Run in the test VM (Fedora 45
+  cloud image, NetworkManager 1.58) by `network-bridge-nm.spec.ts` on
+  2026-11-30, which reads the host with `ip`, `nmcli` and `busctl` after
+  each step. The card the browser reaches the VM on, under the profile
+  cloud-init wrote (`ipv4.method=auto`, `ipv6.method=auto`, a `user`
+  setting), is handed to a bridge and confirmed through that page over the
+  moved address; the bridge holds the same DHCP address, the card is its
+  port, the original profile's file is unchanged and no checkpoint is left.
+  On a second card with a static address, gateway and route: confirmed, the
+  bridge holds all three and the same holds after a reboot; reverted, the address is back on the card under its own profile
+  and both new profiles and the bridge are gone at the first look after the
+  answer; left alone, NetworkManager's rollback restored the same 95 s after
+  the start, and LinuxIO's status said reverted at 150 s.
+  `network.create_bridge` on a card with no profile makes the bridge with
+  the card as its port, which forwards once STP's delay has passed, and
+  deleting its two profiles takes the bridge. `docker-host-ip-wait.spec.ts`
+  runs the handoff on Fedora too.
 - [ ] ifupdown Debian host: both bridge flows show the recipe; a hand-made
   `br0` is attached and reachable.
 

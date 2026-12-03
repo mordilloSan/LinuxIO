@@ -323,7 +323,6 @@ const BtrfsSnapshotRulesCard = ({ uuid }: { uuid: string }) => {
                       },
                     })
                   }
-                  size="small"
                   type="number"
                   value={draft.keep[key]}
                 />

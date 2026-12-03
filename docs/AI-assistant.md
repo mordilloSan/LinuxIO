@@ -18,10 +18,11 @@ session user (privilege drop mirrors the terminal) and relays its stdio to the
 yamux stream. The bridge never parses ACP.
 
 The bridge first asks the user's interactive login shell for its PATH
-(`bash -i -l -c 'printf %s "$PATH"'`, run as that user with stdin and stderr
-detached), then runs the agent's installed executable directly on that PATH.
-Interactive matters: `~/.bashrc` returns early for non-interactive shells,
-and that is where nvm, fnm and volta add themselves. Executing the agent
+(`<shell> -i -l -c` printing `$PATH` on a marked line, run as that user with
+stdin and stderr detached; the shell is the user's own when it is bash or zsh,
+otherwise bash, see [Terminal](./terminal.md)), then runs the agent's installed executable
+directly on that PATH. Interactive matters: `~/.bashrc` returns early for
+non-interactive shells, and that is where nvm, fnm and volta add themselves. Executing the agent
 directly, rather than through `bash -i`, keeps bash's "no job control"
 warnings out of the agent's stderr. Arguments are passed as an argv array and
 never interpolated into a script. `NO_BROWSER` is not set on the ACP process.
@@ -73,7 +74,15 @@ not stop both from sending to it.
 The table is `agents` in `backend/bridge/internal/acpagents`, which the
 capability installer, the config handler and the Terminal agent login also
 use. Packages and versions come from the ACP registry; a new version reaches
-users only when a LinuxIO release changes the pin. The browser only ever sends
+users only when a LinuxIO release changes the pin. `make update-agent-pins`
+(`scripts/update-agent-pins.sh`) moves each pin to the version the registry
+lists for its npm package, writes the release notes of every release in
+between to `.cache/agent-pins/release-notes.md` (read with `gh` when it is
+installed, since GitHub allows 60 reads an hour without a sign-in), marks a
+move whose notes say BREAKING, and names any file that mentions an agent at
+another version than its pin, such as the recorded subagent chat below. It
+moves nothing the registry has not listed, so a preview never becomes a pin;
+a pin is tried in a chat before it is committed. The browser only ever sends
 an agent id;
 it never supplies a command, and unknown ids are rejected before anything
 spawns. Settings: `config.get` returns `assistant.agent`; `config.set`
@@ -135,19 +144,19 @@ Each agent reads a folder in the folder it works in as that folder's project
 settings: `.claude/`, `.gemini/` or `.codex/`. In the user's home that is the
 user's own profile, whose model, hooks and plugins would be the chat's again.
 
-Gemini CLI and Codex have no option to leave project settings out, so their
-chats work in the profile folder (`WorkInProfile`): the relay starts the
-agent there and sends it as `cwd` in the ready line, and the page starts every
-session there. Gemini CLI then takes the folder as its own home and reads no
-project settings at all; Codex finds no `.codex/` there. The user's home is
-added to the workspace, so the agent's file tools and its write sandbox reach
-it as they did when the chat worked in it: Gemini CLI gets
-`--include-directories <home>` on its command line (`IncludeDirFlag`), since
-its ACP side takes no further folders, and the page sends Codex the home as
-`additionalDirectories` on every session request, which it does for any agent
-that advertises `sessionCapabilities.additionalDirectories` and works
-elsewhere than the home. Settings come only from the folder a session works
-in, not from a folder added to it. Gemini CLI is also started with
+So every agent's chats work in the profile folder (`WorkInProfile`): the relay
+starts the agent there and sends it as `cwd` in the ready line, and the page
+starts every session there. Gemini CLI then takes the folder as its own home
+and reads no project settings at all; Codex finds no `.codex/` there, and
+Claude Code no `.claude/`. The user's home is added to the workspace, so the
+agent's file tools and its write sandbox reach it as they did when the chat
+worked in it: Gemini CLI gets `--include-directories <home>` on its command
+line (`IncludeDirFlag`), since its ACP side takes no further folders, and the
+page sends Codex and Claude Code the home as `additionalDirectories` on every
+session request, which it does for any agent that advertises
+`sessionCapabilities.additionalDirectories` and works elsewhere than the home.
+Settings come only from the folder a session works in, not from a folder added
+to it. Gemini CLI is also started with
 `--skip-trust`: it keeps its list of trusted folders in the profile, where the
 profile folder itself would start untrusted, and in an untrusted folder it
 turns off every MCP server and all approval modes but the default. The folder
@@ -155,41 +164,40 @@ is the user's own (0700) and is LinuxIO's to name, which is what the trust
 check is there to ask about. `codex-acp` marks the folders of every session it
 starts as trusted itself.
 
-Claude Code's chat works in the user's home, and Claude Code reads `.claude/` in the
-folder it works in as that folder's project settings: there, `~/.claude`, the
-other profile, whose model, hooks and plugins would be the chat's again. So
-every session request to Claude Code (`session/new`, `load`, `fork`, `resume`)
-carries `_meta.claudeCode.options.settingSources: ["user"]` (`SESSION_META` in
+Claude Code could leave project settings out (`settingSources`), but its
+adapter cannot: `claude-agent-acp` reads `.claude/settings.json` of the folder
+a chat works in by itself, whatever the CLI is told, and takes the model, the
+default permission mode, the switches that turn auto and bypass modes off, the
+`availableModels` and `modelOverrides` lists and the effort level from it. In
+the home that is the user's own `~/.claude/settings.json`. A `model` there is
+the worst of it: the adapter reports that model as a new chat's without
+switching the CLI to it, so the page shows that model, sees no need to apply
+the [chat defaults](#features), and the chat runs on the account's default
+model. Claude Code also reads the `CLAUDE.md` of every folder above the one it
+works in as project memory, and the profile folder is inside the home, so
+every session request to Claude Code (`session/new`, `load`, `fork`, `resume`) still carries
+`_meta.claudeCode.options.settingSources: ["user"]` (`SESSION_META` in
 `frontend/src/api/acp/connection.ts`), and the CLI loads the profile's
-user-level settings alone. A chat therefore reads no project file of the home
-folder: not `~/CLAUDE.md`, `~/.claude/CLAUDE.md` or `~/.mcp.json`. The
-`claude plugin` commands take no such option, so they run in the profile's
-folder, where there is no `.claude/` to read: run in the home they list a
-plugin as `~/.claude/settings.json` switches it, and change it there.
+user-level settings alone: not `~/CLAUDE.md`. The `claude plugin` commands
+take no such option and run in the profile's folder too: run in the home they
+list a plugin as `~/.claude/settings.json` switches it, and change it there.
 
 Shared with every other `claude` on the host: the managed settings under
 `/etc/claude-code`, and the `claude` program itself.
 
 Known limits:
 
-- The adapter resolves a few settings by itself, for the folder the chat works
-  in and whatever the setting sources: the default permission mode, the
-  switches that turn auto and bypass modes off, the `availableModels` and
-  `modelOverrides` lists and the effort level still come from
-  `~/.claude/settings.json` when it sets them. A new chat's mode and effort
-  are then replaced by the [chat defaults](#features), except that a mode
-  switched off there is not offered.
 - The Terminal sign-in is an interactive `claude` in the home folder, which
   loads project settings as any terminal session does; it signs in and is
   closed.
-- Gemini CLI and Codex chats start in the profile folder, so a relative path
-  or "look here" in a prompt starts there, not in the home.
+- Chats start in the profile folder, so a relative path or "look here" in a
+  prompt starts there, not in the home.
 - Gemini CLI looks for `.gemini/.env` in each folder from the one it works in
   up to `/`: when the profile has none, it reads the user's own
   `~/.gemini/.env` (which often holds `GEMINI_API_KEY`, and then signs the
   Assistant in with it). `~/.env` is read in the same walk.
-- When the user's home is itself a git repository (dotfiles), both agents take
-  it as the project root above the profile folder: Codex may read
+- When the user's home is itself a git repository (dotfiles), Gemini CLI and
+  Codex take it as the project root above the profile folder: Codex may read
   `~/.codex/config.toml` as project settings and `~/AGENTS.md`, and Gemini CLI
   `~/GEMINI.md`.
 - Gemini CLI 0.67.0 reads one setting, `advanced.autoConfigureMemory`, from
@@ -226,11 +234,6 @@ repository on the `latest` channel, so Claude Code is updated with the host's
 package updates on the Updates page rather than updating itself; a `claude`
 the user installed another way satisfies it as well. See
 [Capabilities](./capabilities.md#claude-code-and-the-assistant-agents).
-
-`make test-assistant-agent-integration` installs all three agents with the
-real npm into a temporary home and starts each far enough to answer
-`initialize`. It needs Node.js, network access and `claude` on the PATH. Its
-output is also kept in `.cache/test-logs/test-assistant-agent-integration.log`.
 
 ## Client behavior
 
@@ -274,16 +277,27 @@ advertises the matching capability.
   and effort of the agent's config options ("Opus 5.5 High"), any other
   select or boolean option, and on the right the mode select and Send (a red
   Stop button while a turn runs). The chip opens a menu as wide as the prompt:
-  the models with their descriptions, then the model settings (Fast mode) as
-  rows and effort as a stepped slider, which stay in view while the list
-  scrolls. Picking a model closes the menu; the slider leaves it open and
-  sends the level once the drag or key press ends. The slider is a stop of
+  the models with their descriptions, then the model settings (options of
+  category `speed` or `model_config`: Fast mode, ultracode) as rows and
+  effort as a stepped slider, which stay in view while the list scrolls.
+  Picking a model closes the menu; the slider leaves it open and sends the
+  level once the drag or key press ends. The slider is a stop of
   the menu's Up and Down keys, and Left, Right, Home and End move its level.
   Changing one sends `session/set_config_option` or
   `session/set_mode` and replaces the local options with the agent's reply.
   Pieces the agent does not offer are hidden, and so is the `agent` option
   (Claude Code's main-thread persona picker): it lists subagent definitions
   such as `web-fetch`, which fail when they run a whole conversation.
+- **Next prompt.** LinuxIO declares `clientCapabilities.session.promptSuggestions`,
+  so an agent may send `prompt_suggestions_update` with the prompt it
+  predicts comes next. The first suggestion made of text alone shows as the
+  empty message field's placeholder, with "Tab to use the suggestion" under
+  it, and Tab puts it in the field without sending it; it stays hidden while
+  a turn runs or once something is typed or attached. A sent prompt, an empty
+  list and another chat clear it. Claude Code's adapter sends one from 0.109.0,
+  after a turn's result and not after the first turn, an API error, plan mode
+  or the usage limit; turning the capability on makes Claude Code ask its
+  model for the prediction, one more request each turn.
 - **Chat defaults.** Settings → Assistant lists the models, effort levels and
   permission modes from a chat the probe opens, so a new model shows up as
   soon as the agent offers it, with no LinuxIO release. The values stored are
@@ -373,6 +387,11 @@ advertises the matching capability.
 - **Images.** Paste or drop an image into the composer when the agent accepts
   image prompts. Thumbnails with a remove button appear above the text, and
   the image blocks are sent before the text.
+- **Long pastes.** A paste of more than 8 lines or 1000 characters becomes a
+  "Pasted text" chip instead of filling the field, and is sent as a text block
+  of its own before the typed text. A message may be attachments alone: Send
+  and Enter take it with an empty field, and no empty text block is sent,
+  since the API refuses one.
 - **Slash commands.** Typing `/` at the start of the composer lists the
   agent's `availableCommands`, filtered by what was typed. Enter or a click
   inserts `/name `, and the message is sent as ordinary text. Two entries are
@@ -478,7 +497,9 @@ advertises the matching capability.
     at the end of the list, in place of the oldest rows that no longer run,
     for as long as it runs, so the list agrees with the station still at
     work. Such calls take eight rows at most, and with more of them the
-    last says how many more still run, wherever they are (`+3`). Each row
+    last says how many more still run, wherever they are (`+3`), as in
+    lot-map: the list has no more rows to spend, and the picture shows each
+    station's own `×N`. Each row
     and the line above them are one line, cut at the card's edge, with the
     time in a column at the right, so a long label neither wraps nor moves
     the rows while the work goes on. A time is rounded before its unit is
@@ -535,7 +556,12 @@ advertises the matching capability.
     to `env -S` is not read, an array element whose index holds a space (`m[a b]=1`)
     is read as a command, and so are the patterns of a `case` whose `in`
     stands on a line of its own, while a `case` inside `$(…)` ends the
-    `$(…)` at the `)` of its first pattern unless that opens with `(`.
+    `$(…)` at the `)` of its first pattern unless that opens with `(`. A call
+    to a function defined as `f() { … }` is read as a command of its own, so
+    file work done through one lands on Shell, and `su` fed a here-document
+    or given `--command=…` is not followed; each is rare in what agents
+    write, getting them right needs a shell grammar rather than a reader,
+    and the cost is one row at the wrong station.
     A line of file commands that names `projects/*/memory/` of the
     [profile](#profile) or of `~/.claude` goes to
     Memory, as does a file under it; an MCP tool goes by its server
@@ -544,7 +570,9 @@ advertises the matching capability.
     and so does a call that lists or reads an MCP server's resources. A
     cloud session linked to the user's computer reaches the browser as
     `remote-devices` tools named `Claude_Browser__…`, which go to Browser;
-    its other tools go to Network. Claude Code's other tools go by what
+    its other tools go to Network. The Agents view names such a browser call
+    by its real server, `remote-devices`: the view shows what was called,
+    the map where it went. Claude Code's other tools go by what
     they are for: the plan, the task list, a notification and review
     findings to You; code intelligence (`LSP`) to Files; schedules,
     routines and the list of agents to Agents; an artifact's checks,
@@ -587,7 +615,7 @@ advertises the matching capability.
     and its station rests: the adapter ends the call then, and tells of the
     command's own life only to a client that declares its `asyncTasks`
     extension, an ACP v2 background list or a terminal, none of which
-    LinuxIO does (read from the source of `claude-agent-acp` 0.102.0). A subagent's
+    LinuxIO does (read from the source of `claude-agent-acp`). A subagent's
     own calls fly from the core, not from the Agents station; a call a hook
     refused is an ordinary failure; and compaction is not a step.
   - *Card.* It shares the plugin pane's box, blending and resizing, is
@@ -678,6 +706,17 @@ advertises the matching capability.
 - **Delete.** When the agent advertises session deletion, each chat on the
   Chats card has a delete button behind a confirmation. Deleting the open
   chat starts a new one, and a running chat cannot be deleted.
+- **Rename.** When the agent advertises `sessionCapabilities.title`, each
+  chat on the Chats card has a rename button that turns its title into a
+  field: Enter or leaving the field saves, Escape keeps the old title, and
+  an empty or unchanged title sends nothing. The page sends
+  `session/set_title`, shows the new title at once, then the one the agent
+  answers with (it may trim or shorten it), or the old one with the error if
+  the agent refuses. The agent keeps the title with the chat, so it is the
+  title Claude Code's own session list shows for that profile, and no
+  generated title replaces it. Claude Code's adapter serves it from 0.105.0:
+  it renames an open chat through that chat's Claude Code and a saved one in
+  its transcript.
 - **Welcome screen.** A new chat shows up to four prompts, one click each.
   The host's open alerts that need a look come first (errors, then warnings,
   newest first; `info` alerts are left out), with a line saying how many
@@ -768,7 +807,8 @@ advertises the matching capability.
   `assistantFontSize`, so it follows them to another browser. The dock (its
   tabs and cards) keeps the app's body size whatever the chat's text size is.
 - **Titles.** A `session_info_update` title renames the chat on the Chats
-  card; untitled chats show their session id.
+  card; untitled chats show their session id, and their rename field starts
+  empty.
 
 ## Subagent sessions
 
@@ -781,21 +821,14 @@ replays none of it in a loaded chat. The types are `SubagentUpdate`,
 `StateUpdate` and `SessionMessage` in `@agentclientprotocol/sdk/unstable`.
 
 The form is unstable, so a new adapter pin can change it. What follows was
-read from the source of `claude-agent-acp` 0.102.0 (`dist/acp-agent.js`,
+read from the source of `claude-agent-acp` (`dist/acp-agent.js`,
 `native-subagents.js`, `subagent-replay.js`) and checked against a chat
-with the real adapter, recorded on 2026-11-13 with every update it sent:
-two subagents started at once, one of them in the background and starting
-one of its own, a `SendMessage` to a finished one, a subagent stopped with
-`session/cancel`, and the same chat loaded again. The recording is
-`frontend/src/test/assistantSubagentTrace.json`, with paths and session ids
-replaced. A unit test replays it through the store
-(`-components/subagentTrace.test.ts`) and the browser spec through the page
-(`test/browser/assistant.spec.ts`), so a new pin is checked by recording the
-chat again. The recording ran in the `auto` mode and asked nothing; a
-permission request from a subagent was seen in a chat set to Manual on the
-same day, with two subagents asking at once. No chat has shown whether a
-subagent Claude Code moves to the background by itself gets its launch note
-as a report.
+with the real adapter, recorded with every update it sent (the adapter's
+version and the date are at the top of the unit test, see
+[Recording a subagent chat](#recording-a-subagent-chat)): two subagents
+started at once, one of them in the background and starting one of its own,
+a `SendMessage` to a finished one, a subagent stopped with `session/cancel`,
+and the same chat loaded again.
 
 What the adapter sends:
 
@@ -1076,6 +1109,43 @@ deliberately holds no vendor credentials; the CLI keeps its own login.
 
 The chosen agent starts only when its own capability is available, and
 `claude` also needs `claude_code`. See [Capabilities](./capabilities.md).
+
+## Tests
+
+`make test-assistant-agent-integration` installs all three agents with the
+real npm into a temporary home and starts each far enough to answer
+`initialize`. It needs Node.js, network access and `claude` on the PATH. Its
+output is also kept in `.cache/test-logs/test-assistant-agent-integration.log`.
+
+### Recording a subagent chat
+
+The [Subagent sessions](#subagent-sessions) above rest on one recorded chat.
+The recording is
+`frontend/src/test/assistantSubagentTrace.json`, with paths and session ids
+replaced. A unit test replays it through the store
+(`-components/subagentTrace.test.ts`) and the browser spec through the page
+(`test/browser/assistant.spec.ts`), so a new pin is checked by recording the
+chat again with `make record-subagent-trace`
+(`frontend/scripts/record-subagent-trace.mjs`). It installs the pinned
+adapter in `.cache/subagent-trace/agent`, leaving the copy the installed
+LinuxIO runs at that release's pin, starts it with the Assistant's profile
+(which holds the sign-in) and client capabilities, reads every
+message off the wire, stops the Sleeper a few seconds into its work as the
+Stop button would, and loads the chat in a second adapter. It replaces the
+recording and moves the test's header only when the sessions, marks and the
+stopped subagent are what the tests replay and nothing asked for permission;
+otherwise it leaves the recording in `.cache/subagent-trace/trace.json`.
+The tests still hold the rows, calls, wording and times of one recording,
+and the model differs from chat to chat (a `sleep` where it once scheduled
+a wakeup, `echo` where it once used Write), so a new recording is followed
+by updating them, each change checked against the recording.
+Since it is a chat on the owner's Claude login, the owner runs it. The
+recording runs in the `auto` mode on Sonnet, whatever the profile's default
+model is (`MODEL=` names another of the adapter's models), and asks nothing; a permission request from
+a subagent was seen in a chat set to Manual on 2026-11-13, with two subagents
+asking at once. No chat has shown whether a
+subagent Claude Code moves to the background by itself gets its launch note
+as a report.
 
 ## Out of scope in v1
 

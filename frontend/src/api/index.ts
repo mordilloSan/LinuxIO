@@ -7,7 +7,7 @@
  *   linuxio.<handler>.<mutation>.useMutation({ onStart, onProgress })
  *
  * Streaming API (persistent/long-lived streams):
- *   const stream = openTerminalStream(cols, rows);
+ *   const stream = openTerminalStream(cols, rows, id);
  *   stream.onData = (data) => ...;
  */
 

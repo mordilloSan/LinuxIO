@@ -34,6 +34,15 @@ const HOME = "/home/linuxio-e2e";
 // out; a closed browser does not sign out.
 test.afterEach(({ page }) => signOutIfSignedIn(page));
 
+// The first two tests' apt source fails every PackageKit refresh on the VM,
+// so it goes with this file: package-repository.spec.ts may run next.
+test.afterAll(async () => {
+  await vmSsh(
+    "sudo bash -s remove",
+    await readFile(fixture("slow-package.sh")),
+  );
+});
+
 test("a reload mid package update picks the same job up and completes it", async ({
   page,
 }) => {
@@ -43,23 +52,25 @@ test("a reload mid package update picks the same job up and completes it", async
 
   await signIn(page);
   await page.goto("/updates");
+  // Opening the card shows it with its Update action beside the changelog.
+  await page
+    .getByLabel("Open update linuxio-e2e-slow details", { exact: true })
+    .click();
+  // The card names the version on offer at its foot.
   const card = page
     .locator("div")
     .filter({ has: page.getByText("linuxio-e2e-slow", { exact: true }) })
-    .filter({ has: page.getByText("2.0 · ") })
+    .filter({ has: page.getByText("2.0", { exact: true }) })
     .filter({ has: page.getByRole("button", { name: "Update", exact: true }) })
     .last();
   // docs/packaging.md (Changelog): its source publishes no changelog, so the
-  // card says there is none and links to the package's Homepage.
-  await card.getByRole("button", { name: "View Changelog" }).click();
-  await expect(card).toContainText(
-    "No changelog is available for this update",
-    { timeout: 30_000 },
-  );
+  // details say there is none and link to the package's Homepage.
   await expect(
-    card.getByRole("link", { name: "Project page" }),
+    page.getByText("No changelog is available for this update"),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByRole("link", { name: "Project page" }),
   ).toHaveAttribute("href", "https://linuxio-e2e.invalid/slow");
-  await card.getByRole("button", { name: "View Changelog" }).click();
   await card.getByRole("button", { name: "Update", exact: true }).click();
   await waitForJob("packages.update", before, "running");
 
@@ -97,10 +108,13 @@ test("a package update whose job host is killed is picked up from PackageKit and
 
   await signIn(page);
   await page.goto("/updates");
+  await page
+    .getByLabel("Open update linuxio-e2e-slow details", { exact: true })
+    .click();
   const card = page
     .locator("div")
     .filter({ has: page.getByText("linuxio-e2e-slow", { exact: true }) })
-    .filter({ has: page.getByText("2.0 · ") })
+    .filter({ has: page.getByText("2.0", { exact: true }) })
     .filter({ has: page.getByRole("button", { name: "Update", exact: true }) })
     .last();
   await card.getByRole("button", { name: "Update", exact: true }).click();

@@ -353,9 +353,9 @@ Larger available reads also reduce WebSocket framing and write calls for bulk
 output. Incoming messages still use `ReadMessage` and have no relay size limit.
 
 The frontend writes both protocol headers into the final send buffer, copying
-each upload payload once. Scrollback is allocated only when binary stream data
-arrives, saving the default 64 KiB allocation for JSON-only requests. Circular
-buffer operations use views when copying portions of an existing buffer.
+each upload payload once. A stream keeps no copy of data a handler has taken:
+only what arrives with no handler attached is buffered, up to 4 MiB, and given
+to the next one.
 
 Incoming progress and result JSON is decoded directly from a view of the
 receive buffer before invoking callbacks. Binary DATA keeps its own copy so

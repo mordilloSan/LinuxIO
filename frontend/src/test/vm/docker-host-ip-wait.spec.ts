@@ -1,93 +1,171 @@
+import { randomUUID } from "node:crypto";
+
 import { expect, type Page, test } from "@playwright/test";
 
-import { rig, signIn, signOut, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  bridgeCall,
+  rig,
+  signIn,
+  signOut,
+  signOutIfSignedIn,
+  vmDistro,
+  vmSsh,
+} from "./vm";
 
 // Docker's wait for published host IPs at a real boot (docs/config-storage.md,
-// "Wait for published host IPs"). Two units stand in for the two kinds of
-// host: one puts an address on a bridge before the network comes up, the
-// other adds an address 10 s after everything Docker's unit is ordered after,
-// which is when Docker starts without the wait. One container publishes a
-// port on each.
+// "Wait for published host IPs"). A second network card (the rig's
+// nic-attach) holds the address a container publishes a port on. Netplan on
+// Ubuntu, a NetworkManager profile on Fedora, gives it a static address and
+// matches it by its MAC, so the card can come at any time: the boots run
+// without it, and it is attached while Docker's unit waits in ExecStartPre,
+// so the order is not a matter of timing. The last boot is of a host whose
+// address LinuxIO's own bridge handoff moved from the card to a bridge.
 const CONTAINER = "e2e-host-ip-wait";
-const EARLY = { address: "10.99.1.1", link: "e2e-br0", unit: "e2e-early" };
-const LATE = { address: "10.99.0.1", link: "e2e-late", unit: "e2e-late" };
-const LATE_SECONDS = 10;
+// TEST-NET-1: nothing on the VMs' network uses it, and no DHCP is involved.
+const ADDRESS = "192.0.2.10";
+const CARD = "e2e-lan";
+const BRIDGE = "e2e-br";
 const DROP_IN = "linuxio-wait-host-ips.conf";
+const fedora = vmDistro === "fedora";
 
-const unitFile = (unit: string) => `/etc/systemd/system/${unit}.service`;
+const NETPLAN_FILE = "/etc/netplan/60-e2e-lan.yaml";
+const HANDOFF_FILE = `/etc/netplan/90-linuxio-handoff-${BRIDGE}.yaml`;
+// Fedora names a card by its slot; a .link file names it as Netplan's
+// set-name does on Ubuntu.
+const LINK_FILE = "/etc/systemd/network/10-e2e-lan.link";
+const PROFILE_FILE =
+  "/etc/NetworkManager/system-connections/e2e-lan.nmconnection";
 
-const EARLY_UNIT = `[Unit]
-Description=LinuxIO e2e: an address on a bridge before the network is up
-DefaultDependencies=no
-Before=network-pre.target
-Wants=network-pre.target
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/bin/sh -c 'ip link add ${EARLY.link} type bridge && ip addr add ${EARLY.address}/24 dev ${EARLY.link} && ip link set ${EARLY.link} up'
-[Install]
-WantedBy=sysinit.target
+const netplanFile = (mac: string) => `network:
+  version: 2
+  ethernets:
+    ${CARD}:
+      match:
+        macaddress: "${mac}"
+      set-name: ${CARD}
+      addresses: [${ADDRESS}/24]
 `;
 
-const LATE_UNIT = `[Unit]
-Description=LinuxIO e2e: an address that arrives after Docker could start
-After=network-online.target containerd.service docker.socket
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/usr/bin/sh -c 'sleep ${LATE_SECONDS}; ip link add ${LATE.link} type dummy && ip addr add ${LATE.address}/24 dev ${LATE.link} && ip link set ${LATE.link} up'
-[Install]
-WantedBy=multi-user.target
+const linkFile = (mac: string) => `[Match]
+MACAddress=${mac}
+[Link]
+Name=${CARD}
 `;
 
-const cleanUp = () =>
+const profileFile = (mac: string) => `[connection]
+id=${CARD}
+type=ethernet
+[ethernet]
+mac-address=${mac}
+[ipv4]
+method=manual
+address1=${ADDRESS}/24
+[ipv6]
+method=disabled
+`;
+
+// The card is on the first card's network. With Linux's default the VM
+// answers ARP for its SSH address on both cards, the host may send its
+// traffic to this one, and loses the VM, through a whole boot, once the card
+// is gone. So only the card that holds an address answers for it.
+const ARP_FILE = "/etc/sysctl.d/60-e2e-arp.conf";
+const ARP_SETTINGS = `net.ipv4.conf.all.arp_ignore = 1
+net.ipv4.conf.all.arp_announce = 2
+`;
+
+/** Writes a root-only file in the VM. */
+const writeRootFile = (file: string, text: string) =>
+  vmSsh(`sudo sh -c 'umask 077 && cat > ${file}'`, text);
+
+// Loads the card's configuration without touching the first card, which
+// carries the VM's SSH connection: no netplan apply, no NetworkManager restart.
+const reloadNetwork = () =>
+  vmSsh(
+    fedora
+      ? "sudo udevadm control --reload && sudo nmcli connection reload"
+      : "sudo netplan generate && sudo udevadm control --reload && sudo networkctl reload",
+  );
+
+// What this spec leaves on the VM is undone here, including a handoff's
+// bridge and profiles and a card a failed test left attached.
+async function cleanUp() {
+  await rig(["nic-detach"]);
+  await vmSsh(
+    `sudo docker rm -f ${CONTAINER} >/dev/null 2>&1; ` +
+      (fedora
+        ? `sudo nmcli connection delete ${BRIDGE} ${BRIDGE}-${CARD} ${CARD} >/dev/null 2>&1; sudo rm -f ${PROFILE_FILE} ${LINK_FILE}; `
+        : `sudo rm -f ${NETPLAN_FILE} ${HANDOFF_FILE}; `) +
+      `sudo ip link del ${BRIDGE} 2>/dev/null; sudo rm -f ${ARP_FILE}; ` +
+      "sudo sysctl -q -w net.ipv4.conf.all.arp_ignore=0 net.ipv4.conf.all.arp_announce=0",
+  );
+  await reloadNetwork();
+}
+
+/** Attaches the card and waits until it holds the address. */
+async function attachCard() {
+  await rig(["nic-attach"]);
+  await expect
+    .poll(async () => addressHolder(), {
+      intervals: [500],
+      message: `${ADDRESS} on ${CARD}`,
+      timeout: 30_000,
+    })
+    .not.toBe("");
+}
+
+/** The interface that holds the address, "" when none does. */
+const addressHolder = async () =>
+  (await vmSsh(`ip -o addr show to ${ADDRESS} | awk '{ print $2 }'`)).trim();
+
+/** Makes the container afresh; the card must hold the address. */
+const runContainer = () =>
   vmSsh(
     `sudo docker rm -f ${CONTAINER} >/dev/null 2>&1; ` +
-      `sudo systemctl disable --now ${EARLY.unit}.service ${LATE.unit}.service >/dev/null 2>&1; ` +
-      `sudo rm -f ${unitFile(EARLY.unit)} ${unitFile(LATE.unit)}; sudo systemctl daemon-reload; ` +
-      `sudo ip link del ${EARLY.link} 2>/dev/null; sudo ip link del ${LATE.link} 2>/dev/null; true`,
+      `sudo docker run -d --name ${CONTAINER} --restart always ` +
+      `-p ${ADDRESS}:8080:80 busybox:1.37 sleep infinity >/dev/null`,
   );
 
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   await cleanUp();
-  await vmSsh(`sudo tee ${unitFile(EARLY.unit)} >/dev/null`, EARLY_UNIT);
-  await vmSsh(`sudo tee ${unitFile(LATE.unit)} >/dev/null`, LATE_UNIT);
-  // Both addresses are on the host from here, so the container can be made.
-  await vmSsh(
-    `sudo systemctl daemon-reload && sudo systemctl enable --now ${EARLY.unit}.service ${LATE.unit}.service 2>/dev/null`,
-  );
-  await vmSsh(
-    `sudo docker run -d --name ${CONTAINER} --restart always ` +
-      `-p ${EARLY.address}:8081:80 -p ${LATE.address}:8080:80 busybox:1.37 sleep infinity >/dev/null`,
-  );
+  await writeRootFile(ARP_FILE, ARP_SETTINGS);
+  await vmSsh(`sudo sysctl -q -p ${ARP_FILE}`);
+  const mac = (await rig(["nic-mac"])).trim();
+  if (fedora) {
+    await writeRootFile(LINK_FILE, linkFile(mac));
+    await writeRootFile(PROFILE_FILE, profileFile(mac));
+  } else {
+    await writeRootFile(NETPLAN_FILE, netplanFile(mac));
+  }
+  await reloadNetwork();
+  // The address is on the host from here, so the container can be made.
+  await attachCard();
+  expect(await addressHolder()).toBe(CARD);
+  await runContainer();
 });
 
 test.afterAll(cleanUp);
 
 test.afterEach(async ({ page }) => signOutIfSignedIn(page));
 
-/** Reboots and waits until Docker is up and the late address is on the host. */
-async function rebootAndSettle() {
+const dockerShow = async (property: string) =>
+  (await vmSsh(`systemctl show -P ${property} docker.service`)).trim();
+
+/** Reboots without the card and waits until Docker is active. */
+async function rebootWithoutCard() {
+  await rig(["nic-detach"]);
   await rig(["reboot"]);
-  await expect
-    .poll(
-      async () =>
-        (
-          await vmSsh(
-            `systemctl is-active docker.service ${LATE.unit}.service; true`,
-          )
-        )
-          .trim()
-          .split("\n"),
-      {
-        intervals: [2_000],
-        message: "Docker and the late address",
-        timeout: 120_000,
-      },
-    )
-    .toEqual(["active", "active"]);
+  await waitForDocker();
 }
+
+const waitForDocker = () =>
+  expect
+    .poll(async () => dockerShow("ActiveState"), {
+      intervals: [1_000],
+      message: "docker.service active",
+      timeout: 180_000,
+    })
+    .toBe("active");
 
 const containerState = async () =>
   (
@@ -95,6 +173,20 @@ const containerState = async () =>
       `sudo docker inspect -f '{{.State.Running}} {{.State.Error}}' ${CONTAINER}`,
     )
   ).trim();
+
+/** Whether the container's port listens on the address, Docker's word aside. */
+const published = async () =>
+  (await vmSsh(`ss -Htln src ${ADDRESS}:8080 | wc -l`)).trim() !== "0";
+
+/** The container runs, and its port is published on the address. */
+async function expectRunning() {
+  expect(await containerState()).toBe("true");
+  expect(await published(), `${ADDRESS}:8080 listening`).toBe(true);
+}
+
+const cannotAssign = new RegExp(
+  `^false .*${ADDRESS.replaceAll(".", "\\.")}:8080.*cannot assign requested address`,
+);
 
 interface HostIPWait {
   address: string;
@@ -117,11 +209,48 @@ async function hostIPWaits(): Promise<HostIPWait[]> {
   }));
 }
 
-/** The "Wait for published host IPs" block of the Docker settings. */
-async function openSetting(page: Page) {
+/** The one wait line for the card's address at this boot. */
+async function cardWait() {
+  const waits = await hostIPWaits();
+  console.log(JSON.stringify(waits));
+  expect(waits.map((wait) => wait.address)).toEqual([ADDRESS]);
+  return waits[0];
+}
+
+/**
+ * Seconds since boot of docker.service's last start (leaving inactive, into
+ * ExecStartPre) and of it becoming active.
+ */
+async function dockerStart() {
+  const micro = async (property: string) =>
+    Number(await dockerShow(property)) / 1e6;
+  return {
+    began: await micro("InactiveExitTimestampMonotonic"),
+    active: await micro("ActiveEnterTimestampMonotonic"),
+  };
+}
+
+const blame = () =>
+  vmSsh("systemd-analyze blame | grep -E ' docker.service$' || true");
+
+/**
+ * Signs in, again until it works: LinuxIO may still be starting after a boot,
+ * and attaching or detaching the card adds or removes a tap device on this
+ * host, which makes the browser fail the requests in flight about a second
+ * later with ERR_NETWORK_CHANGED. Each try is bounded, since one whose page
+ * never loaded would wait for ever.
+ */
+async function signInWhenReady(page: Page) {
+  page.setDefaultTimeout(15_000);
   await expect(async () => {
     await signIn(page);
   }).toPass({ timeout: 90_000 });
+  page.setDefaultTimeout(0);
+}
+
+/** The "Wait for published host IPs" block of the Docker settings. */
+async function openSetting(page: Page) {
+  await signInWhenReady(page);
   await page.goto("/settings?tab=docker");
   const toggle = page.getByRole("checkbox", {
     name: "Wait for published host IPs",
@@ -151,7 +280,7 @@ async function switchOff(
   expect(await vmSsh("systemctl cat docker.service")).not.toContain(DROP_IN);
 }
 
-test("without the wait, a container publishing on a late address stays down after a boot", async ({
+test("without the wait, a container publishing on a card that comes late stays down after a boot", async ({
   page,
 }) => {
   test.setTimeout(300_000);
@@ -159,34 +288,36 @@ test("without the wait, a container publishing on a late address stays down afte
   await switchOff(page, await openSetting(page));
   await signOut(page);
 
-  await rebootAndSettle();
+  await rebootWithoutCard();
+  await attachCard();
 
-  expect(await containerState()).toMatch(
-    new RegExp(
-      `^false .*${LATE.address.replaceAll(".", "\\.")}:8080.*cannot assign requested address`,
-    ),
-  );
+  expect(await containerState()).toMatch(cannotAssign);
 });
 
-test("with the wait, Docker starts once the late address is there and the container runs", async ({
+test("with the wait, Docker starts once the card comes and the container runs", async ({
   page,
 }) => {
   test.setTimeout(300_000);
+  await attachCard();
+  // Fedora's Docker starts a container whose port failed to bind once (in
+  // the boot above) without that port from then on, a restart included,
+  // until it is made again (docs/config-storage.md, known limits). Docker's
+  // own packages on Ubuntu publish it again, so there the same container
+  // shows that a boot with the wait brings it back.
+  if (fedora) await runContainer();
   const { block, toggle } = await openSetting(page);
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   // The list starts from the published addresses the host holds now.
   await expect
     .poll(async () =>
-      (
-        await block
-          .getByRole("textbox")
-          .evaluateAll((fields) =>
-            fields.map((field) => (field as HTMLInputElement).value),
-          )
-      ).sort(),
+      block
+        .getByRole("textbox")
+        .evaluateAll((fields) =>
+          fields.map((field) => (field as HTMLInputElement).value),
+        ),
     )
-    .toEqual([LATE.address, EARLY.address]);
+    .toEqual([ADDRESS]);
   await block.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
     toastOf(page, "Docker will wait for the listed host IPs."),
@@ -194,35 +325,134 @@ test("with the wait, Docker starts once the late address is there and the contai
 
   const unit = await vmSsh("systemctl cat docker.service");
   expect(unit).toContain(DROP_IN);
-  for (const { address } of [EARLY, LATE]) {
-    expect(unit).toMatch(
-      new RegExp(
-        `^ExecStartPre=-\\S+/timeout 30 \\S+/sh -c 'until \\S+/ip -o addr show to ${address.replaceAll(".", "\\.")} -tentative \\| grep -q \\.; do sleep 0\\.5; done'$`,
-        "m",
-      ),
-    );
-  }
+  expect(unit).toMatch(
+    new RegExp(
+      `^ExecStartPre=-\\S+/timeout 30 \\S+/sh -c 'until \\S+/ip -o addr show to ${ADDRESS.replaceAll(".", "\\.")} -tentative \\| grep -q \\.; do sleep 0\\.5; done'$`,
+      "m",
+    ),
+  );
   // verify exits non-zero on a line systemd cannot read.
   await vmSsh("sudo systemd-analyze verify docker.service 2>&1");
   await page.close();
 
-  await rebootAndSettle();
+  await rig(["nic-detach"]);
+  await rig(["reboot"]);
+  // The card comes only once Docker waits for its address.
+  let state = "";
+  await expect
+    .poll(
+      async () => {
+        state = await dockerShow("SubState");
+        return state;
+      },
+      {
+        intervals: [250],
+        message: "docker.service started",
+        timeout: 180_000,
+      },
+    )
+    .not.toBe("dead");
+  expect(state, "docker.service waiting in ExecStartPre").toBe("start-pre");
+  expect(await addressHolder()).toBe("");
+  const attached = Number((await vmSsh("cut -d' ' -f1 /proc/uptime")).trim());
+  await rig(["nic-attach"]);
+  await waitForDocker();
 
-  const waits = await hostIPWaits();
-  console.log(JSON.stringify(waits));
+  const wait = await cardWait();
+  const start = await dockerStart();
   console.log(
-    await vmSsh("systemd-analyze blame | grep -E 'docker.service|e2e-'"),
+    JSON.stringify({
+      waitedBeforeCard: attached - start.began,
+      activeAfterCard: start.active - attached,
+    }),
   );
-  const early = waits.find((wait) => wait.address === EARLY.address);
-  const late = waits.find((wait) => wait.address === LATE.address);
+  console.log(await blame());
+  expect(start.began).toBeLessThan(attached);
   // 0: the address was found; timeout exits 124 when its 30 s ran out.
-  expect(late).toMatchObject({ status: 0 });
-  expect(late?.seconds).toBeGreaterThanOrEqual(LATE_SECONDS / 2);
-  expect(late?.seconds).toBeLessThan(30);
+  expect(wait).toMatchObject({ status: 0 });
+  expect(wait.seconds).toBeLessThan(30);
+  expect(start.active - attached).toBeLessThan(15);
+  await expectRunning();
+});
+
+test("with the wait and no card, Docker starts after 30 s and its unit has not failed", async () => {
+  test.setTimeout(300_000);
+  await rebootWithoutCard();
+
+  const wait = await cardWait();
+  const start = await dockerStart();
+  console.log(JSON.stringify({ activeAfter: start.active - start.began }));
+  console.log(await blame());
+  expect(wait.status).toBe(124);
+  expect(wait.seconds).toBeGreaterThanOrEqual(29);
+  expect(wait.seconds).toBeLessThanOrEqual(31);
+  expect(await dockerShow("Result")).toBe("success");
+  expect(await containerState()).toMatch(cannotAssign);
+});
+
+/**
+ * Moves the address from the card to a bridge with LinuxIO's own handoff, its
+ * start and confirm routes, as the page does.
+ */
+async function handOff(page: Page) {
+  const unitBefore = await vmSsh("systemctl cat docker.service");
+  await signInWhenReady(page);
+  const operationId = randomUUID();
+  const started = await bridgeCall(page, "network.start_bridge_handoff", {
+    operationId,
+    name: BRIDGE,
+    member: CARD,
+    consoleAcknowledged: true,
+  });
+  expect(started.error ?? "", "network.start_bridge_handoff").toBe("");
+  expect(started.data).toMatchObject({
+    backend: fedora ? "nmconnection" : "netplan",
+    state: "awaiting_confirmation",
+  });
+  const confirmed = await bridgeCall(page, "network.confirm_bridge_handoff", {
+    operationId,
+  });
+  expect(confirmed.error ?? "", "network.confirm_bridge_handoff").toBe("");
+  expect(confirmed.data).toMatchObject({ state: "confirmed" });
+  expect(await addressHolder()).toBe(BRIDGE);
+  // The handoff leaves the drop-in alone: it names the address, not a card.
+  expect(await vmSsh("systemctl cat docker.service")).toBe(unitBefore);
+  await signOut(page);
+}
+
+test("with the address there at boot, after LinuxIO's bridge handoff moved it to a bridge, the wait costs nothing", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await attachCard();
+  // The container's port failed in the boot above (see the second test).
+  if (fedora) await runContainer();
+  await handOff(page);
+  // Netplan's handoff has the first card ask for its lease again, which the
+  // DHCP server answers after a ping of the address. A boot within 30 s of
+  // that ping lets the initrd take the VM's address (boot_age_left in
+  // packaging/vm/linuxio-vm.sh, which waits out only a young boot).
+  if (!fedora) await new Promise((resolve) => setTimeout(resolve, 30_000));
+
+  // A reboot keeps the card: the QEMU process stays.
+  await rig(["reboot"]);
+  await waitForDocker();
+
+  expect(await addressHolder()).toBe(BRIDGE);
+  expect(
+    (
+      await vmSsh(`basename "$(readlink /sys/class/net/${CARD}/master)"`)
+    ).trim(),
+  ).toBe(BRIDGE);
+  const wait = await cardWait();
+  const start = await dockerStart();
+  console.log(JSON.stringify({ activeAfter: start.active - start.began }));
+  console.log(await blame());
+  expect(wait).toMatchObject({ status: 0 });
   // An address the host holds when Docker starts costs no wait.
-  expect(early).toMatchObject({ status: 0 });
-  expect(early?.seconds).toBeLessThanOrEqual(2);
-  expect(await containerState()).toBe("true");
+  expect(wait.seconds).toBeLessThanOrEqual(2);
+  expect(start.active - start.began).toBeLessThan(30);
+  await expectRunning();
 });
 
 test("switched off, the drop-in is gone", async ({ page }) => {

@@ -116,7 +116,6 @@ const CompressionControl = ({
           onChange={(event) =>
             setEdited({ ...draft, level: event.target.value })
           }
-          size="small"
           type="number"
           value={draft.level}
         />
@@ -126,6 +125,7 @@ const CompressionControl = ({
           <AppSwitch
             checked={draft.force}
             onChange={(_, force) => setEdited({ ...draft, force })}
+            size="small"
           />
         }
         label="Also compress data that looks incompressible"
@@ -145,7 +145,6 @@ const CompressionControl = ({
             ? "Kept after a restart"
             : "Until the next restart"
         }
-        size="small"
         variant="soft"
       />
     </div>
@@ -208,6 +207,7 @@ const BtrfsSettingsCard = ({ uuid, mountpoint }: BtrfsSettingsCardProps) => {
                     checked={settings.quotasEnabled}
                     disabled={isSettingQuotas}
                     onChange={(_, enabled) => setQuotas({ uuid, enabled })}
+                    size="small"
                   />
                 }
                 label="Quotas"

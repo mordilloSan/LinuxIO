@@ -191,6 +191,17 @@ func udevMembers(pool BtrfsOfflinePool) ([]udevMember, bool) {
 
 // udevProperties returns the properties (E: lines) of udev's database entry
 // for block device name, or none when udev has not processed it.
+//
+// The entry is found by device number, which a disk gone hands to the next,
+// so an entry whose by-diskseq link names another disk sequence number than
+// the device's own is an earlier disk's, and udev has not processed this one
+// yet. udev writes such an entry when the kernel sends a change event for a
+// disk already removed (btrfs_scratch_superblocks does, at the end of a
+// replace from or onto a disk that went away), and nothing removes it: it
+// holds what udev could read of a disk that is gone, no WWN or serial, until
+// udev processes the next disk of that number, tens of milliseconds after
+// the disk appears (docs/btrfs.md, Missing disks). An entry without that
+// link, or a device without a sequence number, is taken as it is.
 func udevProperties(name string) (map[string]string, error) {
 	dev, err := os.ReadFile(filepath.Join(sysBlockDir, name, "dev"))
 	if err != nil {
@@ -203,11 +214,20 @@ func udevProperties(name string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	props := map[string]string{}
+	props, seqLink := map[string]string{}, ""
 	for line := range strings.Lines(string(data)) {
-		if kv, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "E:"); ok {
+		line = strings.TrimSuffix(line, "\n")
+		if kv, ok := strings.CutPrefix(line, "E:"); ok {
 			k, v, _ := strings.Cut(kv, "=")
 			props[k] = v
+		} else if seq, ok := strings.CutPrefix(line, "S:disk/by-diskseq/"); ok {
+			// A partition's link is its disk's number and "-partN".
+			seqLink, _, _ = strings.Cut(seq, "-part")
+		}
+	}
+	if seqLink != "" {
+		if seq, err := os.ReadFile(filepath.Join(sysBlockDir, name, "diskseq")); err == nil && strings.TrimSpace(string(seq)) != seqLink {
+			return nil, nil
 		}
 	}
 	return props, nil

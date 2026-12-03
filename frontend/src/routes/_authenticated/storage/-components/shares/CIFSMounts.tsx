@@ -148,7 +148,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             label="SMB Server"
             onChange={(e) => setServer(e.target.value)}
             placeholder="e.g., 192.168.1.100 or nas.local"
-            size="small"
             value={server}
           />
           <AppAutocomplete
@@ -163,7 +162,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             onInputChange={setShare}
             options={shares}
             placeholder="e.g., media"
-            size="small"
             value={share}
           />
           <AppTextField
@@ -171,7 +169,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             label="Local Mountpoint"
             onChange={(e) => setMountpoint(e.target.value)}
             placeholder="e.g., /mnt/smb/media"
-            size="small"
             value={mountpoint}
           />
           <AppTypography style={{ marginTop: 4 }} variant="subtitle2">
@@ -183,7 +180,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             label="Username"
             onChange={(e) => setUsername(e.target.value)}
             placeholder="e.g., miguel"
-            size="small"
             value={username}
           />
           <AppTextField
@@ -191,7 +187,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             fullWidth
             label="Password"
             onChange={(e) => setPassword(e.target.value)}
-            size="small"
             type="password"
             value={password}
           />
@@ -200,7 +195,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             label="Domain / Workgroup (optional)"
             onChange={(e) => setDomain(e.target.value)}
             placeholder="e.g., WORKGROUP"
-            size="small"
             value={domain}
           />
           <AppTypography style={{ marginTop: 4 }} variant="subtitle2">
@@ -221,7 +215,6 @@ const MountCIFSDialog = ({ open, onClose }: MountCIFSDialogProps) => {
             label="Custom Mount Options"
             onChange={(e) => setCustomOptions(e.target.value)}
             placeholder="e.g., vers=3.0,uid=1000,iocharset=utf8"
-            size="small"
             value={customOptions}
           />
           <AppAlert severity="info">
@@ -348,18 +341,11 @@ const EditCIFSForm = ({
     <>
       <AppDialogContent>
         <div className="app-dialog-fields">
-          <AppTextField
-            disabled
-            fullWidth
-            label="Share"
-            size="small"
-            value={mount.source}
-          />
+          <AppTextField disabled fullWidth label="Share" value={mount.source} />
           <AppTextField
             disabled
             fullWidth
             label="Mountpoint"
-            size="small"
             value={mount.mountpoint}
           />
           <AppFormControlLabel
@@ -376,7 +362,6 @@ const EditCIFSForm = ({
             helperText="Additional comma-separated mount options"
             label="Custom Mount Options"
             onChange={(e) => setCustomOptions(e.target.value)}
-            size="small"
             value={customOptions}
           />
           <AppAlert severity="info">

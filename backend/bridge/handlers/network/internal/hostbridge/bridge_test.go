@@ -359,8 +359,9 @@ func TestCreateNetworkdBridgeDoesNotOverwriteUnrelatedMemberFile(t *testing.T) {
 }
 
 func TestNetworkManagerProfilesDisableHostL3(t *testing.T) {
-	if networkManagerCheckpointFlags != 0x06 {
-		t.Fatalf("checkpoint flags = %#x, want delete-connections|disconnect-new-devices", networkManagerCheckpointFlags)
+	// NetworkManager refuses DISCONNECT_NEW_DEVICES (0x04) with a device list.
+	if networkManagerCheckpointFlags != 0x02 {
+		t.Fatalf("checkpoint flags = %#x, want delete-new-connections alone", networkManagerCheckpointFlags)
 	}
 	bridge := networkManagerBridgeSettings("br0", "11111111-1111-4111-8111-111111111111")
 	port := networkManagerSlaveSettings("br0", "eth1", "22222222-2222-4222-8222-222222222222")

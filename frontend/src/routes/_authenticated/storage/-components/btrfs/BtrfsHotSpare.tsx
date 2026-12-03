@@ -152,7 +152,6 @@ const DelayField = ({
     helperText="0 replaces at the next health check, which runs every 10 minutes. At most a week."
     label="Delay (minutes)"
     onChange={(event) => onChange(event.target.value)}
-    size="small"
     type="number"
     value={value}
   />
@@ -375,12 +374,7 @@ const BtrfsHotSpare = ({
         <AppTypography variant="body2">Hot spare</AppTypography>
         {spare && state ? (
           <>
-            <AppChip
-              color={state.color}
-              label={state.label}
-              size="small"
-              variant="soft"
-            />
+            <AppChip color={state.color} label={state.label} variant="soft" />
             <AppTypography color="text.secondary" variant="caption">
               {[
                 spare.device || "Not connected",

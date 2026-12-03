@@ -426,7 +426,6 @@ const DeliveryCard = ({
       fullWidth
       label={label}
       onChange={(event) => edit({ [key]: event.target.value })}
-      size="small"
       value={value[key] ?? ""}
       {...extra}
     />
@@ -468,7 +467,6 @@ const DeliveryCard = ({
           onChange={(event) =>
             edit({ smtpPort: Number(event.target.value) || 0 })
           }
-          size="small"
           type="number"
           value={value.smtpPort || ""}
         />
@@ -493,6 +491,7 @@ const DeliveryCard = ({
         <AppButton
           disabled={testDisabled || test.isPending}
           onClick={() => test.mutate(undefined)}
+          size="small"
           title={testDisabled ? "Save first" : undefined}
           variant="outlined"
         >

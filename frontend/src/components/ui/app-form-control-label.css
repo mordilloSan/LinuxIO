@@ -8,6 +8,12 @@
   margin-right: 16px;
 }
 
+/* The pull above matches the medium switch's 12px padding; a small switch has
+   7px, so its track would sit 4px outside the column. */
+.app-form-control-label:has(> .app-switch--small) {
+  margin-left: -6px;
+}
+
 .app-form-control-label:has(:disabled) {
   cursor: default;
 }

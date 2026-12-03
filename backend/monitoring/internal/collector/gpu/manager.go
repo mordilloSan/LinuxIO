@@ -888,6 +888,11 @@ func parseCollectorPriority(value string) []collectorSource {
 	return priorities
 }
 
+// nvmlLibraryName is the NVML library the dynamic loader is asked for. It is a
+// variable so that a test of the path without NVML takes that path on a host
+// that has the library too (an NVIDIA driver, or WSL with GPU passthrough).
+var nvmlLibraryName = "libnvidia-ml.so.1"
+
 // startNvmlCollector initializes NVML and starts its polling loop.
 func (gm *Manager) startNvmlCollector(ctx context.Context) bool {
 	collector := &nvmlCollector{gm: gm}

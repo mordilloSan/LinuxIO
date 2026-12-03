@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -13,9 +14,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
+	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/linksafe"
 	"github.com/mordilloSan/LinuxIO/backend/common/atomicfile"
 	"github.com/mordilloSan/LinuxIO/backend/common/filelock"
 	"github.com/mordilloSan/LinuxIO/backend/common/hostcmd"
@@ -300,26 +305,76 @@ func validateNFSExport(path string, clients []apischema.NFSClient) (string, erro
 	return path, nil
 }
 
-// mkdirShareDir creates dir and any missing parents with mode 0755 despite the
-// bridge's 0o077 umask so non-root clients can enter them. Existing
-// directories keep their mode.
+// mkdirShareDir makes dir and the folders missing above it with mode 0755
+// despite the bridge's 0o077 umask, so clients that are not root can enter
+// them; folders that already exist keep their mode. A root bridge follows no
+// symlink on the way that anyone but root could have planted (see
+// mkdirShareDirFor), whoever the session user is: the link to fear is one
+// another local user put in a folder of theirs on the path.
 func mkdirShareDir(dir string) error {
-	var created []string
-	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		if _, statErr := os.Stat(d); !errors.Is(statErr, fs.ErrNotExist) {
-			break
-		}
-		created = append(created, d)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	return mkdirShareDirFor(dir, linksafe.Owner{Set: os.Geteuid() == 0})
+}
+
+// mkdirShareDirFor is mkdirShareDir under linkRule. dir is reached from /
+// one name at a time (linksafe.OpenNearestDirNoUserLinks): with linkRule set
+// a symlink in a folder anyone but root can write is refused with 403 and
+// the folder it points to, so whoever may write a folder on the path cannot
+// send root to make folders, and open them up, somewhere else. Each missing
+// folder is made through its parent's handle (mkdirShareDirAt).
+func mkdirShareDirFor(dir string, linkRule linksafe.Owner) error {
+	parent, missing, err := linksafe.OpenNearestDirNoUserLinks(nil, dir, linkRule)
+	if err != nil {
 		return err
 	}
-	for _, d := range created {
-		if err := os.Chmod(d, 0o755); err != nil {
+	for _, name := range missing {
+		next, err := mkdirShareDirAt(parent, name)
+		_ = parent.Close()
+		if err != nil {
 			return err
 		}
+		parent = next
 	}
-	return nil
+	return parent.Close()
+}
+
+// mkdirShareDirAt makes name in parent and returns it open, refusing a
+// symlink at name. Only a folder this call made gets mode 0755, set through
+// its handle, and only while it is the bridge's and empty: between mkdirat
+// and openat whoever may write parent could have put another folder at the
+// name, which keeps its mode.
+func mkdirShareDirAt(parent *os.File, name string) (*os.File, error) {
+	err := unix.Mkdirat(int(parent.Fd()), name, 0o755)
+	created := err == nil
+	if err != nil && !errors.Is(err, unix.EEXIST) {
+		return nil, &fs.PathError{Op: "mkdirat", Path: filepath.Join(parent.Name(), name), Err: err}
+	}
+	dir, err := linksafe.OpenDirAt(parent, name)
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		if err := chmodFreshDir(dir, 0o755); err != nil {
+			_ = dir.Close()
+			return nil, err
+		}
+	}
+	return dir, nil
+}
+
+// chmodFreshDir sets mode on dir when it still looks like the folder the
+// bridge has just made: owned by the bridge's euid and empty.
+func chmodFreshDir(dir *os.File, mode os.FileMode) error {
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return nil
+	}
+	if _, err := dir.Readdirnames(1); !errors.Is(err, io.EOF) {
+		return err // nil when the folder has entries
+	}
+	return dir.Chmod(mode)
 }
 
 // confLockFile serialises every read-modify-write of smb.conf and

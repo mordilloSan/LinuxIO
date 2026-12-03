@@ -19,14 +19,17 @@ interface ResourceDetailsLayoutProps {
   children: ReactNode;
   onClose: () => void;
   resourceLabel: string;
-  subtitle: string;
+  subtitle?: string;
   summary: ReactNode;
   /**
    * "share" gives the summary a third of the row; "content" sizes it to its
-   * own width and hands the rest to the panel.
+   * own width and hands the rest to the panel; a `calc()` width, resolved
+   * against the row, fixes it, such as one column of the grid it came from.
    */
-  summaryWidth?: "share" | "content";
+  summaryWidth?: "share" | "content" | `calc(${string})`;
   title: string;
+  /** "subtitle1" matches the title of a card such as the summary's. */
+  titleVariant?: "body2" | "subtitle1";
 }
 
 /**
@@ -42,6 +45,7 @@ const ResourceDetailsLayout = ({
   summary,
   summaryWidth = "share",
   title,
+  titleVariant = "body2",
 }: ResourceDetailsLayoutProps) => {
   const isCompactLayout = useMediaQuery(down("md"));
   const transitionDuration = TRANSITION_DURATION_STANDARD_MS / 1000;
@@ -76,9 +80,11 @@ const ResourceDetailsLayout = ({
             display: "flex",
             flex: isCompactLayout
               ? "0 0 auto"
-              : summaryWidth === "content"
-                ? "0 0 max-content"
-                : 1,
+              : summaryWidth === "share"
+                ? 1
+                : summaryWidth === "content"
+                  ? "0 0 max-content"
+                  : `0 0 ${summaryWidth}`,
             minWidth: 0,
             width: isCompactLayout ? "100%" : undefined,
           }}
@@ -136,19 +142,26 @@ const ResourceDetailsLayout = ({
                   component="div"
                   fontWeight={700}
                   noWrap
+                  style={
+                    titleVariant === "subtitle1"
+                      ? { lineHeight: 1.25 }
+                      : undefined
+                  }
                   title={title}
-                  variant="body2"
+                  variant={titleVariant}
                 >
                   {title}
                 </AppTypography>
-                <AppTypography
-                  color="text.secondary"
-                  component="div"
-                  noWrap
-                  variant="caption"
-                >
-                  {subtitle}
-                </AppTypography>
+                {subtitle ? (
+                  <AppTypography
+                    color="text.secondary"
+                    component="div"
+                    noWrap
+                    variant="caption"
+                  >
+                    {subtitle}
+                  </AppTypography>
+                ) : null}
               </div>
               <AppIconButton
                 aria-label={`Close ${resourceLabel} details`}

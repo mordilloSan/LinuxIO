@@ -25,11 +25,11 @@ than repeating them:
 | Doc | What it holds |
 |---|---|
 | [API Contract](./api-contract.md#tasks-and-jobs) | Route modes, binding options, the stream frames, every `tasks.*` route with its requests, answers and errors |
-| [Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs) | The job host units, boot and login flow, the update wait and the needrestart override, the scheduled-run hooks |
+| [Process & Systemd Architecture](./process-systemd-architecture.md#login-and-jobs--the-bridge-connects-to-its-job-host) | The job host units, boot and login flow, the update wait and the needrestart override, the scheduled-run hooks |
 | [Alerts](./alerts.md) | Who raises which alert at which level, the notification settings, delivery, the notice at sign-in |
 | [Btrfs](./btrfs.md#shutdown-and-resume) | What the four resumable storage routes do on cancel, stop and resume |
 | [Frontend Task State](./frontend-task-state-unification.md) | The tray's task cache and the upload and download engines |
-| [Development](./development.md#test-vm) | The test VM the host-event checks run in |
+| [Development](./development/development.md#test-vm) | The test VM the host-event checks run in |
 
 Open work is in the [backlog](./TODO/backlog.md).
 
@@ -183,9 +183,13 @@ At startup the bridge connects to the host of the uid it runs as, over
 `backend/bridge/internal/jobsclient`). A privileged bridge runs as root, so
 every admin login uses the root host. The dial retries for 5 s while the
 socket comes up; a failed or lost connection is retried with backoff from 1 s
-to 30 s. Without a connection, new mutations fail with `503` before anything
-starts, and `tasks.get`, `tasks.watch`, `tasks.cancel`, `tasks.output` and
-`tasks.history` first wait up to 10 s for one.
+to 30 s. Without a connection, a new mutation and `tasks.get`, `tasks.watch`,
+`tasks.cancel`, `tasks.output` and `tasks.history` first wait up to 10 s for
+one; a mutation then fails with `503` before anything starts. The wait is what
+carries a save pressed right after a sign-in during a boot: the root host
+starts only after `linuxio-btrfs-degraded.service`, seconds after the web
+server takes sign-ins. A host of an older build is not waited for: its refusal
+(`409 update_pending`) is answered at once.
 
 The first stream of a connection is `jobs.hello`: the protocol number and the
 session facts (username, uid, gid, privileged, `session_ref`). The host has
@@ -233,7 +237,7 @@ one.
   uid is the one PAM resolved; nothing from the wire reaches the command. It
   runs before the session opens because `pam_selinux` gives later children the
   user's exec context. A failure is a warning in the journal and the login
-  proceeds; that bridge then answers mutations with `503`. A user cannot start
+  proceeds; that bridge then answers mutations with `503` after its wait. A user cannot start
   a system unit, and LinuxIO has one authenticated door, so this is the only
   way a user's host comes to exist: there is no world-connectable launcher.
 - **The root socket** is started by a privileged bridge itself (`StartUnit`),
@@ -557,7 +561,7 @@ stopped Docker nothing would run on to follow.
 |---|---|
 | Page reload, tab close, connection loss | The stream detaches and the job runs on; the client resends or reattaches once ([The mutation stream](#the-mutation-stream)) |
 | Logout, session expiry, bridge exit | The bridge closes its host connection; jobs run on. Any later login of the uid sees them |
-| Host unreachable from the bridge | New mutations fail with `503`; job reads wait up to 10 s, then answer `503`; the bridge reconnects with backoff |
+| Host unreachable from the bridge | New mutations and job reads wait up to 10 s, then answer `503`; the bridge reconnects with backoff |
 | Host of an older build | New mutations the host would run are refused with `409` `update_pending: …`; the older host finishes its jobs ([Updates](#updates)) |
 | `systemctl stop`, orderly shutdown | `interrupted/shutdown`, a resumable job after its `Suspend` stored a checkpoint; a job with `cancel_requested` ends `canceled`. The root host raises a warning. A stop by hand in this boot: the next root host picks up a job of a route that resumes after a stop (`storage.run_smart_test`; not `packages.update`) |
 | Host crash, `kill -9`, OOM kill of the host | The next host of the uid marks the job `interrupted/crash`. The root host picks up a job of a route that resumes after a crash (`packages.update`, `storage.run_smart_test`), unless the crashed run was itself a pick-up, and alerts on any other, which is never resumed |
@@ -990,7 +994,7 @@ The record itself is the quickest evidence: as root,
 `/var/lib/linuxio/jobs/<uid>/<id>.json` shows its state, reason, executor and
 `cancel_requested`.
 
-## Testing
+## Tests
 
 | Level | Make target | Files | What |
 |---|---|---|---|
@@ -1022,7 +1026,7 @@ The record itself is the quickest evidence: as root,
 | Test VM | `make test-vm-browser` runs it last, on a VM reverted to clean | `frontend/src/test/vm/jobs-update.spec.ts` | Package A installed from the VM's signed repository, B published and installed from the Updates page while two root jobs and a plain user's job run: the banner naming B, the update job across the package's restart of `linuxio.target`, the wait banner and `tasks.host`, `tasks.watch`, `tasks.cancel` and `tasks.output` during the wait, uploads, the update proceeding after the last job, the older host's records and the update job read by the new one; on Fedora B's SELinux module, `linuxio-auth`'s type and no denial, after the update and after a reboot |
 
 Run each VM spec file on a fresh install, with `login.spec.ts`
-([Development](./development.md#test-vm)). The VM signs in as a sudo user, so
+([Development](./development/development.md#test-vm)). The VM signs in as a sudo user, so
 its jobs run in the root host, except where a check creates a user without
 sudo. The evidence is the record, read over SSH, and the host's journal.
 
@@ -1036,7 +1040,7 @@ the plain build whose Go binaries are built again.
 `make test-vm-browser` builds it and passes it in `LINUXIO_VM_UPDATE_BUILD`;
 without it both checks are skipped. They publish it in the VM's signed
 repository as the next package version (`linuxio-vm.sh repo-publish`,
-[Development](./development.md#test-vm)) and install it from there, as an
+[Development](./development/development.md#test-vm)) and install it from there, as an
 administrator does. The update banner check in `jobs-phase5a.spec.ts` does
 so with apt or dnf and leaves it installed for the files after it on that
 VM, a build that differs only in the version. By hand:
@@ -1142,6 +1146,13 @@ Covered at one level only:
   finished.
 - A record whose error message alone exceeds 1 MiB still fails to be written
   when the job ends.
+- The job recorder writes progress files while it holds its mutex,
+  `Store.Finish` rewrites an already finished record unchanged, and store
+  reads `Lstat` and then open in two steps: no effect was seen, and the store
+  folders belong to root or to the uid itself.
+- A user's job host records the owner's username from the bridge's hello, and
+  a resend is compared byte for byte: both are the same user's own processes,
+  and the browser resends identical bytes.
 - On the root host a live snapshot's `owner.uid` is 0 while the record holds
   the admin's uid; clients read `owner.username`.
 - After an update, new jobs wait for the jobs the older host still runs, and
@@ -1157,7 +1168,13 @@ Covered at one level only:
   keeps the protocol, with its old handlers, and answers a route added since
   `route not found`; there is no fallback.
 - With a job host that cannot start, the history page shows an error after
-  10 s rather than an empty list.
+  10 s rather than an empty list, and each save answers `job host
+  unavailable` after the same 10 s.
+- A save pressed during a boot that holds the root job host back more than
+  10 s (`linuxio-btrfs-degraded.service` waiting on a pool, up to 3 min) is
+  still refused with `job host unavailable`; it can be pressed again.
+- A mutation that waits for the host starts once the host is there even if
+  its page has gone meanwhile, as any sent mutation does.
 - A scheduled run shorter than one poll (2 s) may never show in the bell.
 - A scheduled run's output is saved from the journal when the run ends, so
   the lines journald's retention removed while it ran are not in it.
@@ -1166,6 +1183,9 @@ Covered at one level only:
   the run reads `failed`. A run neither hook could record goes unseen; one
   that `end` could not write is found by the root host's liveness check when
   `begin` wrote it.
+- A D-Bus error can lose one replication run's record when the last job is
+  disabled during a send: it needs both at once, and it loses a record, not
+  data.
 - A host killed after the Docker storage switch wrote its files but before it
   asked for the restart leaves Docker on its old settings; the job is marked
   interrupted and alerted, and applying again finishes the switch.

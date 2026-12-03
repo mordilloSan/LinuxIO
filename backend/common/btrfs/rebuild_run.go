@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -23,8 +22,10 @@ import (
 )
 
 // The rebuild unit's run (Rebuild), and LinuxIO's own mounts of a pool with
-// a rebuild on record (eraseUnverifiedTarget, settleUnverifiedRebuild); what
-// the health run decides is in rebuild.go.
+// a rebuild on record, or a replace from the pool details that ended
+// unfinished (eraseUnverifiedTarget, settleUnverifiedRebuild,
+// settleUnfinishedReplaces); what the health run decides is in rebuild.go,
+// the replace's record in replace_record.go.
 
 // ErrNothingToRebuild is a rebuild run that found nothing to do, such as
 // one started while another operation runs on the pool.
@@ -178,14 +179,29 @@ func rebuildOnto(ctx context.Context, fs BtrfsFilesystem, plan rebuildPlan, rest
 		slog.Info("erased the returned disk of a missing btrfs device to rebuild onto it", "uuid", uuid, "devid", m.ID, "device", target)
 	}
 	if err := replaceDevice(ctx, fs, m.ID, target, true, report); err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !errors.Is(err, ErrReplaceReadOnly) {
 			// The cancel destroyed the target: the next rebuild starts again.
+			// On a pool forced read-only no cancel was taken, and the
+			// failure is where the way out is said.
 			markRestart(ctx, uuid, rec)
 			return err
 		}
-		return failRebuild(ctx, fs, rec, fmt.Sprintf("the replace of device %d onto %s failed: %v", m.ID, target, err))
+		return failRebuild(ctx, fs, rec, replaceFailed(uint64(m.ID), target, fs.Mountpoints[0].Mountpoint, err))
 	}
 	return finishRebuild(ctx, fs, rec)
+}
+
+// replaceFailed words why the rebuild's replace of device id onto target, in
+// the pool mounted at mnt, failed, err being the replace's failure. On a pool
+// the kernel forced read-only it says the way out: LinuxIO's next mount,
+// which first erases what the replace left on target (eraseUnverifiedTarget,
+// as for every rebuild on record), then a replace of the device.
+func replaceFailed(id uint64, target, mnt string, err error) string {
+	reason := fmt.Sprintf("the replace of device %d onto %s failed: %v", id, target, err)
+	if endedReadOnly(err, mnt) {
+		reason += fmt.Sprintf("; when LinuxIO next mounts the pool with %s connected, it first erases what the replace left on it; %s", target, readOnlyWayOut(target, int(id), true))
+	}
+	return reason
 }
 
 // refuseTarget refuses plan's target for the episode, for reason, what its
@@ -616,7 +632,7 @@ func resumeRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, m
 	case state == replaceStateStarted, state == replaceStateSuspended:
 		// Continued at a mount nobody watched, or held for its target: the
 		// cancel leaves the target blank to start again.
-		if err := cancelRecordedReplace(mnt, fs.UUID, rec); err != nil {
+		if err := cancelRecordedReplace(mnt, fs.UUID, rec.onMount()); err != nil {
 			return err
 		}
 	case state == replaceStateFinished && ours && watched:
@@ -633,7 +649,9 @@ func resumeRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, m
 }
 
 // followRebuild follows the replace of the rebuild rec that the kernel runs
-// in the boot it started in, and verifies it once it ends.
+// in the boot it started in, and verifies it once it ends. A replace the
+// follow cancels because its disk went away fails the rebuild as it does
+// for the run that started it (rebuildOnto).
 func followRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, report func(float64)) error {
 	if err := checkReplaceSource(fs.Mountpoints[0].Mountpoint, fs.UUID, int(rec.ID)); err != nil {
 		return err
@@ -644,29 +662,39 @@ func followRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, r
 		return finishRebuild(ctx, fs, rec)
 	case ctx.Err() == nil && errors.Is(err, ErrReplaceUnverified):
 		return failRebuild(ctx, fs, rec, err.Error())
+	case ctx.Err() == nil && errors.Is(err, ErrReplaceTargetGone):
+		return failRebuild(ctx, fs, rec, replaceFailed(rec.ID, rec.Device, fs.Mountpoints[0].Mountpoint, err))
 	}
 	return err
 }
 
 // cancelRecordedReplace cancels the running or suspended replace of the
-// pool mounted at mnt when it is the rebuild rec's: it copies from rec's
-// devid (or the kernel names no source) and its target, when the kernel
-// still has one, is rec's disk. Any other replace is left alone.
-func cancelRecordedReplace(mnt, uuid string, rec rebuildRecord) error {
+// pool mounted at mnt when it is the one of the record rec: it copies from
+// rec's devid (or the kernel names no source) and its target, when the
+// kernel still has one, is rec's: by the device UUID of the target a
+// replace from the pool details recorded, by the disk's identity for the
+// rebuild's. Any other replace is left alone, with ErrNothingToRebuild.
+func cancelRecordedReplace(mnt, uuid string, rec mountRecord) error {
 	if src, known, err := replaceSource(mnt); err != nil {
 		return err
-	} else if known && src != rec.ID {
-		return fmt.Errorf("%w: pool %s replaces device %d, not device %d", ErrNothingToRebuild, uuid, src, rec.ID)
+	} else if known && src != rec.id {
+		return fmt.Errorf("%w: pool %s replaces device %d, not device %d", ErrNothingToRebuild, uuid, src, rec.id)
 	}
-	if disk, ok, err := replaceTargetDisk(mnt); err != nil {
+	if rec.target != "" {
+		if target, ok, err := replaceTargetUUID(mnt); err != nil {
+			return err
+		} else if ok && target != rec.target {
+			return fmt.Errorf("%w: pool %s replaces device %d onto a target other than the %s's", ErrNothingToRebuild, uuid, rec.id, rec.kind)
+		}
+	} else if disk, ok, err := replaceTargetDisk(mnt); err != nil {
 		return err
-	} else if ok && !rec.Disk.matches(disk) {
-		return fmt.Errorf("%w: pool %s replaces device %d onto a disk other than the rebuild's", ErrNothingToRebuild, uuid, rec.ID)
+	} else if ok && !rec.disk.matches(disk) {
+		return fmt.Errorf("%w: pool %s replaces device %d onto a disk other than the %s's", ErrNothingToRebuild, uuid, rec.id, rec.kind)
 	}
 	if _, err := cancelReplace(mnt); err != nil {
-		return fmt.Errorf("cancel the replace of device %d: %w", rec.ID, err)
+		return fmt.Errorf("cancel the replace of device %d: %w", rec.id, err)
 	}
-	slog.Info("canceled the replace of an unverified btrfs rebuild", "uuid", uuid, "devid", rec.ID)
+	slog.Info("canceled an unverified btrfs replace on record", "uuid", uuid, "devid", rec.id, "record", rec.kind)
 	return nil
 }
 
@@ -674,15 +702,9 @@ func cancelRecordedReplace(mnt, uuid string, rec rebuildRecord) error {
 // replace (DEV_INFO of devid 0), and whether the kernel has one: a replace
 // suspended for its missing target has none.
 func replaceTargetDisk(mnt string) (BtrfsSpareDisk, bool, error) {
-	info := devInfoArgs{DevID: replaceTargetDevID}
-	if err := fsIoctl(mnt, iocDevInfo, unsafe.Pointer(&info)); errors.Is(err, unix.ENODEV) {
-		return BtrfsSpareDisk{}, false, nil
-	} else if err != nil {
-		return BtrfsSpareDisk{}, false, fmt.Errorf("device info of the replace target: %w", err)
-	}
-	path := cstring(info.Path[:])
-	if path == "" || path == missingDiskName {
-		return BtrfsSpareDisk{}, false, nil
+	path, ok, err := replaceTargetPath(mnt)
+	if err != nil || !ok {
+		return BtrfsSpareDisk{}, false, err
 	}
 	disks, err := wholeDisks()
 	if err != nil {
@@ -757,72 +779,178 @@ func restartRebuild(ctx context.Context, fs BtrfsFilesystem, rec rebuildRecord, 
 	return rebuildOnto(ctx, fs, rebuildPlan{kind: kind, member: m, target: device, disk: rec.Disk, untrusted: rec.Untrusted}, &rec, report)
 }
 
-// erasable reports whether disk, carrying devid (0, or rec.ID), is a disk of
-// the unverified rebuild rec that LinuxIO's mount erases: its target, or
-// the untrusted disk a failed rebuild left in the slot the spare replaces.
-func (rec rebuildRecord) erasable(devid uint64, disk BtrfsSpareDisk) bool {
-	return rec.Disk.matches(disk) || devid == rec.ID && rec.Untrusted.matches(disk)
+// mountRecord is a record LinuxIO's mount of a pool acts on: the automatic
+// rebuild's while it is set, or a replace's from the pool details that ended
+// with its new disk possibly carrying the replace target's superblock
+// (replaceRecord.Ended). Either replaced device id onto the disk named disk.
+// The mount may erase that disk as the pool's replace target (devid 0) and,
+// for the rebuild's record alone (members), a disk carrying devid id with
+// disk's identity, which a finish nobody checked left there, or untrusted's,
+// the disk a failed rebuild left in the slot the spare replaces. A replace
+// from the pool details has no member's disk erased: one its finish
+// installed is the pool's to take back at a mount.
+type mountRecord struct {
+	id              uint64
+	disk, untrusted BtrfsSpareDisk
+	members         bool
+	// target is the device UUID of the replace target a replace from the
+	// pool details wrote, which its superblock carries; avoided says device
+	// id was missing when that replace started, so nothing was read from it.
+	target  string
+	avoided bool
+	// kind is "rebuild" or "replace", for the journal; what names the record
+	// in a reason.
+	kind, what string
+}
+
+func (rec rebuildRecord) onMount() mountRecord {
+	return mountRecord{id: rec.ID, disk: rec.Disk, untrusted: rec.Untrusted, members: true, kind: "rebuild",
+		what: fmt.Sprintf("the unverified rebuild of device %d onto %s", rec.ID, rec.Device)}
+}
+
+func (rec replaceRecord) onMount() mountRecord {
+	return mountRecord{id: rec.ID, disk: rec.Disk, target: rec.Target, avoided: rec.Avoided, kind: "replace",
+		what: fmt.Sprintf("the unfinished replace of device %d onto %s", rec.ID, rec.Device)}
+}
+
+// recordsOnMount are the records LinuxIO's mount of the pool acts on, the
+// rebuild's first: its record while set, and each replace from the pool
+// details that ended unfinished, save one whose disk a later replace, still
+// in flight, writes: that disk carries the later replace's target, which its
+// job follows. A record whose disk has no WWN or serial, or a replace's that
+// never learned its target's device UUID, names nothing to erase and is left
+// out.
+func (s poolState) recordsOnMount() []mountRecord {
+	var recs []mountRecord
+	if rec := s.Rebuild; rec != nil && rec.Disk.named() {
+		recs = append(recs, rec.onMount())
+	}
+	for i, rec := range s.Replaces {
+		later := slices.ContainsFunc(s.Replaces[i+1:], func(r replaceRecord) bool { return r.Ended == "" && r.Disk.matches(rec.Disk) })
+		if rec.Ended != "" && rec.Target != "" && rec.Disk.named() && !later {
+			recs = append(recs, rec.onMount())
+		}
+	}
+	return recs
+}
+
+// erasable reports whether disk, carrying devid, is a disk of rec that
+// LinuxIO's mount erases: its replace target, or for the rebuild's record
+// the disk in the member's slot it wrote or left untrusted.
+func (rec mountRecord) erasable(devid uint64, disk BtrfsSpareDisk) bool {
+	if devid == replaceTargetDevID {
+		return rec.disk.matches(disk)
+	}
+	return rec.members && devid == rec.id && (rec.disk.matches(disk) || rec.untrusted.matches(disk))
 }
 
 // unverifiedErase is what LinuxIO's mount of a pool does with the disks of
-// an unverified rebuild on record: the devices to erase, by index in the
-// pool's Devices, and the pool without them; or, in reason, why it erases
-// nothing and does not mount the pool, and in wayOut what a person can do
-// about it from where they are.
+// the records it acts on: the devices to erase, each with its record, and
+// the pool without them; or, in reason, why it erases nothing and does not
+// mount the pool, and in wayOut what a person can do about it from where
+// they are. degraded says the pool is to be mounted degraded, complete or
+// not: a record is on file and no replace target is left among the devices,
+// and the kernel mounts a pool whose replace item still says started without
+// its target only degraded ("cannot mount because device replace operation
+// is ongoing and tgtdev (devid 0) is missing", btrfs_init_dev_replace).
 type unverifiedErase struct {
-	erase     []int
+	erase     []recordDisk
 	remaining BtrfsOfflinePool
 	reason    string
 	wayOut    string
+	degraded  bool
+}
+
+// recordDisk is a device of an offline pool, carrying devid at generation
+// gen as the scan read them, that is a disk of the record rec.
+type recordDisk struct {
+	device     string
+	devid, gen uint64
+	rec        mountRecord
 }
 
 // planUnverifiedErase decides, before anything is written, which devices of
-// pool LinuxIO's mount erases for the rebuild on record in state. It looks
-// only at devices carrying the replace target's devid 0 or the member's
-// devid whose hardware identity is the rebuild's disk (erasable):
+// pool LinuxIO's mount erases for the records in state (recordsOnMount):
+// each record in turn (planRecordErase) on the pool the ones before it leave.
+// A refusal for any of them refuses the mount. A marked replace record that
+// never learned its target erases nothing, but counts toward the degraded
+// mount as the others do: its replace item may still say started.
+func planUnverifiedErase(pool BtrfsOfflinePool, state poolState) (unverifiedErase, error) {
+	plan := unverifiedErase{remaining: pool}
+	recs := state.recordsOnMount()
+	if len(recs) > 0 {
+		disks, err := wholeDisks()
+		if err != nil {
+			return plan, err
+		}
+		for _, rec := range recs {
+			one := planRecordErase(plan.remaining, rec, disks)
+			if one.reason != "" {
+				return unverifiedErase{remaining: pool, reason: one.reason, wayOut: one.wayOut}, nil
+			}
+			plan.erase = append(plan.erase, one.erase...)
+			plan.remaining = one.remaining
+		}
+	}
+	onFile := len(recs) > 0 || slices.ContainsFunc(state.Replaces, func(r replaceRecord) bool { return r.Ended != "" })
+	plan.degraded = onFile && !slices.Contains(plan.remaining.devids, replaceTargetDevID)
+	return plan, nil
+}
+
+// planRecordErase decides which devices of pool LinuxIO's mount erases for
+// the record rec. It looks only at devices carrying the replace target's
+// devid 0, of the record's target UUID for a replace from the pool details,
+// or for the rebuild's record the member's devid, whose hardware identity is
+// the record's disk (erasable):
 //
-//   - the replace target is erased unless it is newer than every device that
-//     stays (a replace target is written with the pool's superblock at every
-//     commit, dev-replace.c btrfs_init_dev_replace_tgtdev and disk-io.c
-//     write_all_supers, so its generation is the last commit that reached
-//     it, as a member's is); it holds no copy the pool needs;
+//   - the rebuild's replace target is erased unless it is newer than every
+//     device that stays (a replace target is written with the pool's
+//     superblock at every commit, dev-replace.c btrfs_init_dev_replace_tgtdev
+//     and disk-io.c write_all_supers, so its generation is the last commit
+//     that reached it, as a member's is); the rebuild copies from the other
+//     mirrors, which keep what it copied;
+//   - the target of a replace from the pool details is erased only while
+//     the pool still holds the copy it was made from (lastCopyOn);
 //   - a disk carrying the member's devid, which a finish nobody checked left
 //     there, is erased only when every other member of the pool is present
 //     and none is older than it: it may hold the only copy of what a
 //     missing member held, so otherwise it is left as it is, and the pool is
 //     mounted with it as without a record.
 //
-// It refuses the mount only where it cannot tell: two connected disks with
-// the rebuild's identity, a device that may be the target or a member's
-// disk it would erase whose identity udev does not report, or a target
-// that is the only device present. Each reason comes with a way out. What
-// the devices left are judged by beyond that is the caller's: the boot
-// check's refusal, or the person's choice of a degraded mount.
-func planUnverifiedErase(pool BtrfsOfflinePool, state poolState) (unverifiedErase, error) {
+// It refuses the mount where it cannot tell: two connected disks with the
+// record's identity, a device that may be the target or a member's disk it
+// would erase whose identity udev does not report, a target that is the only
+// device present, or a replace's target that may hold the last copy of its
+// member. Each reason comes with a way out. What the devices left are judged
+// by beyond that is the caller's: the boot check's refusal, or the person's
+// choice of a degraded mount.
+func planRecordErase(pool BtrfsOfflinePool, rec mountRecord, disks []spareCandidate) unverifiedErase {
 	plan := unverifiedErase{remaining: pool}
-	rec := state.Rebuild
-	if rec == nil || !rec.Disk.named() {
-		return plan, nil
-	}
-	disks, err := wholeDisks()
-	if err != nil {
-		return plan, err
-	}
-	record := fmt.Sprintf("the unverified rebuild of device %d onto %s", rec.ID, rec.Device)
-	found := rebuildDevicesOf(pool, *rec, disks, record)
+	found := recordDevicesOf(pool, rec, disks)
 	if found.reason != "" {
 		plan.reason, plan.wayOut = found.reason, found.wayOut
-		return plan, nil
+		return plan
 	}
 	erase := map[int]bool{}
+	if !rec.members {
+		for _, i := range found.targets {
+			if why, wayOut := lastCopyOn(pool, rec, i); why != "" {
+				plan.reason = fmt.Sprintf("%s, the replace target of %s, may hold the last copy of device %d: %s", pool.Devices[i], rec.what, rec.id, why)
+				plan.wayOut = wayOut
+				return plan
+			}
+			erase[i] = true
+		}
+		return planWithout(pool, rec, erase)
+	}
 	for _, i := range found.members {
-		erase[i] = othersCurrent(pool, rec.ID, pool.generations[i])
+		erase[i] = othersCurrent(pool, rec.id, pool.generations[i])
 	}
 	for _, i := range found.unknown {
-		if othersCurrent(pool, rec.ID, pool.generations[i]) {
-			plan.reason = fmt.Sprintf("udev reports no identity for %s, which carries device %d's superblock, so LinuxIO cannot tell whether it is the disk of %s, which it would erase first", pool.Devices[i], rec.ID, record)
+		if othersCurrent(pool, rec.id, pool.generations[i]) {
+			plan.reason = fmt.Sprintf("udev reports no identity for %s, which carries device %d's superblock, so LinuxIO cannot tell whether it is the disk of %s, which it would erase first", pool.Devices[i], rec.id, rec.what)
 			plan.wayOut = fmt.Sprintf("Wait until udev reports %s, or disconnect it: the pool then mounts without it.", pool.Devices[i])
-			return plan, nil
+			return plan
 		}
 	}
 	newest, stays := uint64(0), false
@@ -832,18 +960,25 @@ func planUnverifiedErase(pool BtrfsOfflinePool, state poolState) (unverifiedEras
 		}
 	}
 	if len(found.targets) > 0 && !stays {
-		plan.reason = fmt.Sprintf("%s, the replace target of %s, is the only device of the pool present", pool.Devices[found.targets[0]], record)
+		plan.reason = fmt.Sprintf("%s, the replace target of %s, is the only device of the pool present", pool.Devices[found.targets[0]], rec.what)
 		plan.wayOut = "Reconnect the pool's other disks, then mount it."
-		return plan, nil
+		return plan
 	}
 	for _, i := range found.targets {
 		erase[i] = pool.generations[i] <= newest
 	}
+	return planWithout(pool, rec, erase)
+}
+
+// planWithout is the plan that erases the devices of pool marked in erase,
+// disks of rec, with the pool left without them.
+func planWithout(pool BtrfsOfflinePool, rec mountRecord, erase map[int]bool) unverifiedErase {
+	var plan unverifiedErase
 	rest := pool
 	rest.Devices, rest.devids, rest.generations = nil, nil, nil
 	for i, device := range pool.Devices {
 		if erase[i] {
-			plan.erase = append(plan.erase, i)
+			plan.erase = append(plan.erase, recordDisk{device: device, devid: pool.devids[i], gen: pool.generations[i], rec: rec})
 			continue
 		}
 		rest.Devices = append(rest.Devices, device)
@@ -852,7 +987,36 @@ func planUnverifiedErase(pool BtrfsOfflinePool, state poolState) (unverifiedEras
 	}
 	rest.Missing = missingDisks(rest)
 	plan.remaining = rest
-	return plan, nil
+	return plan
+}
+
+// lastCopyOn says why the target of the replace from the pool details rec,
+// pool's device i, may hold the last copy of the member it replaced, with
+// what a person can do about it, or "": the pool holds the copy the target
+// was made from when every other member is among its devices, none older
+// than the target, and the member itself is too, no older, unless it was
+// missing when the replace started (rec.avoided). Otherwise the target may
+// be all that is left of the member: a single, raid0 or dup chunk had its
+// other copy on the member, and since 7.1 a finish onto a target that went
+// away takes a member still present out of the pool and erases its
+// superblocks.
+func lastCopyOn(pool BtrfsOfflinePool, rec mountRecord, i int) (why, wayOut string) {
+	device, gen := pool.Devices[i], pool.generations[i]
+	if !othersCurrent(pool, rec.id, gen) {
+		return "the pool's other disks are not all present, or one is older than it",
+			"Reconnect the pool's other disks, then mount it."
+	}
+	disconnect := fmt.Sprintf("Disconnect %s: the pool then mounts without it, and the disk is left as it is for you to decide on.", device)
+	j := slices.Index(pool.devids, rec.id)
+	switch {
+	case rec.avoided:
+		return "", ""
+	case j < 0:
+		return fmt.Sprintf("device %d, which the replace copied from, is not present", rec.id), disconnect
+	case pool.generations[j] < gen:
+		return fmt.Sprintf("device %d, which the replace copied from, is older than it", rec.id), disconnect
+	}
+	return "", ""
 }
 
 // othersCurrent reports whether every member of pool other than devid id is
@@ -871,35 +1035,60 @@ func othersCurrent(pool BtrfsOfflinePool, id, gen uint64) bool {
 	return len(present) == pool.NumDevices-1
 }
 
-// rebuildDevices are the devices of a pool, by index in its Devices, that
-// are or may be disks of an unverified rebuild: its replace target
-// (targets), the disk of its member's devid (members), and those carrying
-// that devid whose identity udev does not report (unknown); or why they
-// cannot be told, with a way out.
-type rebuildDevices struct {
+// recordDevices are the devices of a pool, by index in its Devices, that
+// are or may be disks of a record: its replace target (targets), and for
+// the rebuild's record the disk of its member's devid (members) and those
+// carrying that devid whose identity udev does not report (unknown); or why
+// they cannot be told, with a way out.
+type recordDevices struct {
 	targets, members, unknown []int
 	reason, wayOut            string
 }
 
-// rebuildDevicesOf finds the devices of pool that are or may be disks of the
-// unverified rebuild rec, by their devid (0, or rec.ID) and their identity
-// among disks. Two connected disks with one of its identities cannot be
-// told apart. A whole disk udev has no entry for, or reports without a WWN
-// or serial number (as some enclosures do), may be any disk: as a replace
-// target it is refused, since mounted with it the kernel would continue the
-// replace. record names the rebuild in the reason.
-func rebuildDevicesOf(pool BtrfsOfflinePool, rec rebuildRecord, disks []spareCandidate, record string) rebuildDevices {
-	var found rebuildDevices
-	for _, d := range []BtrfsSpareDisk{rec.Disk, rec.Untrusted} {
+// mayMean says, for each device of pool, whether it may be a disk of rec: one
+// carrying devid 0 or rec.id for the rebuild's record, one carrying devid 0
+// with rec's target UUID for a replace's.
+func (rec mountRecord) mayMean(pool BtrfsOfflinePool) []bool {
+	means := make([]bool, len(pool.Devices))
+	for i, device := range pool.Devices {
+		switch devid := pool.devids[i]; {
+		case rec.members:
+			means[i] = devid == replaceTargetDevID || devid == rec.id
+		case devid == replaceTargetDevID:
+			sb, err := readSuperblock(device)
+			means[i] = err == nil && sb.UUID == pool.UUID && sb.DevUUID == rec.target
+		}
+	}
+	return means
+}
+
+// recordDevicesOf finds the devices of pool that are or may be disks of the
+// record rec, by their devid (0, or rec.id for the rebuild's record) and
+// their identity among disks. Two connected disks with one of its identities
+// cannot be told apart. A whole disk udev has no entry for, or reports
+// without a WWN or serial number (as some enclosures do), may be any disk:
+// as a replace target it is refused, since mounted with it the kernel would
+// continue the replace. For a replace from the pool details only a device
+// carrying devid 0 with the record's target UUID may be its disk: one of
+// another replace, or a device carrying the member's devid, which it never
+// has erased, is no concern of it, and with no such device it refuses
+// nothing.
+func recordDevicesOf(pool BtrfsOfflinePool, rec mountRecord, disks []spareCandidate) recordDevices {
+	var found recordDevices
+	means := rec.mayMean(pool)
+	if !rec.members && !slices.Contains(means, true) {
+		return found
+	}
+	for _, d := range []BtrfsSpareDisk{rec.disk, rec.untrusted} {
 		if _, n := findDisk(d, disks); n > 1 {
-			found.reason = fmt.Sprintf("%d connected disks have the WWN, serial number and size of a disk of %s, so LinuxIO cannot tell which one to erase first", n, record)
+			found.reason = fmt.Sprintf("%d connected disks have the WWN, serial number and size of a disk of %s, so LinuxIO cannot tell which one to erase first", n, rec.what)
 			found.wayOut = "Disconnect the disks with that serial number that are not the pool's, then mount the pool from the Disks page (Storage → Advanced)."
 			return found
 		}
 	}
 	for i, device := range pool.Devices {
 		devid := pool.devids[i]
-		if devid != replaceTargetDevID && devid != rec.ID {
+		if !means[i] {
 			continue
 		}
 		disk, whole := diskOf(device, disks)
@@ -909,10 +1098,17 @@ func rebuildDevicesOf(pool BtrfsOfflinePool, rec rebuildRecord, disks []spareCan
 			found.targets = append(found.targets, i)
 		case known && rec.erasable(devid, disk):
 			found.members = append(found.members, i)
+		case !rec.members && (known || !whole && !unidentified(device)):
+			// The target UUID, random per replace, says it is that replace's
+			// target, on a disk the record does not name (one behind a bridge
+			// that reports another serial).
+			found.reason = fmt.Sprintf("%s carries the replace target of %s, but not that disk's WWN, serial number and size, so LinuxIO does not erase it: mounted with it, the kernel would continue that replace past what it never copied", device, rec.what)
+			found.wayOut = fmt.Sprintf("Disconnect %s: the pool then mounts without it.", device)
+			return found
 		case known, !whole && !unidentified(device):
-			// Another disk, or no whole disk: none LinuxIO rebuilds onto.
+			// Another disk, or no whole disk: none LinuxIO replaced onto.
 		case devid == replaceTargetDevID:
-			found.reason = fmt.Sprintf("udev reports no identity for %s, a replace target of the pool, so LinuxIO cannot tell whether it is the disk of %s, which it erases first: mounted with it, the kernel would continue that replace past what it never copied", device, record)
+			found.reason = fmt.Sprintf("udev reports no identity for %s, a replace target of the pool, so LinuxIO cannot tell whether it is the disk of %s, which it erases first: mounted with it, the kernel would continue that replace past what it never copied", device, rec.what)
 			found.wayOut = fmt.Sprintf("Disconnect %s: the pool then mounts without it. Or wait until udev reports the disk, if it has a WWN or serial number.", device)
 			return found
 		default:
@@ -934,76 +1130,77 @@ func unidentified(device string) bool {
 	return err != nil || props == nil
 }
 
-// eraseUnverifiedTarget erases, before LinuxIO mounts pool, the disks of an
-// automatic rebuild on record and not verified, as planUnverifiedErase
-// decides: the replace target (devid 0), or the member it became after a
-// finish nobody checked. Mounted with it, the kernel continues the replace
-// from the cursor the last commit wrote, which after a target that failed
-// is past every extent, so the replace "finishes" at once with the stale
-// copies left (seen in the test VM, docs/btrfs.md); without it the kernel
-// suspends the replace ("tgtdev is missing"), which settleUnverifiedRebuild
-// cancels. It returns the pool without those disks, and the plan, whose
-// reason, when set, is why it erased nothing and the pool is not to be
-// mounted.
+// eraseUnverifiedTarget erases, before LinuxIO mounts pool, the disks of the
+// records it acts on, as planUnverifiedErase decides: an automatic rebuild
+// on record and not verified, whose replace target (devid 0) or the member
+// it became after a finish nobody checked goes, and a replace from the pool
+// details that ended unfinished, whose returned target goes. Mounted with
+// its target, the kernel continues a replace its item says started from the
+// cursor the last commit wrote, which after a target that failed is past
+// every extent, so the replace "finishes" at once with the stale copies
+// left (seen in the test VM on 7.0, docs/btrfs.md), and refuses the mount
+// (EUCLEAN) when its item says finished (7.3.4) or canceled; without the
+// target it suspends a started replace ("tgtdev is missing"), which
+// settleUnverifiedRebuild and settleUnfinishedReplaces cancel, and mounts.
+// It returns the pool without those disks, and the plan, whose reason, when
+// set, is why it erased nothing and the pool is not to be mounted.
 func eraseUnverifiedTarget(ctx context.Context, pool BtrfsOfflinePool) (BtrfsOfflinePool, unverifiedErase, error) {
 	states, err := loadPoolStates()
 	if err != nil {
 		return pool, unverifiedErase{}, err
 	}
-	state := states[pool.UUID]
-	plan, err := planUnverifiedErase(pool, state)
+	plan, err := planUnverifiedErase(pool, states[pool.UUID])
 	if err != nil || plan.reason != "" {
 		return pool, plan, err
 	}
-	for _, i := range plan.erase {
-		if err := eraseDisk(ctx, pool, i, *state.Rebuild); err != nil {
-			return pool, unverifiedErase{}, fmt.Errorf("erase %s, the disk of an unverified rebuild: %w", pool.Devices[i], err)
+	for _, d := range plan.erase {
+		if err := eraseDisk(ctx, pool.UUID, d); err != nil {
+			return pool, unverifiedErase{}, fmt.Errorf("erase %s, a disk of %s: %w", d.device, d.rec.what, err)
 		}
-		slog.Info("erased the disk of an unverified btrfs rebuild before mounting the pool", "uuid", pool.UUID, "device", pool.Devices[i], "devid", pool.devids[i])
+		slog.Info("erased the disk of an unverified btrfs replace before mounting the pool", "uuid", pool.UUID, "device", d.device, "devid", d.devid, "record", d.rec.kind)
 	}
 	return plan.remaining, plan, nil
 }
 
-// eraseDisk zeroes the magic of every superblock copy of pool on its device
-// i, under its disk lock and through an exclusive open that reaches the
-// disk the lock holds and finds on that disk what the plan was made on: the
-// rebuild rec's disk by hardware identity, the devid and generation the scan
-// read, and nothing else using it. It then has the kernel forget the device
+// eraseDisk zeroes the magic of every superblock copy of pool uuid on d,
+// under its disk lock and through an exclusive open that reaches the disk
+// the lock holds and finds on that disk what the plan was made on: a disk of
+// d's record by hardware identity, the devid and generation the scan read,
+// and nothing else using it. It then has the kernel forget the device
 // (WipePoolSuperblocks).
-func eraseDisk(ctx context.Context, pool BtrfsOfflinePool, i int, rec rebuildRecord) error {
-	device, devid := pool.Devices[i], pool.devids[i]
-	unlock, locked, err := lockTargetDisk(ctx, device)
+func eraseDisk(ctx context.Context, uuid string, d recordDisk) error {
+	unlock, locked, err := lockTargetDisk(ctx, d.device)
 	if err != nil {
-		return fmt.Errorf("lock %s: %w", device, err)
+		return fmt.Errorf("lock %s: %w", d.device, err)
 	}
 	defer unlock()
-	f, err := openRebuildTarget(device)
+	f, err := openRebuildTarget(d.device)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	held, err := heldDisk(f, device, locked)
+	held, err := heldDisk(f, d.device, locked)
 	if err != nil {
 		return err
 	}
-	if !rec.erasable(devid, held.disk) {
-		return fmt.Errorf("%s is no longer the disk of the rebuild", device)
+	if !d.rec.erasable(d.devid, held.disk) {
+		return fmt.Errorf("%s is no longer the disk of the %s", d.device, d.rec.kind)
 	}
 	sb, err := superblockOf(f)
 	if err != nil {
-		return fmt.Errorf("read the superblock of %s: %w", device, err)
+		return fmt.Errorf("read the superblock of %s: %w", d.device, err)
 	}
-	if sb.UUID != pool.UUID || sb.DevID != devid || sb.Generation != pool.generations[i] {
-		return fmt.Errorf("%s no longer carries the superblock LinuxIO read from it", device)
+	if sb.UUID != uuid || sb.DevID != d.devid || sb.Generation != d.gen || d.rec.target != "" && sb.DevUUID != d.rec.target {
+		return fmt.Errorf("%s no longer carries the superblock LinuxIO read from it", d.device)
 	}
-	why, err := partOfSomethingElse(f, device)
+	why, err := partOfSomethingElse(f, d.device)
 	switch {
 	case err != nil:
 		return err
 	case why != "":
 		return fmt.Errorf("%w: %s", ErrUnclearDisks, why)
 	}
-	_, err = wipePoolSuperblocksOf(f, device, pool.UUID)
+	_, err = wipePoolSuperblocksOf(f, d.device, uuid)
 	return err
 }
 
@@ -1023,7 +1220,7 @@ func settleUnverifiedRebuild(ctx context.Context, uuid, mnt string) {
 	rec := *states[uuid].Rebuild
 	state, _, started, err := replaceStatusOf(mnt)
 	if err == nil && (state == replaceStateStarted || state == replaceStateSuspended) && rec.ours(started) {
-		err = cancelRecordedReplace(mnt, uuid, rec)
+		err = cancelRecordedReplace(mnt, uuid, rec.onMount())
 		if errors.Is(err, ErrNothingToRebuild) {
 			return // another replace, which stays
 		}
@@ -1034,5 +1231,57 @@ func settleUnverifiedRebuild(ctx context.Context, uuid, mnt string) {
 	}
 	if rec.Failed == "" {
 		markRestart(ctx, uuid, rec)
+	}
+}
+
+// settleUnfinishedReplaces runs right after LinuxIO mounted pool uuid at mnt,
+// after settleUnverifiedRebuild. A replace the kernel suspended or continued
+// is canceled when it is the one of a replace from the pool details that
+// ended unfinished: its start time is the one the kernel gave that record's
+// replace (replaceRecord.ReplaceStarted, stored in the replace item and
+// reported after every mount, where a later replace, LinuxIO's or one by
+// hand, gets its own), and cancelRecordedReplace finds the same source and,
+// when the kernel still names a target, the record's target UUID. A record
+// still in flight is its job's to follow, and nothing is done for it. Then
+// every marked record goes whose disk is connected and carries no replace
+// target superblock of its own, as the erase before the mount leaves it; a
+// record whose disk is not connected stays for when it is. A failure is
+// logged and the records stay for the next mount: the pool is mounted.
+func settleUnfinishedReplaces(ctx context.Context, uuid, mnt string) {
+	states, err := loadPoolStates()
+	if err != nil {
+		slog.Warn("failed to read the btrfs pool state after mounting the pool", "uuid", uuid, "error", err)
+		return
+	}
+	recs := states[uuid].Replaces
+	if !slices.ContainsFunc(recs, func(r replaceRecord) bool { return r.Ended != "" }) {
+		return
+	}
+	state, _, started, err := replaceStatusOf(mnt)
+	if err != nil {
+		slog.Warn("failed to read the replace of a btrfs pool after mounting it", "uuid", uuid, "error", err)
+		return
+	}
+	if state == replaceStateStarted || state == replaceStateSuspended {
+		i := slices.IndexFunc(recs, func(r replaceRecord) bool {
+			return r.Ended != "" && r.Target != "" && r.ReplaceStarted == started.Unix()
+		})
+		if i >= 0 {
+			if err := cancelRecordedReplace(mnt, uuid, recs[i].onMount()); err != nil && !errors.Is(err, ErrNothingToRebuild) {
+				slog.Warn("failed to cancel the replace of an unfinished btrfs replace", "uuid", uuid, "devid", recs[i].ID, "error", err)
+				return
+			}
+		}
+	}
+	clean := slices.DeleteFunc(slices.Clone(recs), func(r replaceRecord) bool { return r.Ended == "" || !r.diskClean(uuid) })
+	if len(clean) == 0 {
+		return
+	}
+	if err := updatePoolStates(ctx, func(s map[string]poolState) {
+		st := s[uuid]
+		st.Replaces = slices.DeleteFunc(st.Replaces, func(r replaceRecord) bool { return slices.Contains(clean, r) })
+		s[uuid] = st
+	}); err != nil {
+		slog.Warn("failed to record btrfs pool state", "uuid", uuid, "error", err)
 	}
 }

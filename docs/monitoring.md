@@ -279,6 +279,17 @@ engine readings whose temperature and memory read zero is taken as suspended
 and reports zeros, while an Intel GPU, which reports engines but no temperature
 or memory, keeps its last average.
 
+The NVIDIA library collector (`nvml.go`) polls every GPU every 3 seconds
+with the manager unlocked and takes the lock only to store what it read
+(`collect`, `read`), so a library call that is slow, as on a GPU waking up,
+does not hold up a caller reading the GPUs. A GPU the library reports lost
+(`NVML_ERROR_GPU_IS_LOST`: off the bus, or otherwise inaccessible) has its
+entry and its processes removed; one it cannot read for another reason, as
+while suspended, keeps its entry with no sample. Which is which is the
+library's own answer and not the PCI device's folder in sysfs, since the form
+of the bus id the collector holds was never checked on an NVIDIA host (Known
+limits), and a wrong one would remove every GPU.
+
 Docker and Podman reads use the repository's Moby client for API negotiation,
 container listing, one-shot stats, version, host info and health inspection.
 The daemon retains its per-key CPU and network baselines, memory-cache
@@ -686,6 +697,12 @@ a copy given another name is left alone.
   or the unversioned `nvmlDeviceGetPciInfo` of a library that does not export
   it (`backend/monitoring/internal/collector/gpu/nvml.go`): not checked on a
   host with an NVIDIA GPU.
+- The NVIDIA library collector reads a GPU's memory only while its
+  utilization is above 0%, so that an idle laptop GPU can stay powered off
+  (D3cold): an idle GPU shows the memory of its last busy read.
+- A GPU the NVIDIA library reported lost is read again only if its handle
+  answers again, which the library does not promise without a new start of
+  the monitoring daemon.
 - A drive that hangs smartctl inside the kernel holds the SMART refresh past
   the 15-second limit until the kernel gives up on the command: the kill takes
   effect only then, and the drives after it wait.

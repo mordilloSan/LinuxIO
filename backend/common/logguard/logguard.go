@@ -214,7 +214,7 @@ func returnedError(ret *ast.ReturnStmt, errIdx, nres int) ast.Expr {
 }
 
 // acronyms are the product names and acronyms a log message may start with.
-var acronyms = []string{"NFS", "CIFS", "SMB", "LVM", "NVML", "PAM", "TLS", "HTTP", "HTTPS", "WebSocket", "WireGuard", "LinuxIO", "Docker", "Btrfs", "SMART", "GPU", "CPU", "PCI", "D-Bus", "NTP", "SSH", "QR", "UI", "API", "PackageKit", "Compose", "Netplan", "NetworkManager", "VNC", "PTY", "JSON", "YAML", "ZFS", "IPv4", "IPv6", "DNS", "MAC", "IP", "systemd", "journald", "yamux", "SSE", "FTS5", "GitHub", "Samba", "SIGHUP"}
+var acronyms = []string{"NFS", "CIFS", "SMB", "LVM", "NVML", "PAM", "TLS", "HTTP", "HTTPS", "WebSocket", "WireGuard", "LinuxIO", "Docker", "Btrfs", "SMART", "GPU", "CPU", "PCI", "D-Bus", "NTP", "SSH", "QR", "UI", "API", "PackageKit", "Compose", "Netplan", "NetworkManager", "VNC", "PTY", "JSON", "YAML", "ZFS", "IPv4", "IPv6", "DNS", "MAC", "IP", "systemd", "journald", "yamux", "SSE", "FTS5", "GitHub", "Samba", "SIGHUP", "SELinux"}
 
 // containerNamedPaths are the folders whose log messages about one container
 // end with its name, as `"<text> container " + name`, and keep the

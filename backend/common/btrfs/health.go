@@ -92,6 +92,12 @@ func RaiseAlerts(ctx context.Context, fs BtrfsFilesystem) {
 	resolve(ctx, "offline-"+fs.UUID)
 }
 
+// rebuildFailed reports whether fs's automatic rebuild failed, after which
+// LinuxIO does not rebuild onto that disk again by itself.
+func rebuildFailed(fs BtrfsFilesystem) bool {
+	return fs.Rebuild != nil && fs.Rebuild.State == RebuildFailed
+}
+
 // healthObservation describes device errors, or a pool running without
 // some of its disks.
 func healthObservation(fs BtrfsFilesystem, name, occurrence string) alerts.Observation {
@@ -117,6 +123,10 @@ func healthObservation(fs BtrfsFilesystem, name, occurrence string) alerts.Obser
 	if missing > 0 {
 		obs.Title = fmt.Sprintf("Pool %s is running without %d of %d disks", name, missing, len(fs.Devices))
 		switch {
+		case rebuildFailed(fs):
+			// LinuxIO no longer rebuilds onto that disk by itself, and the
+			// pool may be read-only, which the rebuild's alert then says.
+			obs.Message = fmt.Sprintf("Its data is available from the other disks, but with less redundancy. The automatic rebuild of device %d failed, and LinuxIO does not rebuild onto that disk again by itself: see the rebuild's alert, and replace the device from the pool details.", fs.Rebuild.DeviceID)
 		case len(dropped) > 0 && fs.AutoRebuild:
 			obs.Message = strings.Join(dropped, ", ") + " dropped out while the pool was mounted. Its data is available from the other disks, but with less redundancy. Reconnect the disk: once two health checks in a row have seen it back, LinuxIO erases it and rebuilds the pool onto it, then resyncs the pool. Or replace the disk from the pool details."
 		case len(dropped) > 0:
@@ -342,6 +352,10 @@ func errorOccurrence(fs BtrfsFilesystem) string {
 	}
 	if fs.Degraded {
 		parts = append(parts, "missing")
+		if rebuildFailed(fs) {
+			// A new occurrence, so the alert takes the advice that follows.
+			parts = append(parts, "rebuild failed")
+		}
 	}
 	id := strings.Join(parts, ";")
 	if len(id) > maxOccurrenceLen {

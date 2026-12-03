@@ -38,7 +38,9 @@ their folders (`lstat`, `statfs` and two btrfs ioctls that need no
 privilege), asks TuneD over D-Bus whether it runs, and returns no secret: of
 the zram configuration it returns paths, device names and the size settings
 of zram-generator's other files, of the swap files their paths, sizes and
-filesystems, nothing else. A session without sudo reads the same status as
+filesystems, of the memory cgroups at risk their paths, limits and use, all
+of it world-readable in `/sys/fs/cgroup`, nothing else. A session without
+sudo reads the same status as
 root, except that a folder or a file it may not look into is not judged (see
 [Which swap LinuxIO acts on](#which-swap-linuxio-acts-on)). The dialog is
 withheld because it has nothing a session without sudo could do, not because
@@ -79,6 +81,40 @@ parameter (`deriveMode`), first match wins:
 
 So a host that runs zram beside a swap partition reads `zram`, and can
 choose any mode.
+
+### Whether the next start brings the mode back
+
+The mode is what the host does now, and zswap can be on now with nothing
+that turns it on again: switched by hand with `echo Y`, or by a file that
+was since removed. `mode_saved_for_boot` says whether the next start brings
+zswap up the way the mode has it (`modeSavedForBoot`, `zswapAtBoot`), from
+what LinuxIO can read:
+
+1. LinuxIO's own `/etc/tmpfiles.d/linuxio-zswap.conf`, when it writes
+   zswap's `enabled`: systemd-tmpfiles runs after the kernel read its command
+   line, so the file decides;
+2. otherwise `zswap.enabled` on the command line the kernel was started with
+   (`/proc/cmdline`), read as the kernel reads a bool;
+3. otherwise nothing is set, and the kernel's own default decides, which
+   LinuxIO does not read.
+
+Only `zswap` and `disk` are judged, the two modes `deriveMode` tells apart
+by zswap's switch. `zswap` is saved when one of the first two turns zswap on.
+`disk` is saved unless one of them turns it on, on a kernel that has zswap.
+`zram` always reads saved: it is `zram` whatever zswap says, and a switch to
+zswap that had to leave zram running writes zswap on for the next start,
+which must not send the admin back to zram. `none` and `mixed` always read
+saved, and so does a mode whose files could not be read. With nothing set,
+`zswap` reads as not saved, since zswap is off by default on the kernels
+LinuxIO is packaged for.
+
+While it is false the current row says so, and Apply is enabled for it:
+applying the mode the host is in runs the same steps as a switch to it, which
+write the file. Such a run is no choice of a preset (`reapplies`): it leaves
+the live swappiness as it is and writes that value into the drop-in, so the
+next start brings back the swappiness the host runs with, also where the
+drop-in held another mode's. Under TuneD the drop-in's swappiness is left
+alone, as on any switch.
 
 ### Recommendation and presets
 
@@ -135,6 +171,7 @@ or of the recommended one when the host is `none` or `mixed`.
 | `/proc/meminfo` | `MemTotal`, `MemAvailable`, `SwapTotal`, `SwapFree` |
 | `/proc/sys/vm/{swappiness,page-cluster,watermark_boost_factor,watermark_scale_factor}` | the four sysctls |
 | `/sys/module/zswap/parameters/{enabled,compressor,max_pool_percent}` | zswap; no directory means `zswap.available` is false |
+| `/etc/tmpfiles.d/linuxio-zswap.conf`, `/proc/cmdline` | `mode_saved_for_boot` (see [Whether the next start brings the mode back](#whether-the-next-start-brings-the-mode-back)) |
 | `/sys/block/zram<N>/{disksize,mm_stat}` | each zram device's size, stored data, compressed size and memory used |
 | `/etc/fstab` | the swap files it names: each line of type `swap` whose first field, with octal escapes undone, is an absolute path outside `/dev`, with the options of the first line that names it (`fstabSwaps` in `fstab.go`) |
 | `/proc/self/mountinfo` | the filesystem and disk of each swap file and of LinuxIO's swap folder (`fs_type`, `disk_hint`) |
@@ -147,6 +184,7 @@ or of the recommended one when the host is `none` or `mixed`.
 | systemd over D-Bus, only with both zram tools installed | `zram_provider` (see [The zram provider](#the-zram-provider)) |
 | the provider's configuration file, `/etc/default/zramswap` or `/etc/systemd/zram-generator.conf`, and its package's checksum of it in `/var/lib/dpkg/status` | `foreign_zram_config`, when it is not LinuxIO's (see [A zram configuration file that is not LinuxIO's](#a-zram-configuration-file-that-is-not-linuxios)) |
 | zram-generator's other configuration files, only with zram-generator installed | `zram_generator_devices` (see [Other zram-generator configuration](#other-zram-generator-configuration)) |
+| `/sys/fs/cgroup/cgroup.controllers`, and each cgroup's `memory.max`, `memory.current`, `memory.swap.current` and `memory.stat` | `limited_cgroups` (see [Memory-limited cgroups](#memory-limited-cgroups)) |
 
 From these it derives the mode, the recommendation, `zram_planned_size`,
 `zram_unavailable_reason` (`package_missing`, or empty), `can_drain` with
@@ -170,7 +208,9 @@ provider (Debug log only); a host with neither zram tool is
 `zram_available: false` with an empty `zram_provider`; the provider's
 configuration file that cannot be read counts as not LinuxIO's, and a
 zram-generator file or folder that cannot be read is left out (Debug log
-only).
+only); a cgroup whose files are missing, cannot be read or do not parse is
+left out of `limited_cgroups`, and a host without a cgroup v2 tree with the
+memory controller lists none.
 
 ## Swap files
 
@@ -735,7 +775,10 @@ To `zswap` or `disk`:
    nothing can take zram away later, and a start would run the provider's
    start against a device that is set up and swapping, so zram stays. Either
    way the step then fails and the run rolls back.
-3. `apply_sysctls`: write the preset to the drop-in and live.
+3. `apply_sysctls`: write the preset to the drop-in and live. A run that
+   applies the mode the host is already in writes the live swappiness into
+   the drop-in in place of the preset's, and leaves the live one
+   (see [Whether the next start brings the mode back](#whether-the-next-start-brings-the-mode-back)).
 4. `enable_zswap` (zswap) or `disable_zswap` (disk).
 
 A swap partition, an LVM volume and a swap file that fails the strict check
@@ -795,7 +838,45 @@ request:
 The check errs on the safe side: pages zswap holds for a swap file count as
 used on it, as `/proc/swaps` counts them, and free space in zram is not
 counted as room. It is host-wide, so the memory limit of a cgroup whose pages
-are on the file is not part of it (see [the backlog](./TODO/backlog.md)).
+are on the file is not part of it: the dialog warns of those cgroups
+instead (see [Memory-limited cgroups](#memory-limited-cgroups)).
+
+#### Memory-limited cgroups
+
+The kernel charges each page `swapoff` reads back to the cgroup that owns
+it. A cgroup with a memory limit (a container, or a unit with `MemoryMax=`)
+whose pages are in swap can then reach its limit while the host has free
+memory, and the cgroup's OOM killer closes its processes; in the test VM a
+unit with `MemoryMax=256M` and about 800 MB in swap was killed the moment
+`swapoff` started, and `swapoff` failed with `Cannot allocate memory` and
+left the file swapping. Stopping zram reads its pages back the same way.
+
+The status lists these cgroups in `limited_cgroups` (`cgroup_risk.go`). It
+walks the cgroup v2 tree under `/sys/fs/cgroup`, when its
+`cgroup.controllers` names `memory`, at most 16 levels deep and 4096 cgroups
+in all, and judges each cgroup on its own files, as the kernel documents
+them in `Documentation/admin-guide/cgroup-v2.rst`, "Memory Interface Files".
+A cgroup is at risk when its `memory.max` is a number, its
+`memory.swap.current` is above 0, and its `memory.current`, less the page
+cache the kernel can drop (`file` less `shmem` in `memory.stat`, never below
+0), plus `memory.swap.current` is above `memory.max`. The counters include
+the cgroup's descendants, so a limit on a slice is judged on the slice, and
+its children, whose `memory.max` reads `max`, are not listed. The swap cache
+counts in both `memory.current` and `memory.swap.current`, so the sum errs
+towards a warning. Each entry has the cgroup's path below `/sys/fs/cgroup`,
+its `unit` when the last component is a service, scope or slice, its
+`container_id` for Docker with the systemd driver (`docker-<id>.scope`) or
+the cgroupfs driver (`docker/<id>`) and Podman (`libpod-<id>.scope`), the
+limit, the memory counted and the swap. The list is sorted by swap, the
+most first, holds at most ten, and `more` counts the rest.
+
+It is a **warning**, and blocks nothing: no room check, order of steps or
+removal changes for it. The kernel does not say which swap device a cgroup's
+pages are on, so a cgroup whose pages are all on a device that stays (zram
+during a drain, a partition) is named too, and while one device is turned
+off the kernel can still push a cgroup's pages out to another. The dialog
+shows the list in each step that takes swap away (see
+[The dialog](#the-dialog)).
 
 `remove_swap_file` also needs a zram device swapping in that same fresh read.
 Zram was started earlier in the run, but if it has gone since, removing the
@@ -946,7 +1027,8 @@ it in `/proc/swaps`. A file that has left `/proc/swaps` by its turn is
 skipped. A failure at a later file says that the ones drained before it stay
 drained. The success log line names the files drained (`devices`), and a drain
 that drained none logs no success line. The dialog reports the file in
-progress.
+progress, and asks first while a memory-limited cgroup is at risk (see
+[Memory-limited cgroups](#memory-limited-cgroups)).
 
 The route refuses a drain with `ErrConflict`, and the status predicts it with
 `can_drain` and `drain_blocked_reason`, one of these, checked in this order:
@@ -1010,7 +1092,7 @@ that file's content and mode, header or not. Every write is atomic
 
 | Path | Written by | Content |
 |---|---|---|
-| `/etc/sysctl.d/90-linuxio-memory.conf` | every mode, and `set_swappiness` | `vm.<name> = <value>` lines. Keys the admin added stay. Leaving zram drops `vm.page-cluster`, `vm.watermark_boost_factor` and `vm.watermark_scale_factor`. Under TuneD `vm.swappiness` is neither written nor dropped. |
+| `/etc/sysctl.d/90-linuxio-memory.conf` | every mode, and `set_swappiness` | `vm.<name> = <value>` lines. Keys the admin added stay. Leaving zram drops `vm.page-cluster`, `vm.watermark_boost_factor` and `vm.watermark_scale_factor`. Under TuneD `vm.swappiness` is neither written nor dropped. A run that applies the mode the host is already in writes the live `vm.swappiness`, not the preset's. |
 | `/etc/tmpfiles.d/linuxio-zswap.conf` | every mode, on a kernel with zswap | For `zswap`, `w` lines setting zswap's `compressor` and `enabled` (`Y`) at boot. For `zram` and `disk`, one `w` line setting `enabled` to `N`, so a kernel that starts with zswap on does not return to it. |
 | `/etc/default/zramswap` | `zram`, with zram-tools | zram-tools' configuration: `ALGO=zstd`, `SIZE=<MiB>`, `PRIORITY=100`. It is a package conffile, so the next package upgrade asks about the change. |
 | `/etc/systemd/zram-generator.conf` | `zram`, and leaving zram, with zram-generator | For `zram`: one `[zram0]` section with `zram-size = <MiB>`, `compression-algorithm = zstd` and `swap-priority = 100`. Leaving zram: comments only, so the generator makes no device. Either way it replaces what was there, and takes the place of the file a package puts in `/usr/lib/systemd`. |
@@ -1278,8 +1360,13 @@ hold is a condition and not a mask, and what the test VM showed.
   Swap files to choose this") or LinuxIO cannot create its swap file (the
   reason); with zram-generator as the provider they also say why the plan
   refuses them while another of its files defines a swap device, naming the
-  first, and how to turn it off, as the refusal does. Apply is enabled for a
-  different row, or for the current one while the host is `mixed`.
+  first, and how to turn it off, as the refusal does. The current row says
+  "On now, but not set for the next start. Apply to keep it after a restart."
+  while `mode_saved_for_boot` is false, without its second sentence when the
+  row cannot be chosen; the banner stays with its own conditions, so the
+  action it offers is not hidden. Apply is enabled for a different row, or
+  for the current one while the host is `mixed` or its mode is not saved for
+  boot.
 - **Swap files**, under the rows (`swapFileViews`, `otherSwapViews`,
   `createView`): one row per swap file with its path and its size and use
   ("1 GiB, 200 MiB used"), or the state it is in ("Missing", "Not a swap
@@ -1310,7 +1397,11 @@ hold is a condition and not a mask, and what the test VM showed.
     with the size field; it sends `swap_file_size`. Either way, a provider's
     configuration file that is not LinuxIO's and would be replaced (to zram
     with either tool, to disk or zswap with zram-generator), with where its
-    copy is kept; it sends `confirm_replace`. Any other change of mode
+    copy is kept; it sends `confirm_replace`. A change that stops zram (to
+    disk or zswap while a provider runs it, or to zram while it swaps at
+    another size than planned, which restarts it) asks too while a cgroup is
+    at risk: "Compressed memory is turned off, which brings its data back to
+    memory." (or "is restarted at its new size"). Any other change of mode
     applies at once. The step shows what it showed when Apply was pressed,
     while a refresh or the change itself moves the host.
   - **Create**: the line about the file, `/etc/fstab` and turning it on,
@@ -1327,6 +1418,25 @@ hold is a condition and not a mask, and what the test VM showed.
   - **Move**: that LinuxIO creates its swap file at the old one's size in a
     subvolume of its own, then turns the old one off, takes it out of
     `/etc/fstab` and deletes it.
+  - **Bring back to memory**, only while a cgroup is at risk (otherwise the
+    drain starts at once): "Each swap file that holds data is turned off
+    and on again, which brings its data back to memory." The step shows
+    what it showed when the button was pressed, and Back returns to the
+    banner's button.
+
+  Each step that takes swap away (a change of mode that turns a swap file
+  off or stops zram, Resize, Remove and Move of an active file, Bring back
+  to memory) shows, while `limited_cgroups` lists any, a warning
+  (`cgroupWarning`): "These have a memory limit and data in swap. Bringing
+  that data back can make Linux close them, even though the server has free
+  memory:", then one line
+  each with its name, limit and swap ("backup.service: limit 256 MB,
+  800 MB in swap"), and "And N more" for the rest. A container is named by
+  matching `container_id` against Docker's container list
+  (`docker.list_containers`, asked for only while the status lists a
+  container and the `docker` capability is there), and as "container" and
+  the first 12 digits of its id when Docker does not know it; a unit by its
+  name; anything else by its cgroup path.
 
   The size field takes whole MiB, says "From 256 to N MiB. N MiB is the
   largest size the disk allows.", and says what is wrong with anything else.
@@ -1496,10 +1606,20 @@ a row with Resize and Remove.
   `backend/common/btrfs`, `swapfile_test.go` pins `SwapfileLayout` and
   `CreateSubvolumeAt` against the fake kernel. Run with
   `make test-go-quiet GO_TEST_PKGS=./bridge/handlers/memory`.
+  `cgroup_risk_test.go` covers the cgroup walk on a fixture tree: a cgroup
+  at risk, one left out for each reason (no limit, nothing in swap, fits
+  once its cache is dropped, `shmem` not counted as cache), a slice's limit
+  listed once and not its children, a file that is missing, unreadable or
+  does not parse, no cgroup v2 tree and no memory controller, the depth
+  bound, the cap of ten with the count of the rest, and the unit and
+  container id forms.
 - Frontend: `memoryStatusView.test.ts` and `MemoryOverflowDialog.test.tsx`
   (the real generated client with the calls mocked) cover the rows and their
   reasons, the swap file rows and their notes, the size field's limits, the
-  confirm and file steps, the btrfs line and the jobs; `Memory.test.tsx`
+  confirm and file steps, the btrfs line and the jobs, and the cgroup
+  warning: in each step that takes swap away and in no other, the drain and
+  a switch away from zram that ask first only while a cgroup is at risk, and
+  a container named from Docker's list or by its id; `Memory.test.tsx`
   covers the pencil on the dashboard card and the dialog's URL, all under
   jsdom. `src/test/browser/memory-overflow.spec.ts` runs in Chromium against
   the Memory card in the browser fixture (`fixture/routes/MemoryOverflowPage.tsx`,
@@ -1512,7 +1632,7 @@ a row with Resize and Remove.
 - The root tests change `/etc`, swap and zram on the machine they run on, and
   put it back only through their own cleanup, so they are for the disposable
   test VM only. `make vm-test-memory-integration` runs them
-  ([Test VM](./development.md#test-vm) has what the suite sets up and in
+  ([Test VM](./development/development.md#test-vm) has what the suite sets up and in
   which order; `suite_memory` in `packaging/vm/linuxio-vm.sh`). They drive
   the routes' own functions (`CreateSwapFile`, `ResizeSwapFile`,
   `RemoveSwapFile`, `MoveSwapFile`, `SetSwapMode`, `DrainSwap`,
@@ -1557,8 +1677,10 @@ a row with Resize and Remove.
     the switch made first still on; with zram-generator a drop-in device
     is listed and refuses a switch to disk, and the generator's units after
     a reload match the devices the status lists; last the zswap round trip
-    with its tmpfiles entry, and a compressor the kernel does not have
-    refused with `ENOENT` or `EINVAL`. The test starts and stops zram
+    with its tmpfiles entry, a compressor the kernel does not have
+    refused with `ENOENT` or `EINVAL`, and zswap turned on by hand, which
+    reads as not saved for boot until zswap is applied again, with the
+    swappiness set before it kept. The test starts and stops zram
     faster than systemd's start limit allows (five starts in ten seconds,
     and zramswap's stop fails whenever it cannot unload the module), so it
     clears the units' failed state before each switch.
@@ -1624,6 +1746,16 @@ a row with Resize and Remove.
     from the disk under the file capped at 2 MiB a second (`io.max` takes
     the whole disk, not the partition), where the drain must take more than
     90 seconds.
+  - `TestMemoryLimitedCgroupIntegration` (`cgroup_risk_integration_test.go`)
+    parks 256 MiB on `/swap.img` the same way, from the same cgroup, then
+    sets its `memory.max` to what it holds in memory plus half its swap:
+    above its use, so the write reclaims nothing and wakes no OOM killer,
+    and below its use plus its swap. `GetSwapStatus` must list
+    `/linuxio-drain-test` with the limit `memory.max` reads, the swap and
+    the memory counted within 4 MiB of what the kernel reads just after,
+    and no unit or container; with `memory.max` back at `max` it must not
+    list it. Nothing is turned off under the limit, which would have the
+    cgroup's OOM killer close the holders and the test.
   - `TestMemoryDefaultZramIntegration` (`boot_integration_test.go`) starts
     from the zram a distribution turns on with zram-generator, the vendor
     file `/usr/lib/systemd/zram-generator.conf` alone with `zram0` swapping
@@ -1681,7 +1813,9 @@ a row with Resize and Remove.
 - `frontend/src/test/vm/swap-files.spec.ts` drives the real dialog against
   the real bridge in the Ubuntu test VM: it creates LinuxIO's swap file at
   256 MiB, resizes it to 320 MiB, checks that the size field refuses sizes
-  outside its limits without sending a request, removes the file, and then,
+  outside its limits without sending a request, has the Remove step name a
+  transient unit with `MemoryMax=32M` holding 64 MiB of random data (the
+  rest in swap on the file) and goes back, removes the file, and then,
   with zram-tools installed, makes it again and switches to compressed
   memory, reading `/proc/swaps`, `/etc/fstab` and the file as root after each
   step. Run it with
@@ -1696,6 +1830,22 @@ Each is by design or unlikely to be met, or is an open item in
 
 - A swap partition or LVM volume is never turned off: it is not drained, not
   resized or removed, and stays beside zram.
+- A host without a cgroup v2 tree with the memory controller (cgroup v1 or
+  hybrid) gets no warning of memory-limited cgroups.
+- The kernel does not say which swap device a cgroup's pages are on, so the
+  warning names a cgroup whose swap is all on a device the change leaves
+  alone.
+- The cgroup walk stops at 16 levels below `/sys/fs/cgroup` and at 4096
+  cgroups; a cgroup past either is not judged. The walk goes in name order,
+  so the cgroups a user makes in their own delegated subtree, under
+  `/user.slice`, can use the bound up only for the cgroups after them; a
+  service with a delegated subtree that sorts before the containers' cgroups
+  can use it up for them, and the warning is then missing with no sign of it
+  but a debug line.
+- A local user can make cgroups in their own delegated subtree with a memory
+  limit and data in swap, under any name, a container's scope name included:
+  the warning lists them as it finds them, and ten of them with the most swap
+  leave the others in "And N more". It is a warning and blocks nothing.
 - A swap file that fstab does not name, whose path has a link or a folder
   others can change, or that is on the hibernation device, is listed and not
   changed.
@@ -1734,6 +1884,18 @@ Each is by design or unlikely to be met, or is an open item in
   reads as blocking snapshots, and gets compressed memory recommended.
 - A swap subvolume whose SELinux label could not be copied stays
   `unlabeled_t`, and swaps all the same.
+- Whether the next start brings the mode back is read for zswap's switch
+  only, from LinuxIO's file and the kernel command line. On a kernel built
+  with zswap on and neither of them set, `zswap` reads as not saved though
+  it comes back, and `disk` after an `echo N` by hand reads as saved though
+  zswap returns; a file of the admin's own that sets zswap is not read
+  either; and zram started by hand, with nothing set to start it, reads as
+  saved.
+- A current row that is not saved for boot and cannot be chosen (zswap or
+  disk while another zram-generator file defines a device) says so and
+  offers no Apply; the row's reason says what to change first.
+- Applying `zswap` again asks for `zstd` like any switch to it, so a
+  compressor chosen by hand is replaced.
 - "Create a swap file" is offered while compressed memory only is the mode,
   and the host then reads `mixed` until a mode is applied.
 - A Create cut short by a crash or a power loss before `mkswap` wrote the
@@ -1807,5 +1969,12 @@ Each is by design or unlikely to be met, or is an open item in
 - On a kernel where zswap failed to start, the tmpfiles line that turns zswap
   off may fail at each boot and leave a line in the journal. Not checked on a
   host.
+- On btrfs, a snapshot (snapper, Timeshift) taken while a drain or resize has
+  a swap file off shares its blocks, and `swapon` refuses it, now and at boot,
+  until the snapshot is deleted, and while a balance or device operation runs
+  (`EBUSY`). Only a file outside its own subvolume is exposed, not LinuxIO's.
+- `undoZramEnable` reads `/proc/swaps` and then stops the service, so a zram
+  device that appears between the two is stopped without a room check. The
+  window is a few milliseconds and the device would hold almost nothing.
 - The overflow alert is not built
   ([Watched conditions](./TODO/watched-conditions.md)).

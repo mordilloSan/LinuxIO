@@ -630,6 +630,7 @@ const ExtraOriginsField = ({
                   ),
               )
             }
+            size="small"
           />
         }
         key={pattern}
@@ -841,7 +842,6 @@ const UpdateSettings = ({
                   download_only: event.target.checked,
                 }))
               }
-              size="small"
             />
           </div>
         </div>
@@ -863,7 +863,6 @@ const UpdateSettings = ({
             onChange={(event) => setExcludeInputOverride(event.target.value)}
             placeholder="e.g. linux-headers-*, docker-ce"
             shrinkLabel
-            size="small"
             value={currentExcludeInput}
           />
           <AppTypography

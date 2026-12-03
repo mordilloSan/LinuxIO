@@ -502,7 +502,7 @@ const DockerTopologyPage = ({
             </AppTypography>
           )}
           {selectionMissing && (
-            <AppButton onClick={() => onSelectionChange({})}>
+            <AppButton onClick={() => onSelectionChange({})} size="small">
               Clear selection
             </AppButton>
           )}

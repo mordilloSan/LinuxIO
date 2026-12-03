@@ -99,6 +99,12 @@ func setupSMBSettings(t *testing.T, global string) (*fakePool, *discovery) {
 		enable:  say("enable"), start: say("start"), stop: say("stop"), disable: say("disable"),
 	}
 	smbcontrolReload = func(context.Context) ([]byte, error) { d.reloads++; return nil, nil }
+	// setupFolders puts the real one back.
+	restartSamba = func(context.Context) error {
+		pool.restarts++
+		d.calls = append(d.calls, "restart smbd")
+		return nil
+	}
 	return pool, d
 }
 
@@ -162,7 +168,8 @@ func TestSetSMBSettings(t *testing.T) {
 	}
 
 	// Hidden from Macs: smbd announces itself when it starts, so it is
-	// restarted; hidden from Windows: the service is stopped.
+	// restarted; hidden from Windows: the service is stopped, before smbd
+	// restarts, since on Fedora that restart would start it again.
 	d.calls, d.reloads = nil, 0
 	want.MacDiscovery, want.WindowsDiscovery = false, false
 	if _, err = SetSMBSettings(ctx, want); err != nil {
@@ -171,7 +178,7 @@ func TestSetSMBSettings(t *testing.T) {
 	if pool.restarts != 1 {
 		t.Errorf("restarts = %d, want 1", pool.restarts)
 	}
-	if wantCalls := []string{"stop wsdd-server.service", "disable wsdd-server.service"}; !slices.Equal(d.calls, wantCalls) {
+	if wantCalls := []string{"stop wsdd-server.service", "disable wsdd-server.service", "restart smbd"}; !slices.Equal(d.calls, wantCalls) {
 		t.Errorf("discovery calls = %v, want %v", d.calls, wantCalls)
 	}
 	if conf := readFile(t, smbConfFile); !strings.Contains(conf, "multicast dns register = no") {
@@ -203,6 +210,26 @@ func TestSetSMBSettings(t *testing.T) {
 	}
 	if wantCalls := []string{"enable wsdd-server.service"}; !slices.Equal(d.calls, wantCalls) {
 		t.Errorf("on while running and not enabled: calls = %v, want %v", d.calls, wantCalls)
+	}
+}
+
+// A WS-Discovery service that does not stop still lets smbd restart for
+// Macs: smb.conf already says what they are told, and a second save would
+// not restart it.
+func TestSetSMBSettingsRestartsForMacsWhenDiscoveryFails(t *testing.T) {
+	pool, d := setupSMBSettings(t, "[global]\n   workgroup = W\n")
+	d.active, d.enabled = true, true
+	windowsDiscovery.stop = func(context.Context, string) error { return errors.New("the unit is failed") }
+	_, err := SetSMBSettings(context.Background(), apischema.SMBSettings{MinProtocol: "SMB2", Encryption: "default"})
+	if err == nil || !strings.Contains(err.Error(), "the unit is failed") {
+		t.Errorf("SetSMBSettings() = %v, want the stop's failure", err)
+	}
+	if pool.restarts != 1 {
+		t.Errorf("restarts = %d, want 1", pool.restarts)
+	}
+	// A stop that failed still leaves the unit disabled for the next boot.
+	if !slices.Contains(d.calls, "disable wsdd-server.service") {
+		t.Errorf("discovery calls = %v, want the unit disabled", d.calls)
 	}
 }
 

@@ -197,7 +197,6 @@ const VolumeCard = ({
     <AppChip
       color="primary"
       label={fsTypeLabel(volume.fstype)}
-      size="small"
       variant="soft"
     />
     <AppTypography color="text.secondary" variant="caption">
@@ -230,12 +229,7 @@ const PoolCard = ({
       {pool.name}
     </AppTypography>
     {pool.profile && (
-      <AppChip
-        color="primary"
-        label={pool.profile}
-        size="small"
-        variant="soft"
-      />
+      <AppChip color="primary" label={pool.profile} variant="soft" />
     )}
     <AppTypography color="text.secondary" variant="caption">
       {pool.space
@@ -272,7 +266,6 @@ const OfflinePoolCard = ({
     <AppChip
       color={missing > 0 ? "error" : "warning"}
       label={missing > 0 ? "Degraded" : "Not mounted"}
-      size="small"
       variant="soft"
     />
     <AppTypography color="text.secondary" variant="caption">
@@ -322,14 +315,9 @@ const DeviceCard = ({
         {label}
       </AppTypography>
       <span style={{ display: "flex", gap: 4 }}>
-        <AppChip
-          color="primary"
-          label={deviceTypeLabel(type)}
-          size="small"
-          variant="soft"
-        />
+        <AppChip color="primary" label={deviceTypeLabel(type)} variant="soft" />
         {array && array.degraded > 0 && (
-          <AppChip color="error" label="Degraded" size="small" variant="soft" />
+          <AppChip color="error" label="Degraded" variant="soft" />
         )}
       </span>
       <AppTypography color="text.secondary" variant="caption">
@@ -385,16 +373,10 @@ const BootCard = ({ node }: { node: Extract<GraphNode, { kind: "boot" }> }) => {
           <AppChip
             color="primary"
             label={`${entries} boot ${entries === 1 ? "entry" : "entries"}`}
-            size="small"
             variant="soft"
           />
         )}
-        <AppChip
-          color={status.color}
-          label={status.label}
-          size="small"
-          variant="soft"
-        />
+        <AppChip color={status.color} label={status.label} variant="soft" />
       </span>
       <AppTypography color="text.secondary" variant="caption">
         {copies.length} copies ·{" "}
@@ -441,7 +423,7 @@ const MissingCard = ({ count }: { count: number }) => (
         {count} missing disk{count > 1 ? "s" : ""}
       </AppTypography>
     </span>
-    <AppChip color="error" label="Missing" size="small" variant="soft" />
+    <AppChip color="error" label="Missing" variant="soft" />
   </div>
 );
 

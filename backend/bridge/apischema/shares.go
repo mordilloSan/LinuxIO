@@ -148,3 +148,17 @@ type SMBSettings struct {
 	// Windows' Network.
 	WindowsDiscovery bool `json:"windowsDiscovery"`
 }
+
+// SELinuxStatus says, for each service LinuxIO configures that SELinux
+// confines, that SELinux keeps it out of folders not labelled for it:
+// SELinux is enforcing and the service's boolean is off.
+type SELinuxStatus struct {
+	SambaBlocked bool `json:"sambaBlocked"`
+	RsyncBlocked bool `json:"rsyncBlocked"`
+}
+
+// SELinuxAllowRequest names the service whose SELinux boolean is turned on:
+// "samba" or "rsync". The server picks the boolean.
+type SELinuxAllowRequest struct {
+	Service string `json:"service"`
+}

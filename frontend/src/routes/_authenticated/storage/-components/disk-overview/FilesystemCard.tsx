@@ -189,6 +189,7 @@ const FilesystemCardDetails = ({
         >
           <AppButton
             onClick={() => onBrowse(filesystem.mountpoint)}
+            size="small"
             variant="outlined"
           >
             Browse
@@ -196,6 +197,7 @@ const FilesystemCardDetails = ({
           {backingDrive && (
             <AppButton
               onClick={() => onInspectDrive(backingDrive.name)}
+              size="small"
               variant="outlined"
             >
               Inspect Drive
@@ -215,6 +217,7 @@ const FilesystemCardDetails = ({
               color="error"
               disabled={isUnmounting}
               onClick={() => onUnmount(filesystem.mountpoint)}
+              size="small"
               variant="outlined"
             >
               {isUnmounting ? "Unmounting..." : "Unmount"}

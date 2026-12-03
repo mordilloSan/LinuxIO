@@ -93,6 +93,7 @@ export interface AssistantConnection {
   canLogout: boolean;
   canSteer: boolean;
   canDeleteSession: boolean;
+  canRenameSession: boolean;
   canFork: boolean;
   canClose: boolean;
   canResume: boolean;
@@ -112,6 +113,8 @@ export interface AssistantConnection {
   ): Promise<acp.SessionConfigOption[]>;
   setMode(sessionId: string, modeId: string): Promise<void>;
   deleteSession(sessionId: string): Promise<void>;
+  /** Names a chat; resolves with the title the agent stored. */
+  renameSession(sessionId: string, title: string): Promise<string>;
   /**
    * Forks a session into a new one that starts with its history. Some agents
    * (Claude) return the fork unregistered, so it is resumed before use.
@@ -153,11 +156,10 @@ const newestFirst = (a: acp.SessionInfo, b: acp.SessionInfo) =>
 const defaultOpen: AssistantOpen = (agent, { panes }) =>
   openChannel("assistant.open", panes ? { agent, panes } : { agent });
 
-// Claude Code reads `.claude/` in the folder a chat works in as that folder's
-// project settings. A chat works in the user's home, where that folder is the
-// profile of the user's own Claude Code and not a project's, so a chat loads
-// the user-level settings alone: those of the Assistant's profile
-// (docs/AI-assistant.md, "Profile").
+// Claude Code reads the `CLAUDE.md` of every folder above the one a chat works
+// in as project memory. A chat works in the profile folder, inside the user's
+// home, so it loads the user-level settings alone: those of the Assistant's
+// profile (docs/AI-assistant.md, "Profile").
 const SESSION_META: Partial<
   Record<AssistantAgentId, NonNullable<acp.NewSessionRequest["_meta"]>>
 > = {
@@ -205,7 +207,9 @@ export async function connectAssistant(
       // of its own (the store keeps them); the others ignore it.
       clientCapabilities: {
         auth: { terminal: true },
-        session: { configOptions: { boolean: {} } },
+        // promptSuggestions: the agent may predict the next prompt after a
+        // turn; Claude Code's adapter then asks its model for one each turn.
+        session: { configOptions: { boolean: {} }, promptSuggestions: {} },
         subagents: {},
       },
     });
@@ -233,9 +237,9 @@ export async function connectAssistant(
   const canResume = Boolean(caps.sessionCapabilities?.resume);
   // Sent with every request that starts or reopens a session: an agent
   // rebuilds its instructions each time, so a reopened chat would lose them.
-  // An agent that runs in its LinuxIO profile (Gemini CLI, Codex) works
-  // there, away from the user's own settings in the home, and gets the home
-  // as a further folder of the session.
+  // An agent that runs in its LinuxIO profile works there, away from the
+  // user's own settings in the home, and gets the home as a further folder
+  // of the session.
   const sessionSetup: Pick<
     acp.NewSessionRequest,
     "cwd" | "additionalDirectories" | "mcpServers" | "systemPrompt" | "_meta"
@@ -260,6 +264,7 @@ export async function connectAssistant(
     canLogout: Boolean(caps.auth?.logout),
     canSteer: steering?.supported === true,
     canDeleteSession: Boolean(caps.sessionCapabilities?.delete),
+    canRenameSession: Boolean(caps.sessionCapabilities?.title),
     canFork: Boolean(caps.sessionCapabilities?.fork),
     canClose,
     canResume,
@@ -329,6 +334,13 @@ export async function connectAssistant(
       await connection.agent.request(acp.methods.agent.session.delete, {
         sessionId,
       });
+    },
+    async renameSession(sessionId, title) {
+      const result = await connection.agent.request(
+        acp.methods.agent.session.setTitle,
+        { sessionId, title },
+      );
+      return result.title;
     },
     async forkSession(sessionId) {
       const result = await connection.agent.request(

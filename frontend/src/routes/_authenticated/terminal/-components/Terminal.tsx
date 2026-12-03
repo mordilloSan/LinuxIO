@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   openTerminalLoginStream,
@@ -9,11 +9,15 @@ import {
 import { type AssistantAgentId, isAssistantAgentId } from "@/api/acp/agents";
 import TerminalContextMenu from "@/components/terminal/TerminalContextMenu";
 import AppActionIconButton from "@/components/ui/AppActionIconButton";
+import AppHeaderSearch from "@/components/ui/AppHeaderSearch";
 import AppTypography from "@/components/ui/AppTypography";
 import { useConfigValue } from "@/hooks/useConfig";
 import { useLiveStream } from "@/hooks/useLiveStream";
 import { useTerminalContextMenu } from "@/hooks/useTerminalContextMenu";
-import { useXtermStreamTerminal } from "@/hooks/useXtermStreamTerminal";
+import {
+  type KeptTerminal,
+  useXtermStreamTerminal,
+} from "@/hooks/useXtermStreamTerminal";
 import { useAppTheme } from "@/theme";
 import { alpha } from "@/theme/colorUtils";
 import { cardBorderRadius, shadowSm } from "@/theme/constants";
@@ -57,10 +61,10 @@ function terminalLoginFromState(value: unknown): TerminalLogin | null {
 const MIN_FONT = 10;
 const MAX_FONT = 28;
 
-// Whether the shell had bracketed paste on when the page was last left. A
-// reattached shell sits at its prompt and prints nothing, so the new xterm
-// cannot learn it from the output.
-let shellTakesPastes = false;
+// The shell's terminal while the page is away: the shell goes on writing to
+// it, so a return finds the screen, the scrollback and the modes (bracketed
+// paste, a full-screen program) as they are, not a replay of the last output.
+const keptShell: { current: KeptTerminal | null } = { current: null };
 
 // How long a shell gets to show its prompt before a command is typed anyway.
 const PROMPT_WAIT_MS = 1500;
@@ -79,8 +83,37 @@ function hadTimeForPrompt(stream: object) {
   return Date.now() - startedAt >= PROMPT_WAIT_MS;
 }
 
-function startShell(cols: number, rows: number) {
-  const stream = openTerminalStream(cols, rows);
+// The name of this browser tab's shell. The bridge keeps a named shell when
+// its stream goes away, so after a reload, or a connection that dropped, the
+// tab asks for the same name and gets its shell back. Session storage is what
+// a reload keeps and another tab does not share.
+const SHELL_ID_KEY = "linuxio-terminal-shell";
+// Where the browser gives the page no session storage: until a reload.
+let unstoredShellId: string | null = null;
+
+const newShellId = () =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+function shellId(renew: boolean) {
+  try {
+    const stored = renew ? null : sessionStorage.getItem(SHELL_ID_KEY);
+    if (stored) return stored;
+    const id = newShellId();
+    sessionStorage.setItem(SHELL_ID_KEY, id);
+    return id;
+  } catch {
+    if (renew || unstoredShellId === null) unstoredShellId = newShellId();
+    return unstoredShellId;
+  }
+}
+
+/**
+ * This tab's shell: the one the bridge still has under the tab's name, or a
+ * new one. `renew` asks for a shell under a new name, after the old one was
+ * ended on purpose and may not be gone yet.
+ */
+function startShell(cols: number, rows: number, renew = false) {
+  const stream = openTerminalStream(cols, rows, shellId(renew));
   if (stream) shellStartedAt.set(stream, Date.now());
   return stream;
 }
@@ -180,10 +213,17 @@ const TerminalXTerm = () => {
     ? null
     : typedCommandFromState(locationState.terminalCommand);
   const pendingCommand = useRef<string | null>(null);
+  // What the shell's stream is opened with, kept for Reset: the shell it
+  // starts is typed into and announced like the first one.
+  const shellHandlers = useRef<{
+    onClose: () => void;
+    onData: (data: Uint8Array) => void;
+    onProgress: (mark: unknown) => void;
+  } | null>(null);
   // The shell PTY persists server-side across page visits: never close it on
-  // unmount, only detach the handlers (reattach happens via getStream). A login
+  // unmount, only forget it (a return finds it again via getStream). A login
   // PTY is separate and ends when the user leaves the page.
-  const { streamRef, openStream, closeStream, detachStream } = useLiveStream({
+  const { streamRef, openStream, closeStream, forgetStream } = useLiveStream({
     closeOnUnmount: Boolean(login),
   });
   const [fontSize, setConfigFontSize] = useConfigValue("terminalFontSize");
@@ -214,26 +254,32 @@ const TerminalXTerm = () => {
     [fontSize, terminalTheme],
   );
 
+  const [search, setSearch] = useState("");
+  const [noMatch, setNoMatch] = useState(false);
+  const searchBox = useRef<HTMLDivElement>(null);
+
   const {
     containerRef: termRef,
+    find,
     terminalRef: xterm,
     writeData,
   } = useXtermStreamTerminal({
     background: theme.palette.background.default,
     enabled: fontsReady,
     foreground: theme.palette.text.primary,
+    // A login runs in a terminal of its own, beside the kept shell's.
+    keep: login ? undefined : keptShell,
+    onFindShortcut: () => searchBox.current?.querySelector("input")?.focus(),
     onReady: (terminal) => {
       if (!isOpen) return;
 
       const existing = login ? null : getStream("terminal.open");
-      // What a reattached shell was last seen to do, until it says otherwise:
-      // from then on the terminal's own reading of the output is the truth.
-      let pasteKnown = existing !== null && shellTakesPastes;
+      // The kept terminal read the shell's paste mode while the page was away.
+      if (existing && terminal.modes.bracketedPasteMode)
+        shellsWithPasteMode.add(existing);
       const pasteModeSet = (params: (number | number[])[]) => {
-        if (params.includes(2004)) {
-          pasteKnown = false;
-          if (streamRef.current) shellsWithPasteMode.add(streamRef.current);
-        }
+        if (params.includes(2004) && streamRef.current)
+          shellsWithPasteMode.add(streamRef.current);
         return false;
       };
       const pasteModeHooks = [
@@ -246,6 +292,8 @@ const TerminalXTerm = () => {
           pasteModeSet,
         ),
       ];
+      // Between the bridge's two replay marks (see onProgress below).
+      let replaying = false;
       // A command from another tab arrives with nobody looking at this one.
       // Typed into a program in the foreground it would be that program's
       // keystrokes, so where the shell shows when it is at its prompt, the
@@ -264,8 +312,10 @@ const TerminalXTerm = () => {
       // `settled` is for the shell that never does.
       const typePending = (settled = atPrompt()) => {
         const pending = pendingCommand.current;
-        if (pending === null) return;
-        const takesPastes = pasteKnown || terminal.modes.bracketedPasteMode;
+        // During a replay the terminal sends nothing: the command would be
+        // taken as typed and never reach the shell.
+        if (pending === null || replaying) return;
+        const takesPastes = terminal.modes.bracketedPasteMode;
         const stream = streamRef.current;
         const waitsForPrompt =
           fromOtherTab && stream !== null && shellsWithPasteMode.has(stream);
@@ -278,6 +328,69 @@ const TerminalXTerm = () => {
         terminal.focus();
       };
 
+      let disposed = false;
+      // What the bridge gave as its reason for closing the stream.
+      let closedBecause: string | null = null;
+      const handlers = {
+        // Straight to this terminal, not to whichever the page shows: the
+        // shell's handlers stay bound while the page is away.
+        onData: (data: Uint8Array) => {
+          terminal.write(data);
+          // After xterm has parsed the output, which may be the prompt that
+          // turns bracketed paste on.
+          if (pendingCommand.current !== null)
+            terminal.write("", () => typePending());
+        },
+        // The bridge found this tab's shell again and shows its earlier
+        // output between two marks. Until the second the terminal sends
+        // nothing: a question in that output (where is the cursor, what are
+        // the colours) was answered when it was asked, and a second answer
+        // would be typed into the shell.
+        // It also says why it closes a stream whose shell has not ended:
+        // another tab took the shell, or the sign-in has no room for one.
+        onProgress: (mark: unknown) => {
+          const { replay, notice } = (mark ?? {}) as {
+            notice?: unknown;
+            replay?: unknown;
+          };
+          if (typeof notice === "string") closedBecause = notice;
+          if (replay === true) {
+            replaying = true;
+            terminal.reset();
+            terminal.options.disableStdin = true;
+          } else if (replay === false) {
+            // Once xterm has parsed the output before the mark.
+            terminal.write("", () => {
+              terminal.options.disableStdin = false;
+              replaying = false;
+              typePending();
+            });
+          }
+        },
+        onClose: () => {
+          // A stream can report its end twice (a close frame and the end of
+          // its transport), and the terminal is gone after the first.
+          if (disposed) return;
+          if (keptShell.current?.terminal === terminal) {
+            // The shell ended with nobody looking, or the connection went:
+            // the next visit starts a new shell in a new terminal.
+            keptShell.current = null;
+            disposed = true;
+            terminal.dispose();
+            return;
+          }
+          terminal.write(
+            login
+              ? "\r\n[login command finished — go back to the Assistant page]\r\n"
+              : `\r\n[${closedBecause ?? "The shell has ended. Reset terminal starts a new one."}]\r\n`,
+          );
+          closedBecause = null;
+        },
+      };
+      shellHandlers.current = login ? null : handlers;
+      // A new shell starts on an empty screen, also in a terminal that was
+      // kept past the end of the shell it showed.
+      if (!login && existing === null) terminal.reset();
       // Reattach to the persistent PTY stream when one exists (page revisit),
       // otherwise open a fresh one. A login runs beside the shell, never in it.
       const opened = openStream({
@@ -285,19 +398,7 @@ const TerminalXTerm = () => {
           login
             ? openTerminalLoginStream(terminal.cols, terminal.rows, login)
             : (existing ?? startShell(terminal.cols, terminal.rows)),
-        onData: (data) => {
-          writeData(data);
-          // After xterm has parsed the output, which may be the prompt that
-          // turns bracketed paste on.
-          if (pendingCommand.current !== null)
-            terminal.write("", () => typePending());
-        },
-        onClose: login
-          ? () =>
-              terminal.write(
-                "\r\n[login command finished — go back to the Assistant page]\r\n",
-              )
-          : undefined,
+        ...handlers,
       });
       let notice: number | undefined;
       const take = (taken: string, otherTab = false) => {
@@ -344,11 +445,14 @@ const TerminalXTerm = () => {
         window.clearTimeout(notice);
         stopListening?.();
         for (const hook of pasteModeHooks) hook.dispose();
-        // The shell persists for reconnection; only a login PTY is closed.
+        shellHandlers.current = null;
+        // The shell persists for the next visit; only a login PTY is closed.
         if (login) closeStream();
         else {
-          shellTakesPastes = pasteKnown || terminal.modes.bracketedPasteMode;
-          detachStream();
+          // The search field is empty on the next visit: no match of this
+          // one's stays selected in the kept terminal.
+          terminal.clearSelection();
+          forgetStream();
         }
       };
     },
@@ -364,7 +468,6 @@ const TerminalXTerm = () => {
     handleCopy,
     handlePaste,
   } = useTerminalContextMenu({
-    streamRef,
     terminalRef: xterm,
   });
 
@@ -376,17 +479,34 @@ const TerminalXTerm = () => {
     // Close existing stream (terminates PTY on bridge)
     closeStream();
 
-    // Clear xterm display
+    // Clear xterm display, and the search with what it looked through
     terminal.clear();
     terminal.reset();
+    // The shell that was ended may have been in the middle of a replay.
+    shellHandlers.current?.onProgress({ replay: false });
+    setSearch("");
+    setNoMatch(false);
 
     // Open fresh stream (creates new PTY)
     openStream({
-      open: () => startShell(terminal.cols, terminal.rows),
+      open: () => startShell(terminal.cols, terminal.rows, true),
       onData: writeData,
+      ...shellHandlers.current,
     });
 
     terminal.focus();
+  };
+
+  // Backwards by default, as terminals search: the latest output is at the
+  // bottom, and the match nearest to it comes first.
+  const searchFor = (text: string, forward = false) => {
+    setSearch(text);
+    if (text === "") {
+      xterm.current?.clearSelection();
+      setNoMatch(false);
+      return;
+    }
+    setNoMatch(!find(text, forward));
   };
 
   const adjustFontSize = (delta: number) => {
@@ -416,6 +536,52 @@ const TerminalXTerm = () => {
           marginBottom: 8,
         }}
       >
+        {/* Enter goes to the match before, Shift+Enter to the one after;
+            Escape clears the field, and from an empty one returns to the
+            terminal. */}
+        <div
+          onKeyDown={(event) => {
+            // In the field only, and not the Enter that ends a composition.
+            if (
+              !(event.target instanceof HTMLInputElement) ||
+              event.nativeEvent.isComposing
+            )
+              return;
+            if (event.key === "Enter") searchFor(search, event.shiftKey);
+            else if (event.key === "Escape" && search === "")
+              xterm.current?.focus();
+          }}
+          ref={searchBox}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            marginRight: "auto",
+            minWidth: 0,
+          }}
+        >
+          <div style={{ width: 260, minWidth: 0 }}>
+            <AppHeaderSearch
+              aria-label="Search the terminal"
+              onChange={(text) => {
+                // A changed text is looked for from the bottom again.
+                xterm.current?.clearSelection();
+                searchFor(text);
+              }}
+              placeholder="Search the output…"
+              value={search}
+            />
+          </div>
+          {/* Always there, so a screen reader hears the text arrive. */}
+          <AppTypography
+            color="text.secondary"
+            role="status"
+            style={{ whiteSpace: "nowrap" }}
+            variant="body2"
+          >
+            {noMatch ? "No match" : ""}
+          </AppTypography>
+        </div>
         <AppActionIconButton
           disabled={fontSize <= MIN_FONT}
           icon="mdi:format-font-size-decrease"

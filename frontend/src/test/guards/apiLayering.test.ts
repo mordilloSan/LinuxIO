@@ -98,7 +98,6 @@ const STREAM_PRIMITIVE_IMPORT_ALLOWED_FILES = new Set([
   "routes/_authenticated/vm/-hooks/useStreamMessageChannel.ts",
   "hooks/useStreamResult.ts",
   "hooks/useXtermStreamTerminal.ts",
-  "hooks/useTerminalContextMenu.ts",
 ]);
 
 const API_IMPORT_GROUP =

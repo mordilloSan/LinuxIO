@@ -49,10 +49,12 @@ const FILEBROWSER_LISTING_KEYS = [
   endpointQueryPrefix("filebrowser.subfolders"),
 ];
 // A trashed folder's size goes with the list: the next item trashed may take
-// the name of one purged or restored.
+// the name of one purged or restored. What the Trash takes on disk changes
+// with every one of its jobs.
 const TRASH_LIST_KEYS = [
   endpointQueryPrefix("filebrowser.trash_list"),
   endpointQueryPrefix("filebrowser.trash_size"),
+  endpointQueryPrefix("filebrowser.trash_usage"),
 ];
 const FILEBROWSER_PERMISSION_KEYS = [
   endpointQueryPrefix("filebrowser.resource_stat"),
@@ -345,6 +347,7 @@ export const OPERATION_QUERY_INVALIDATIONS: Record<string, QueryKey[]> = {
   ],
   "shares.remove_samba_user": [endpointQueryPrefix("shares.list_samba_users")],
   "shares.set_smb_settings": [endpointQueryPrefix("shares.get_smb_settings")],
+  "shares.allow_selinux": [endpointQueryPrefix("shares.get_selinux")],
 
   "storage.mount_cifs": [
     endpointQueryPrefix("storage.get_topology"),

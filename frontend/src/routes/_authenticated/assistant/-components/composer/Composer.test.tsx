@@ -185,6 +185,40 @@ describe("Composer", () => {
     ).toBeNull();
   });
 
+  it("sends a pasted image without any text from the Send button", async () => {
+    const { onSend } = setup();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.paste(screen.getByLabelText("Message"), {
+      clipboardData: { files: [png()], types: ["Files"], getData: () => "" },
+    });
+    await screen.findByAltText("shot.png");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith(
+      [{ type: "image", data: "YWJj", mimeType: "image/png" }],
+      {
+        text: "",
+        attachments: [
+          expect.objectContaining({ kind: "image", name: "shot.png" }),
+        ],
+      },
+    );
+  });
+
+  it("sends a long paste without any text on Enter", async () => {
+    const { onSend } = setup();
+    const input = screen.getByLabelText("Message");
+    const pasted = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
+    fireEvent.paste(input, {
+      clipboardData: { files: [], getData: () => pasted },
+    });
+    await screen.findByRole("button", { name: "Open Pasted text" });
+    await userEvent.type(input, "{Enter}");
+    expect(onSend).toHaveBeenCalledWith([{ type: "text", text: pasted }], {
+      text: "",
+      attachments: [expect.objectContaining({ kind: "text", text: pasted })],
+    });
+  });
+
   it("ignores pasted images when the agent does not take images", async () => {
     setup({ canImages: false });
     fireEvent.paste(screen.getByLabelText("Message"), {
@@ -444,6 +478,13 @@ describe("Composer", () => {
           name: "Fast mode",
           description: "Faster responses on supported models",
           type: "boolean",
+          category: "speed",
+          currentValue: false,
+        },
+        {
+          id: "ultracode",
+          name: "Ultracode",
+          type: "boolean",
           category: "model_config",
           currentValue: false,
         },
@@ -463,6 +504,12 @@ describe("Composer", () => {
       await screen.findByRole("menuitem", { name: "Fast mode, off" }),
     );
     expect(onSetConfigOption).toHaveBeenCalledWith("fast", true);
+    expect(
+      screen.queryByRole("checkbox", { name: "Ultracode" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "Ultracode, off" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps other options next to the chip and renders booleans as switches", async () => {
@@ -518,6 +565,34 @@ describe("Composer", () => {
       await screen.findByRole("menuitem", { name: "Plan" }),
     );
     expect(onSetMode).toHaveBeenCalledWith("plan");
+  });
+
+  it("offers the agent's suggestion in an empty field and fills it on Tab", async () => {
+    const { onSend } = setup({ suggestion: "Check the disks" });
+    const field = screen.getByLabelText("Message");
+    expect(field).toHaveAttribute("placeholder", "Check the disks");
+    expect(screen.getByText("Tab to use the suggestion")).toBeVisible();
+    field.focus();
+    await userEvent.tab();
+    expect(field).toHaveValue("Check the disks");
+    expect(field).toHaveFocus();
+    // Filling it in does not send it.
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field).toHaveAttribute("placeholder", "Ask about this server");
+  });
+
+  it("offers no suggestion once the user writes, or while a turn runs", async () => {
+    const { rerender } = setup({ suggestion: "Check the disks" });
+    const field = screen.getByLabelText("Message");
+    await userEvent.type(field, "x");
+    expect(field).toHaveAttribute("placeholder", "Ask about this server");
+    await userEvent.clear(field);
+    rerender({ running: true });
+    expect(field).toHaveAttribute("placeholder", "Ask about this server");
+    field.focus();
+    await userEvent.tab();
+    expect(field).toHaveValue("");
+    expect(field).not.toHaveFocus();
   });
 
   it("cycles to the next mode on Shift+Tab", async () => {

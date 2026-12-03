@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Disposable LinuxIO test VM on qemu:///system, driven by mk/vm.mk
-# (docs/development.md, "Test VM"). It is hard-wired to the domain linuxio-e2e
+# (docs/development/development.md, "Test VM"). It is hard-wired to the domain linuxio-e2e
 # and its linuxio-e2e-* volumes in the default pool, and never changes or
 # deletes any other domain, volume or network; it reads the names of the
 # running domains only to find the test VMs among them (check_memory). State
@@ -18,7 +18,7 @@
 # Fedora release (linuxio-e2e-fedora44); LINUXIO_VM_DISTRO=debian selects
 # Debian 13 (linuxio-e2e-debian). Both are there for the package's install,
 # upgrade and removal on the releases the package names besides the default
-# ones (docs/development.md, "Test VM").
+# ones (docs/development/development.md, "Test VM").
 #
 # LINUXIO_VM_INDEX=2..9 selects one more VM of the same release, so the browser
 # specs run on several at once: the domain linuxio-e2e-2, its volumes and
@@ -29,8 +29,9 @@
 #        install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start |
 #        ssh [COMMAND] | ip | password |
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
+#        nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach |
 #        stop | reset | update | destroy | existing | locks N...|all |
-#        lock N:FD... | pick WANT N:FD... | running |
+#        lock N:FD... | pick WANT N:FD... | running | host-check |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
 set -euo pipefail
 
@@ -145,6 +146,8 @@ readonly VM_HOST_THREADS=2
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
 readonly POOL=default
+# The libvirt network of the VM's network cards.
+readonly NETWORK=default
 readonly BASE_VOL="${DOMAIN}-base.qcow2"
 readonly SYSTEM_VOL="${DOMAIN}-system.qcow2"
 readonly DATA_VOLS=("${DOMAIN}-data1.qcow2" "${DOMAIN}-data2.qcow2" "${DOMAIN}-data3.qcow2" "${DOMAIN}-data4.qcow2")
@@ -177,6 +180,8 @@ readonly SSH_OPTS=(
 	-i "${STATE}/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes
 	-o UserKnownHostsFile="${STATE}/known_hosts" -o StrictHostKeyChecking=accept-new
 	-o ConnectTimeout=5 -o ServerAliveInterval=15 -o LogLevel=ERROR
+	# The host's ssh_config may send the developer's LC_* to a VM without that locale.
+	-o SetEnv=LC_ALL=C.UTF-8
 )
 SEED_PID=""
 IP=""
@@ -491,7 +496,7 @@ define_domain() {
   <on_crash>destroy</on_crash>
   <devices>
     ${disks}
-    <interface type='network'><source network='default'/><model type='virtio'/></interface>
+    <interface type='network'><source network='${NETWORK}'/><model type='virtio'/></interface>
     <serial type='pty'/>
     <console type='pty'/>
     <rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
@@ -676,7 +681,7 @@ INSTALL
 
 # repo-publish BUILD_DIR VERSION [NOTE] publishes the build in BUILD_DIR as
 # LinuxIO VERSION into the VM's signed package repository, PACKAGE_REPO, the
-# way a release does (docs/releases.md, "Repositories"): the VM assembles the package as install does, and the
+# way a release does (docs/development/releases.md, "Repositories"): the VM assembles the package as install does, and the
 # release's own script (repo-apt.sh or repo-rpm.sh) adds it to the packages
 # already there and signs the metadata. NOTE, when given, is appended as a
 # comment to the copy of packaging/selinux/linuxio.cil the package is
@@ -842,13 +847,25 @@ memory_test() {
 	RUN_TEST_PASS=$test run_test memory "^${test}\$" "$@"
 }
 
-# The tests of test-btrfs-integration, on the VM's kernel.
+# The tests of test-btrfs-integration, on the VM's kernel. With
+# LINUXIO_VM_BTRFS_REBUILD_DISKS=scsi the rebuild tests take the SCSI disks
+# (scsi-attach) in place of vdc, vdd and vde, and the disks go afterwards.
 suite_btrfs() {
-	local name
+	local name links
+	local -a vars=(LINUXIO_RUN_BTRFS_INTEGRATION=1)
+	case ${LINUXIO_VM_BTRFS_REBUILD_DISKS:-} in
+	"") ;;
+	scsi)
+		links="$(scsi_attach)"
+		vars+=("LINUXIO_REBUILD_DISKS=${links}")
+		;;
+	*) die "unknown BTRFS_REBUILD_DISKS '${LINUXIO_VM_BTRFS_REBUILD_DISKS}' (scsi, or none for vdc, vdd and vde)" ;;
+	esac
 	for name in btrfs storage; do
 		push_test "$1" "$name"
-		run_test "$name" "${LINUXIO_VM_BTRFS_RUN:?mk/vm.mk sets it}" 20m LINUXIO_RUN_BTRFS_INTEGRATION=1
+		run_test "$name" "${LINUXIO_VM_BTRFS_RUN:?mk/vm.mk sets it}" 20m "${vars[@]}"
 	done
+	[[ -z ${LINUXIO_VM_BTRFS_REBUILD_DISKS:-} ]] || scsi_detach
 }
 
 # The memory suite (backend/bridge/handlers/memory, docs/memory.md "Tests"):
@@ -872,6 +889,8 @@ suite_btrfs() {
 #   only for the test; it stops swapping when the test ends, passed, failed
 #   or interrupted. A vdb that holds anything but swap is another check's and
 #   is refused.
+# - TestMemoryLimitedCgroupIntegration parks 256 MiB on /swap.img from a
+#   cgroup with a memory limit, which the status must list.
 # - TestMemoryDrainIntegration parks data on /swap.img twice: 768 MiB, then
 #   320 MiB read back at DRAIN_READ_BPS.
 # - Last, the reboots: TestSwapFilesRebootIntegration (create and resize,
@@ -910,6 +929,7 @@ suite_memory() {
 	trap - EXIT
 	vdb_swap_off
 	swap_file
+	memory_test TestMemoryLimitedCgroupIntegration 10m "${drain[@]}"
 	memory_test TestMemoryDrainIntegration 30m "${drain[@]}" LINUXIO_MEMORY_DRAIN_MIB=768
 	memory_test TestMemoryDrainIntegration 30m "${drain[@]}" LINUXIO_MEMORY_DRAIN_MIB=320 \
 		LINUXIO_MEMORY_DRAIN_READ_BPS="$DRAIN_READ_BPS" LINUXIO_MEMORY_DRAIN_MIN_SECONDS=90
@@ -1269,7 +1289,10 @@ suite_indexer() {
 	vm_ssh 'sudo env LINUXIO_SYSTEMD_SMOKE=1 LINUXIO_SYSTEMD_SMOKE_CONFIRM=disposable-linuxio-host LINUXIO_SMOKE_PACKAGE="$(echo ~/linuxio/packages/*)" bash linuxio/packaging/scripts/tests/systemd-indexer-smoke.sh' </dev/null
 }
 
-boot_id() { vm_ssh cat /proc/sys/kernel/random/boot_id </dev/null; }
+# Held to 10 s: right after a reboot the old boot can accept the connection as
+# it goes down and never close it, and ssh would wait out three server-alive
+# checks (45 s), long into the new boot.
+boot_id() { timeout 10 ssh "${SSH_OPTS[@]}" "${VM_USER}@${IP}" cat /proc/sys/kernel/random/boot_id </dev/null; }
 
 # Waits until the VM answers SSH from a boot other than $1.
 wait_for_boot() {
@@ -1344,6 +1367,103 @@ throttle() {
 	v blkdeviotune "$DOMAIN" "$disk" --total-bytes-sec "$rate" --live --config >/dev/null
 }
 
+# A second network card, which a spec attaches and detaches while the VM runs
+# (nic-attach, nic-detach): virtio on the first card's network, with a MAC of
+# its own derived from SEED_PORT (one per VM of every release), so a Netplan
+# file or a NetworkManager profile matches it before it exists. It is attached
+# live only and never to the definition: a reboot keeps it (the QEMU process
+# stays), while a shutdown, a power-cut and a revert to clean (reset, which
+# stops the domain and brings back the snapshot's definition) leave the VM
+# without it. Both cards are on one network, so a guest that answers ARP for
+# its SSH address on either card (Linux's default) can have this host send
+# that traffic to the second card and lose the VM once the card goes; a spec
+# that attaches it sets arp_ignore=1 in the guest first.
+NIC_MAC="$(printf '52:54:00:e2:%02x:%02x' $((SEED_PORT >> 8)) $((SEED_PORT & 255)))"
+readonly NIC_MAC
+
+nic_attached() { v domiflist "$DOMAIN" | awk -v mac="$NIC_MAC" '$5 == mac { found = 1 } END { exit !found }'; }
+
+nic_attach() {
+	connect
+	! nic_attached || return 0
+	v attach-interface "$DOMAIN" --type network --source "$NETWORK" --model virtio --mac "$NIC_MAC" --live >/dev/null
+}
+
+# Nothing to do when the card is not attached or the domain is off. The guest
+# releases the card after virsh returns, so this waits until it has.
+nic_detach() {
+	[[ "$(domain_state)" == running ]] && nic_attached || return 0
+	v detach-interface "$DOMAIN" --type network --mac "$NIC_MAC" --live >/dev/null
+	local deadline=$((SECONDS + 30))
+	while nic_attached; do
+		((SECONDS < deadline)) || die "${DOMAIN} did not release its second network card within 30 seconds"
+		sleep 1
+	done
+}
+
+# Three more data disks, on a SCSI bus, which the btrfs suite attaches for the
+# rebuild tests (scsi-attach, scsi-detach): a virtio-scsi controller and three
+# 8 GiB volumes, made new at each attach so they are blank, each disk a target
+# of its own with LUN 0, as a SATA port or a SAS disk is. The guest names them
+# sdX and udev reads each one's WWN (wwn_of) and serial from the disk, as a
+# SAS disk's. They are attached live only, as the second network card is, so
+# a shutdown or a revert to clean leaves the VM without them, and the revert,
+# vm-destroy and scsi-detach delete the volumes. The controller takes the
+# domain's one free PCIe root port, the one the second network card takes:
+# the two do not go on one VM at once.
+readonly SCSI_VOLS=("${DOMAIN}-scsi1.qcow2" "${DOMAIN}-scsi2.qcow2" "${DOMAIN}-scsi3.qcow2")
+# libvirt's names of the disks, which the guest's need not be.
+readonly SCSI_DEVS=(sda sdb sdc)
+readonly SCSI_CONTROLLER="<controller type='scsi' index='0' model='virtio-scsi'/>"
+# NAA 5 (IEEE registered) under QEMU's OUI 52:54:00, one for each disk.
+wwn_of() { echo "5525400e2000000$1"; }
+
+scsi_attached() { v dumpxml "$DOMAIN" | grep -q "<controller type='scsi'"; }
+
+# Prints the guest's names of the disks, udev's links of their WWNs, once udev
+# has processed them: what the rebuild tests take (LINUXIO_REBUILD_DISKS).
+scsi_attach() {
+	local i path links=""
+	scsi_detach
+	connect
+	v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<<"$SCSI_CONTROLLER"
+	for i in 1 2 3; do
+		v vol-create-as "$POOL" "${SCSI_VOLS[i - 1]}" 8G --format qcow2 >/dev/null
+		path="$(v vol-path --pool "$POOL" "${SCSI_VOLS[i - 1]}")"
+		v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<EOF
+<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap'/><source file='${path}'/><target dev='${SCSI_DEVS[i - 1]}' bus='scsi'/><wwn>$(wwn_of "$i")</wwn><serial>linuxio-scsi${i}</serial><address type='drive' controller='0' bus='0' target='$((i - 1))' unit='0'/></disk>
+EOF
+		links+="/dev/disk/by-id/wwn-0x$(wwn_of "$i") "
+	done
+	vm_ssh "udevadm wait --settle --timeout=60 ${links}" </dev/null >&2 ||
+		die "${DOMAIN} did not show its SCSI disks within 60 seconds"
+	echo "${links% }"
+}
+
+# Nothing to detach when the domain is off; the volumes go either way. The
+# guest releases the controller after virsh returns, so this waits until it
+# has.
+scsi_detach() {
+	local dev vol deadline=$((SECONDS + 30))
+	if [[ "$(domain_state)" == running ]]; then
+		for dev in "${SCSI_DEVS[@]}"; do
+			if v domblklist "$DOMAIN" | awk -v dev="$dev" '$1 == dev { found = 1 } END { exit !found }'; then
+				v detach-disk "$DOMAIN" "$dev" --live >/dev/null
+			fi
+		done
+		if scsi_attached; then
+			v detach-device "$DOMAIN" /dev/stdin --live >/dev/null <<<"$SCSI_CONTROLLER"
+			while scsi_attached; do
+				((SECONDS < deadline)) || die "${DOMAIN} did not release its SCSI controller within 30 seconds"
+				sleep 1
+			done
+		fi
+	fi
+	for vol in "${SCSI_VOLS[@]}"; do
+		if vol_exists "$vol"; then v vol-delete --pool "$POOL" "$vol" >/dev/null; fi
+	done
+}
+
 # Shut the domain down in order when it runs, keeping its disks as they are:
 # the test targets end with this, so no VM runs unused.
 stop() {
@@ -1358,6 +1478,7 @@ reset() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
 	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 	v snapshot-revert "$DOMAIN" "$SNAPSHOT"
+	scsi_detach
 	disk_serials
 	guest_os
 	rm -f "${STATE}/installed"
@@ -1440,7 +1561,7 @@ destroy() {
 		if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 		v undefine "$DOMAIN" --snapshots-metadata >/dev/null
 	fi
-	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}"; do
+	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"; do
 		if vol_exists "$vol"; then v vol-delete --pool "$POOL" "$vol" >/dev/null; fi
 	done
 	rm -f "${STATE}/known_hosts" "${STATE}/installed"
@@ -1459,10 +1580,11 @@ existing() {
 	echo "${found[*]:-1}"
 }
 
-# The locks of a target's VMs. mk/vm.mk opens the lock file of each VM it may
-# take, from `locks N...` (`locks all` for pick: VMs 1 to MOST_VMS), and passes N:FD for
-# each to lock or pick, which take the locks on those descriptors, so the
-# locks stay with make's shell for the whole recipe. Both take them without
+# The locks of a target's VMs. The recipe's shell (vm_lock in vm-lock.sh)
+# opens the lock file of each VM it may take, from `locks N...` (`locks all`
+# for pick: VMs 1 to MOST_VMS), and passes N:FD for each to lock or pick, which
+# take the locks on those descriptors, so the locks stay with make's shell for
+# the whole recipe. Both take them without
 # waiting and under the "taking" lock, so that no other target finds part of
 # a set held, and print the numbers they took.
 locks() {
@@ -1775,7 +1897,49 @@ vm_new_lines() {
 	echo "$i"
 }
 
-[[ "$(v uri 2>/dev/null)" == qemu:///system ]] || die "virsh cannot reach qemu:///system (is this user in the libvirt group?)"
+# Why virsh does not answer on this host, in one line; nothing when it does.
+# make setup-vm (scripts/setup-vm.sh) installs and sets up what is named here.
+host_unreachable() {
+	local user
+	if ! command -v virsh >/dev/null 2>&1; then
+		echo "libvirt is not installed (no virsh): run make setup-vm"
+		return
+	fi
+	[[ "$(v uri 2>/dev/null)" != qemu:///system ]] || return 0
+	user="$(id -un)"
+	if [[ " $(id -nG) " == *" libvirt "* ]]; then
+		echo "virsh cannot reach qemu:///system though this user is in the libvirt group: is libvirt running? make setup-vm starts it"
+	elif [[ " $(id -nG "$user") " == *" libvirt "* ]]; then
+		# id with a name reads the group database, without one this process.
+		echo "virsh cannot reach qemu:///system: ${user} joined the libvirt group after this session began, so log out and in again (on WSL: wsl --shutdown from Windows)"
+	else
+		echo "virsh cannot reach qemu:///system: ${user} is not in the libvirt group, run make setup-vm"
+	fi
+}
+
+# The rest of what a VM needs of the host, each lack on a line of its own, for
+# make check-vm-host and the start of test-vm-all and test-full. The network
+# and the pool are looked up in the lists of active ones, which carry no
+# translated words.
+host_check() {
+	local lacks=0
+	if ! grep -qx -- "$NETWORK" <<<"$(v net-list --name)"; then
+		say "the libvirt network '${NETWORK}' is not active: run make setup-vm"
+		lacks=1
+	fi
+	if ! grep -qx -- "$POOL" <<<"$(v pool-list --name)"; then
+		say "the libvirt storage pool '${POOL}' is not active: run make setup-vm"
+		lacks=1
+	fi
+	if [[ ! -e /dev/kvm ]]; then
+		say "no /dev/kvm: the VMs are KVM domains (on WSL: nestedVirtualization=true under [wsl2] in .wslconfig)"
+		lacks=1
+	fi
+	return "$lacks"
+}
+
+unreachable="$(host_unreachable)"
+[[ -z $unreachable ]] || die "$unreachable"
 
 # A command run outside each may print below the rows each drew, so it ends
 # them (see each).
@@ -1801,6 +1965,11 @@ reboot) reboot_vm ;;
 power-cut) power_cut ;;
 off-for) off_for "${2:-}" ;;
 throttle) throttle "${2:-}" "${3:-}" ;;
+nic-attach) nic_attach ;;
+nic-detach) nic_detach ;;
+nic-mac) echo "$NIC_MAC" ;;
+scsi-attach) scsi_attach ;;
+scsi-detach) scsi_detach ;;
 stop) stop ;;
 reset) reset ;;
 update) update ;;
@@ -1820,6 +1989,7 @@ pick)
 	;;
 # Exits 0 when the VM is running: make vm-ssh VM_KEEP=1 locks one that is not.
 running) [[ "$(domain_state)" == running ]] ;;
+host-check) host_check ;;
 prepare) prepare "${2:-}" ;;
 test)
 	shift
@@ -1829,5 +1999,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac

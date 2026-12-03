@@ -1,7 +1,9 @@
 # TODO
 
 Open work is in one list: the [backlog](./backlog.md). It covers the backend,
-the API, jobs, scheduled scripts, the packages and consistency.
+the API, jobs, scheduled scripts, the packages and consistency. Changes that
+were proposed and turned down, each with its reason, are in
+[Rejected](./rejected.md).
 
 Plans for things that are not built yet each have their own document:
 

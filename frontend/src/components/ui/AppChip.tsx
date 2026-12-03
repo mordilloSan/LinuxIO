@@ -78,7 +78,7 @@ const AppChip = ({
   label,
   labelStyle,
   color = "default",
-  size = "medium",
+  size = "small",
   variant = "filled",
   className,
   style,

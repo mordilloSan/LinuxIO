@@ -797,7 +797,6 @@ const MonitoringSettingsSection = () => {
                       }
                       placeholder={DEFAULT_LISTENER_NAME}
                       shrinkLabel
-                      size="small"
                       value={listener.name}
                     />
                     {port === null ? (
@@ -811,7 +810,6 @@ const MonitoringSettingsSection = () => {
                         }
                         label="Address"
                         shrinkLabel
-                        size="small"
                         value={listener.address}
                       />
                     ) : (
@@ -831,7 +829,6 @@ const MonitoringSettingsSection = () => {
                         }
                         placeholder="45876"
                         shrinkLabel
-                        size="small"
                         type="number"
                         value={port}
                       />
@@ -845,7 +842,6 @@ const MonitoringSettingsSection = () => {
                       onChange={(plugins) => updateListener(index, { plugins })}
                       options={pluginOptions}
                       shrinkLabel
-                      size="small"
                       value={listener.plugins ?? []}
                     />
                   </>
@@ -904,7 +900,6 @@ const MonitoringSettingsSection = () => {
                 onChange={(event) =>
                   updateDraft("collector_interval", event.target.value)
                 }
-                size="small"
                 value={draft.collector_interval}
               />
             </AppTooltip>
@@ -918,7 +913,6 @@ const MonitoringSettingsSection = () => {
                 onChange={(event) =>
                   updateDraft("smart_refresh_interval", event.target.value)
                 }
-                size="small"
                 value={draft.smart_refresh_interval}
               />
             </AppTooltip>
@@ -932,7 +926,6 @@ const MonitoringSettingsSection = () => {
                 onChange={(event) =>
                   updateDraft("disk_usage_cache", event.target.value)
                 }
-                size="small"
                 value={draft.disk_usage_cache}
               />
             </AppTooltip>
@@ -946,7 +939,6 @@ const MonitoringSettingsSection = () => {
                 onChange={(event) =>
                   updateDraft("history_retention", event.target.value)
                 }
-                size="small"
                 value={draft.history_retention}
               />
             </AppTooltip>
@@ -1029,7 +1021,6 @@ const MonitoringSettingsSection = () => {
                           updateHistoryInterval(plugin, event.target.value)
                         }
                         placeholder={draft.collector_interval}
-                        size="small"
                         value={draft.history_intervals[plugin] ?? ""}
                       />
                     )}

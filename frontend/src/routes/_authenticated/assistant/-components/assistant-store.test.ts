@@ -36,6 +36,7 @@ function fakeConnection(overrides: Partial<AssistantConnection> = {}) {
     canLogout: false,
     canSteer: false,
     canDeleteSession: false,
+    canRenameSession: false,
     canFork: false,
     canClose: false,
     canResume: false,
@@ -58,6 +59,7 @@ function fakeConnection(overrides: Partial<AssistantConnection> = {}) {
     setConfigOption: vi.fn(async () => []),
     setMode: vi.fn(async () => {}),
     deleteSession: vi.fn(async () => {}),
+    renameSession: vi.fn(async (_id: string, title: string) => title),
     forkSession: vi.fn(async () => ({
       sessionId: "s-side",
       modes: null,
@@ -574,6 +576,40 @@ describe("assistantStore", () => {
     expect(state.blocks).toEqual([]);
   });
 
+  it("keeps the agent's next-prompt suggestion until a prompt is sent", async () => {
+    const { connector, handlers } = fakeConnection({
+      listSessions: vi.fn(async () => []),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    const suggest = (suggestions: acp.PromptSuggestion[]) => {
+      handlers().onUpdate({
+        sessionId: "s-new",
+        update: { sessionUpdate: "prompt_suggestions_update", suggestions },
+      });
+      assistantStore._flush();
+      return assistantStore.getState().suggestion;
+    };
+    // The first one made of text alone, trimmed.
+    expect(
+      suggest([
+        {
+          prompt: [{ type: "resource_link", name: "a", uri: "file:///a" }],
+        },
+        { prompt: [{ type: "text", text: "  Check the disks " }] },
+      ]),
+    ).toBe("Check the disks");
+    expect(assistantStore.getState().blocks).toEqual([]);
+    // An empty list withdraws it.
+    expect(suggest([])).toBeNull();
+    suggest([{ prompt: [{ type: "text", text: "Restart nginx" }] }]);
+    await assistantStore.send([{ type: "text", text: "hi" }], {
+      text: "hi",
+      attachments: [],
+    });
+    expect(assistantStore.getState().suggestion).toBeNull();
+  });
+
   it("renames the matching session on session_info_update", async () => {
     const { connector, handlers } = fakeConnection();
     assistantStore._setConnector(connector);
@@ -998,6 +1034,36 @@ describe("assistantStore", () => {
     expect(assistantStore.getState()).toMatchObject({
       sessionId: "a",
       sessions: [{ sessionId: "a" }],
+    });
+  });
+
+  it("renaming a chat shows the title the agent stored", async () => {
+    const { conn, connector } = fakeConnection({
+      canRenameSession: true,
+      renameSession: vi.fn(async () => "Disk check"),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    await assistantStore.renameSession("s-old", "  Disk   check ");
+    expect(conn.renameSession).toHaveBeenCalledWith("s-old", "  Disk   check ");
+    expect(assistantStore.getState().sessions).toMatchObject([
+      { sessionId: "s-old", title: "Disk check" },
+    ]);
+  });
+
+  it("a refused rename keeps the title and reports the error", async () => {
+    const { connector } = fakeConnection({
+      canRenameSession: true,
+      renameSession: vi.fn(async () => {
+        throw new Error("title refused");
+      }),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    await assistantStore.renameSession("s-old", "New");
+    expect(assistantStore.getState()).toMatchObject({
+      sessions: [{ sessionId: "s-old", title: "Old chat" }],
+      error: "title refused",
     });
   });
 

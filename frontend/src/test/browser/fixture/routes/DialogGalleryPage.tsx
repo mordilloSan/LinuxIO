@@ -54,7 +54,6 @@ export default function DialogGalleryPage() {
         helperText="Choose an unused port and try again."
         label="Port"
         readOnly
-        size="small"
         value="51821"
       />
       <AppSelect fullWidth label="Protocol" value="udp">
@@ -65,7 +64,6 @@ export default function DialogGalleryPage() {
         label="Owner"
         onChange={setUser}
         options={["alice", "bob"]}
-        size="small"
         value={user}
       />
     </div>

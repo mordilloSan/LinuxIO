@@ -215,10 +215,8 @@ const FileDetail = ({
               justifyContent: "flex-end",
             }}
           >
-            <AppChip label={getTypeLabel()} size="small" variant="soft" />
-            {resource.hidden && (
-              <AppChip label="Hidden" size="small" variant="soft" />
-            )}
+            <AppChip label={getTypeLabel()} variant="soft" />
+            {resource.hidden && <AppChip label="Hidden" variant="soft" />}
           </div>
         }
         subtitle={resource.path}

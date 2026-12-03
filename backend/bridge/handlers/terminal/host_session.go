@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"syscall"
 
@@ -34,50 +37,10 @@ func HandleTerminalSession(ctx context.Context, rt runtime.Runtime, stream net.C
 	slog.Debug("starting terminal stream", "user", sess.User.Username, "cols", req.Cols, "rows", req.Rows)
 
 	cols, rows := initialSize(req.Cols, req.Rows)
-
-	shellPath := usercmd.LoginShell()
-	argv := []string{shellPath, "-i", "-l"}
-	if req.Agent != "" {
-		launch, err := resolveLoginAgent(ctx, sess.User, req.Agent)
-		if err != nil {
-			streamrelay.WriteClose(stream)
-			return err
-		}
-		// The agent's variables are set by env, after the shell's start-up
-		// files have run: one that exports CLAUDE_CONFIG_DIR for the user's
-		// own Claude Code would otherwise send the sign-in to a profile the
-		// chat, which starts without a shell, does not read.
-		agentArgv := append(slices.Clone(launch.Env), launch.Path)
-		argv = usercmd.LoginShellArgv("/usr/bin/env", append(agentArgv, launch.Args...), req.Args)
-	}
-	cmd, err := usercmd.Command(ctx, sess.User, argv[0], argv[1:]...)
+	cmd, ptmx, err := startPTY(ctx, sess.User, req, cols, rows)
 	if err != nil {
 		streamrelay.WriteClose(stream)
-		return fmt.Errorf("look up terminal user %s: %w", sess.User.Username, err)
-	}
-	cmd.Env = append(cmd.Env,
-		"TERM=xterm-256color",
-		"COLORTERM=truecolor",
-		"HISTFILE="+cmd.Dir+"/.bash_history",
-		"SHELL="+shellPath,
-	)
-	if req.Agent != "" {
-		// CLI login flows print the URL and prompt for a code instead of
-		// trying to open a browser on the server.
-		cmd.Env = append(cmd.Env, "NO_BROWSER=1")
-	}
-	// usercmd already starts a new session and drops privileges when the
-	// bridge runs as root; the PTY must also become the controlling terminal.
-	cmd.SysProcAttr.Setctty = true
-
-	ptmx, err := pty.Start(cmd)
-	if err != nil {
-		streamrelay.WriteClose(stream)
-		return fmt.Errorf("start terminal PTY for user %s: %w", sess.User.Username, err)
-	}
-
-	if err := pty.Setsize(ptmx, &pty.Winsize{Cols: safeUint16(cols), Rows: safeUint16(rows)}); err != nil {
-		slog.Debug("failed to set initial PTY size", "cols", cols, "rows", rows, "error", err)
+		return err
 	}
 
 	// Either relay direction ending (or ctx) tears the session down, which
@@ -108,6 +71,53 @@ func HandleTerminalSession(ctx context.Context, rt runtime.Runtime, stream net.C
 		slog.Debug("terminal process exited with error", "error", err)
 	}
 	return nil
+}
+
+// startPTY starts the user's login shell, or the sign-in command of the agent
+// the request names, on a new PTY of the given size.
+func startPTY(ctx context.Context, user session.User, req apischema.TerminalOpenRequest, cols, rows int) (*exec.Cmd, *os.File, error) {
+	shellPath := usercmd.Shell(user)
+	argv := []string{shellPath}
+	if req.Agent != "" {
+		launch, err := resolveLoginAgent(ctx, user, req.Agent)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The agent's variables are set by env, after the shell's start-up
+		// files have run: one that exports CLAUDE_CONFIG_DIR for the user's
+		// own Claude Code would otherwise send the sign-in to a profile the
+		// chat, which starts without a shell, does not read.
+		agentArgv := append(slices.Clone(launch.Env), launch.Path)
+		argv = usercmd.LoginShellArgv(user, "/usr/bin/env", append(agentArgv, launch.Args...), req.Args)
+	}
+	cmd, err := usercmd.Command(ctx, user, argv[0], argv[1:]...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("look up terminal user %s: %w", user.Username, err)
+	}
+	cmd.Env = append(cmd.Env,
+		"TERM=xterm-256color",
+		"COLORTERM=truecolor",
+		"SHELL="+shellPath,
+	)
+	if req.Agent != "" {
+		// CLI login flows print the URL and prompt for a code instead of
+		// trying to open a browser on the server.
+		cmd.Env = append(cmd.Env, "NO_BROWSER=1")
+	} else {
+		// A leading dash is how login(1) and sshd ask for a login shell, and
+		// every shell reads it; "-l" is not a flag of all of them.
+		cmd.Args[0] = "-" + filepath.Base(shellPath)
+	}
+	// usercmd already starts a new session and drops privileges when the
+	// bridge runs as root; the PTY must also become the controlling terminal.
+	cmd.SysProcAttr.Setctty = true
+
+	// Sized before the shell starts, so it never reads a 0x0 terminal.
+	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: safeUint16(cols), Rows: safeUint16(rows)})
+	if err != nil {
+		return nil, nil, fmt.Errorf("start terminal PTY for user %s: %w", user.Username, err)
+	}
+	return cmd, ptmx, nil
 }
 
 // initialSize returns the requested terminal size, defaulting unset values.

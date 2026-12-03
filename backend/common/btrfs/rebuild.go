@@ -319,8 +319,9 @@ func replacedMember(ctx context.Context, uuid string, id int, path string) membe
 }
 
 // noteReplaced records m as the disk of its devid after a verified replace,
-// and drops an automatic rebuild's record of the devid and any returned disk
-// seen for it.
+// and drops an automatic rebuild's record of the devid, any returned disk
+// seen for it, and every replace from the pool details on record onto that
+// disk, which works in the pool now (replace_record.go).
 func (s *poolState) noteReplaced(m memberIdentity) {
 	s.Identities = slices.DeleteFunc(s.Identities, func(o memberIdentity) bool { return o.ID == m.ID })
 	if m.UUID != "" {
@@ -333,6 +334,7 @@ func (s *poolState) noteReplaced(m memberIdentity) {
 	if s.Returned != nil && s.Returned.ID == m.ID {
 		s.Returned = nil
 	}
+	s.Replaces = slices.DeleteFunc(s.Replaces, func(r replaceRecord) bool { return r.Disk.matches(m.Disk) })
 }
 
 // poolDevice is a device whose own primary superblock names a pool.

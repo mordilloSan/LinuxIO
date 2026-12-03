@@ -240,13 +240,19 @@ func MountPool(ctx context.Context, device, mountpoint string, options []string,
 // registered the mount would open the leg.
 //
 // With an automatic rebuild of the pool on record and not verified, the
-// disk it wrote is erased first (eraseUnverifiedTarget), and the mount is
-// degraded when that disk had become a member; once mounted, the replace
-// the kernel suspended or continued is canceled (settleUnverifiedRebuild).
-// It erases a disk that became a member only when every other member is
-// present and none is older, and leaves it otherwise; when a disk of the
-// rebuild cannot be told, or its target is the only device present,
-// nothing is erased or mounted (ErrUnclearDisks, with a way out).
+// disk it wrote is erased first (eraseUnverifiedTarget); so is the returned
+// new disk of a replace from the pool details that ended unfinished, which
+// carries the replace target's superblock, while the pool still holds the
+// copy it was made from. The mount is degraded when that leaves a member
+// missing, and whenever such a record is on file and no replace target is
+// left (unverifiedErase.degraded), complete pool or not. Once mounted, the
+// replace the kernel suspended or continued is canceled when it is a
+// record's (settleUnverifiedRebuild, settleUnfinishedReplaces). It erases a
+// disk that became a member only for the rebuild, and only when every other
+// member is present and none is older, and leaves it otherwise; when a disk
+// of a record cannot be told, its target is the only device present, or a
+// replace's target may hold the last copy of its member, nothing is erased
+// or mounted (ErrUnclearDisks, with a way out).
 func MountOfflinePool(ctx context.Context, pool BtrfsOfflinePool, mountpoint string, options []string, degraded bool) error {
 	if len(pool.Devices) == 0 {
 		return fmt.Errorf("%w: no disk of the pool is present", ErrUnclearDisks)
@@ -267,7 +273,8 @@ func MountOfflinePool(ctx context.Context, pool BtrfsOfflinePool, mountpoint str
 		return fmt.Errorf("%w: %s. %s", ErrUnclearDisks, plan.reason, plan.wayOut)
 	}
 	pool = erased
-	degraded = degraded || missingDisks(pool) > missing
+	asked := degraded
+	degraded = degraded || plan.degraded || missingDisks(pool) > missing
 	for _, l := range pool.legs {
 		// ENOENT: the kernel never registered it. A path is never empty
 		// here; an empty one would forget every unmounted btrfs device.
@@ -283,7 +290,12 @@ func MountOfflinePool(ctx context.Context, pool BtrfsOfflinePool, mountpoint str
 	if err := MountPool(ctx, pool.Devices[0], mountpoint, options, degraded); err != nil {
 		return err
 	}
+	if degraded && !asked {
+		// The caller's own line can only say what it asked for.
+		slog.Warn("btrfs pool mounted degraded without its replace target", "uuid", pool.UUID, "mountpoint", mountpoint)
+	}
 	settleUnverifiedRebuild(ctx, pool.UUID, mountpoint)
+	settleUnfinishedReplaces(ctx, pool.UUID, mountpoint)
 	return nil
 }
 

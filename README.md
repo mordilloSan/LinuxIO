@@ -89,7 +89,7 @@ sudo dnf install linuxio
 ```
 
 dnf asks once to import the repository's key; compare its fingerprint with
-the one in [Releases](docs/releases.md#owner-setup) before you accept.
+the one in [Releases](docs/development/releases.md#owner-setup) before you accept.
 
 The package brings PAM, polkit and PackageKit with it, enables LinuxIO and
 starts it. The dashboard is at `https://<your-hostname>:8090`, and the address
@@ -179,7 +179,7 @@ for permissions, lifecycle, and recovery.
 
 ## Development
 
-See the [development guide](docs/development.md) for setup requirements,
+See the [development guide](docs/development/development.md) for setup requirements,
 supported targets, and configurable overrides. The [docs index](docs/README.md)
 lists the architecture, API-contract, and frontend guides.
 
@@ -239,7 +239,7 @@ LinuxIO/
 
 ## Contributing
 
-Contributions welcome! Please read the [development guide](docs/development.md) and [AGENTS.md](AGENTS.md) first.
+Contributions welcome! Please read the [development guide](docs/development/development.md) and [AGENTS.md](AGENTS.md) first.
 
 Use [conventional commits](https://www.conventionalcommits.org/) for pull requests:
 

@@ -97,7 +97,6 @@ const vmColumns: AppVirtualTableColumnDef<VMRow>[] = [
       <AppChip
         color={stateChipColor(row.original.state)}
         label={normalizeState(row.original.state)}
-        size="small"
         variant="soft"
       />
     ),

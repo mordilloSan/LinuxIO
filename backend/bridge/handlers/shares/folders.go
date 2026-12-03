@@ -1032,7 +1032,7 @@ func refuseSharedFolderSection(name string) error {
 // refuseSharedFolderPath is refuseSharedFolderSection for a path: a shared
 // folder has one section and one export, its own. With inside, a path in the
 // folder is refused too: a new plain share makes the folders missing on its
-// path, by path, as root, in a place the folder's users may write.
+// path as root, in a place the folder's users may write.
 func refuseSharedFolderPath(ctx context.Context, path string, inside bool) error {
 	folders, err := loadFolders()
 	if err != nil || len(folders) == 0 || path == "" {

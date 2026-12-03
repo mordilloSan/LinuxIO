@@ -366,6 +366,27 @@ func TestHealthAlertSaysAPoolRunsWithoutADisk(t *testing.T) {
 	}
 }
 
+// Once the automatic rebuild of a member failed, LinuxIO does not rebuild onto
+// that disk again by itself: the alert of the pool running without it no
+// longer says reconnecting the disk rebuilds the pool, whatever state the
+// member is in, and is a new occurrence, so the advice reaches the alert.
+func TestHealthAlertAfterAFailedRebuild(t *testing.T) {
+	for _, d := range []BtrfsDevice{{ID: 2, Missing: true}, {ID: 2, Missing: true, Path: "/dev/sdb"}, {ID: 2, Path: "/dev/sdb", DroppedOut: true}} {
+		fs := BtrfsFilesystem{UUID: dataUUID, Degraded: true, AutoRebuild: true, Devices: []BtrfsDevice{{ID: 1, Path: "/dev/sda"}, d}}
+		before := errorOccurrence(fs)
+		if obs := healthObservation(fs, "data", before); !strings.Contains(obs.Message, "LinuxIO") || !strings.Contains(obs.Message, "rebuilds the pool onto it") {
+			t.Fatalf("%+v: alert before the failure = %q", d, obs.Message)
+		}
+		fs.Rebuild = &BtrfsRebuild{State: RebuildFailed, DeviceID: 2, Device: "/dev/sdd", Reason: "the replace of device 2 onto /dev/sdd failed"}
+		occurrence := errorOccurrence(fs)
+		obs := healthObservation(fs, "data", occurrence)
+		if occurrence == before || strings.Contains(obs.Message, "rebuilds the pool onto it") || strings.Contains(obs.Message, "Reconnect") ||
+			!strings.Contains(obs.Message, "The automatic rebuild of device 2 failed, and LinuxIO does not rebuild onto that disk again by itself") {
+			t.Fatalf("%+v: alert after the failure = %q (occurrence %q, before %q)", d, obs.Message, occurrence, before)
+		}
+	}
+}
+
 // A replace target is no member: a pool lacking a member while its replace
 // target is present misses 1 disk, not 0, in both the boot check's alert and
 // the health run's.

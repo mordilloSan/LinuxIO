@@ -6,6 +6,7 @@ import { linuxio, LinuxIOError } from "@/api";
 import {
   foreignZramConfig,
   generatorDevice,
+  limitedCgroup,
   swapFileCreate,
   swapFileDevice,
   swapFileRow,
@@ -30,6 +31,9 @@ const mocks = vi.hoisted(() => ({
   // What the next mutation resolves with, by route, and the status the
   // host reports meanwhile (a mutation moves it, as the real host does).
   callFails: false,
+  // Docker's container list, and how often it was asked for.
+  containerCalls: 0,
+  containers: [] as unknown[],
   failWith: null as Error | null,
   hold: null as Promise<unknown> | null,
   onClose: vi.fn(),
@@ -55,6 +59,10 @@ vi.mock("@/api/calls", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/calls")>()),
   call: vi.fn(async (route: string) => {
     if (route === "tasks.list") return mocks.tasks;
+    if (route === "docker.list_containers") {
+      mocks.containerCalls += 1;
+      return mocks.containers;
+    }
     if (mocks.statusHold) await mocks.statusHold;
     if (mocks.callFails) throw new Error("the bridge did not answer");
     return mocks.status;
@@ -123,13 +131,17 @@ const diskStatus = (overrides: Partial<SwapStatus> = {}) =>
 const dialogShown = () =>
   waitFor(() => expect(screen.getByRole("dialog")).toBeVisible());
 
-const renderSection = async (status: SwapStatus) => {
+const renderSection = async (
+  status: SwapStatus,
+  { dockerAvailable = false } = {},
+) => {
   mocks.status = status;
   const queryClient = createTestQueryClient();
   const view = renderWithTanStackRouter(
     <MemoryOverflowDialog onClose={mocks.onClose} open />,
     {
       auth: { privileged: true },
+      capabilities: dockerAvailable ? { dockerAvailable } : undefined,
       queryClient,
     },
   );
@@ -156,6 +168,8 @@ afterEach(() => {
 
 beforeEach(() => {
   mocks.callFails = false;
+  mocks.containerCalls = 0;
+  mocks.containers = [];
   mocks.failWith = null;
   mocks.hold = null;
   mocks.onClose.mockClear();
@@ -636,6 +650,35 @@ describe("MemoryOverflowDialog apply", () => {
 
     expect(radio("Compressed memory only")).toBeChecked();
     expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+  });
+
+  // zswap turned on by hand reads as the mode, and a restart loses it.
+  it("applies the mode already chosen while the next start would not bring it back", async () => {
+    const unsaved = diskStatus({
+      mode: "zswap",
+      mode_saved_for_boot: false,
+      swappiness: 10,
+    });
+    mocks.results["memory.set_swap_mode"] = swapModeResult({
+      ...unsaved,
+      mode_saved_for_boot: true,
+    });
+    const { user } = await renderSection(unsaved);
+
+    expect(radio("Compressed memory with the disk as backup")).toBeChecked();
+    expect(
+      screen.getByText(
+        "On now, but not set for the next start. Apply to keep it after a restart.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() =>
+      expect(mocks.requests).toEqual([
+        { request: { mode: "zswap" }, route: "memory.set_swap_mode" },
+      ]),
+    );
+    expect(confirmStep()).not.toBeInTheDocument();
   });
 
   it("sends the selected mode without a dialog for zswap", async () => {
@@ -1909,6 +1952,176 @@ describe("MemoryOverflowDialog swap files", () => {
         undefined,
       ),
     );
+  });
+});
+
+describe("MemoryOverflowDialog memory-limited cgroups", () => {
+  const WARNING =
+    "These have a memory limit and data in swap. Bringing that data back can make Linux close them, even though the server has free memory:";
+  const BACKUP = "backup.service: limit 256 MB, 800 MB in swap";
+  const atRisk = { cgroups: [limitedCgroup()], more: 0 };
+  const warning = () => screen.queryByRole("alert");
+
+  it("warns in each step that turns a swap file off", async () => {
+    const { user } = await renderSection(
+      diskStatus({
+        devices: [zramDevice, swapFileDevice(GIB)],
+        limited_cgroups: atRisk,
+        mode: "mixed",
+        swap_files: [
+          swapFileRow({ blocks_snapshots: true, can_move: true, used: GIB }),
+        ],
+      }),
+    );
+
+    for (const [button, step] of [
+      ["Resize /swap.img", "Resize /swap.img"],
+      ["Remove /swap.img", "Remove /swap.img?"],
+      ["Move /swap.img", "Move /swap.img?"],
+      ["Apply", "Switch to compressed memory?"],
+    ]) {
+      if (button === "Apply") await user.click(radio("Compressed memory only"));
+      await user.click(screen.getByRole("button", { name: button }));
+      await screen.findByRole("dialog", { name: step });
+      expect(warning()).toHaveTextContent(WARNING);
+      expect(warning()).toHaveTextContent(BACKUP);
+      await user.click(screen.getByRole("button", { name: "Back" }));
+      await screen.findByRole("dialog", { name: "Memory overflow" });
+    }
+    expect(mocks.requests).toEqual([]);
+  });
+
+  it("says nothing of cgroups in a step that takes no swap away", async () => {
+    const { user } = await renderSection(
+      diskStatus({ limited_cgroups: atRisk }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Create a swap file" }),
+    );
+    await screen.findByRole("dialog", { name: "Create a swap file" });
+    expect(warning()).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])(
+    "asks before bringing parked data back only while one is at risk (%s)",
+    async (risky) => {
+      mocks.results["memory.drain_swap"] = diskStatus();
+      const { user } = await renderSection(
+        diskStatus({
+          can_drain: true,
+          devices: [swapFileDevice(1.5 * GIB)],
+          drain_blocked_reason: "",
+          limited_cgroups: risky ? atRisk : { cgroups: [], more: 0 },
+        }),
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "Bring back to memory" }),
+      );
+      if (risky) {
+        const step = await screen.findByRole("dialog", {
+          name: "Bring back to memory?",
+        });
+        expect(step).toHaveTextContent(
+          "Each swap file that holds data is turned off and on again, which brings its data back to memory.",
+        );
+        expect(warning()).toHaveTextContent(BACKUP);
+        expect(mocks.requests).toEqual([]);
+        // Back returns to the banner's button.
+        await user.click(screen.getByRole("button", { name: "Back" }));
+        expect(
+          await screen.findByRole("button", { name: "Bring back to memory" }),
+        ).toHaveFocus();
+        await user.click(
+          screen.getByRole("button", { name: "Bring back to memory" }),
+        );
+        await screen.findByRole("dialog", { name: "Bring back to memory?" });
+        await user.click(
+          screen.getByRole("button", { name: "Bring back to memory" }),
+        );
+      }
+
+      await waitFor(() =>
+        expect(mocks.requests).toEqual([
+          { request: {}, route: "memory.drain_swap" },
+        ]),
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "asks before leaving zram only while one is at risk (%s)",
+    async (risky) => {
+      mocks.results["memory.set_swap_mode"] = swapModeResult(
+        swapStatus({ devices: [swapPartitionDevice()], mode: "disk" }),
+      );
+      const { user } = await renderSection(
+        swapStatus({
+          devices: [zramDevice, swapPartitionDevice()],
+          limited_cgroups: risky ? atRisk : { cgroups: [], more: 0 },
+        }),
+      );
+
+      await user.click(radio("Disk only"));
+      await user.click(screen.getByRole("button", { name: "Apply" }));
+      if (risky) {
+        const step = await screen.findByRole("dialog", {
+          name: "Switch to disk only?",
+        });
+        expect(step).toHaveTextContent(
+          "Compressed memory is turned off, which brings its data back to memory.",
+        );
+        expect(warning()).toHaveTextContent(BACKUP);
+        expect(mocks.requests).toEqual([]);
+        await user.click(screen.getByRole("button", { name: "Apply" }));
+      }
+
+      await waitFor(() =>
+        expect(mocks.requests).toEqual([
+          { request: { mode: "disk" }, route: "memory.set_swap_mode" },
+        ]),
+      );
+    },
+  );
+
+  it("names a container from Docker's list, and by its id without Docker", async () => {
+    const id = "ab".repeat(32);
+    const status = diskStatus({
+      limited_cgroups: {
+        cgroups: [
+          limitedCgroup({
+            container_id: id,
+            path: `/system.slice/docker-${id}.scope`,
+            unit: `docker-${id}.scope`,
+          }),
+        ],
+        more: 0,
+      },
+    });
+    mocks.containers = [{ Id: id, Names: ["/web"] }];
+    const docker = await renderSection(status, { dockerAvailable: true });
+
+    await docker.user.click(
+      screen.getByRole("button", { name: "Remove /swap.img" }),
+    );
+    await waitFor(() =>
+      expect(warning()).toHaveTextContent(
+        "container web: limit 256 MB, 800 MB in swap",
+      ),
+    );
+    docker.unmount();
+
+    mocks.containerCalls = 0;
+    const plain = await renderSection(status);
+    await plain.user.click(
+      screen.getByRole("button", { name: "Remove /swap.img" }),
+    );
+    expect(warning()).toHaveTextContent(
+      "container abababababab: limit 256 MB, 800 MB in swap",
+    );
+    // Without Docker the list is not asked for.
+    expect(mocks.containerCalls).toBe(0);
   });
 });
 

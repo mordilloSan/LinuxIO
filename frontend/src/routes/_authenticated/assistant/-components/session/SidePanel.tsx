@@ -74,7 +74,6 @@ export default function SidePanel({ side }: { side: SideSession }) {
               send();
             }
           }}
-          size="small"
           value={draft}
         />
         {running ? (

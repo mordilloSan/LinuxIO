@@ -346,7 +346,6 @@ const DockerDaemonSettingsSection = () => {
               // Overlay and plain-copy driver names differ between the stores.
               patchKey("storage_driver", "");
             }}
-            size="small"
             value={draft.image_store}
           >
             <option value="">
@@ -362,7 +361,6 @@ const DockerDaemonSettingsSection = () => {
             fullWidth
             label="Storage driver"
             onChange={(event) => patchKey("storage_driver", event.target.value)}
-            size="small"
             value={draft.storage_driver}
           >
             <option value="">
@@ -418,7 +416,6 @@ const DockerDaemonSettingsSection = () => {
             onChange={(event) => patchKey("log_max_size", event.target.value)}
             placeholder="10m"
             shrinkLabel
-            size="small"
             value={draft.log_max_size}
           />
           <AppTextField
@@ -432,7 +429,6 @@ const DockerDaemonSettingsSection = () => {
             onChange={(event) => patchKey("log_max_file", event.target.value)}
             placeholder="3"
             shrinkLabel
-            size="small"
             value={draft.log_max_file}
           />
         </SettingsGrid>
@@ -458,7 +454,6 @@ const DockerDaemonSettingsSection = () => {
             }
             placeholder="172.20.0.0/16"
             shrinkLabel
-            size="small"
             value={draft.address_pool_base}
           />
           <AppTextField
@@ -475,7 +470,6 @@ const DockerDaemonSettingsSection = () => {
             }
             placeholder="24"
             shrinkLabel
-            size="small"
             type="number"
             value={draft.address_pool_size || ""}
           />
