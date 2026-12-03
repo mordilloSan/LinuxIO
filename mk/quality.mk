@@ -8,7 +8,8 @@ GO_TEST_PKGS ?= ./...
 check-actions: ensure-actionlint ## Validate GitHub Actions workflows
 	@"$(actionlint)"
 
-check-docs: ## Verify the docs index, and that paths and links named in docs exist
+# dev-prep: a doc names the frontend build folder, which a fresh clone lacks.
+check-docs: dev-prep ## Verify the docs index, and that paths and links named in docs exist
 	@bash "$(scripts_dir)/check-doc-links.sh"
 
 check-make-vars: ## Check that every variable a command line in the repository passes to make is in command_line_vars
