@@ -7,6 +7,10 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/ebitengine/purego"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	systemmodel "github.com/mordilloSan/LinuxIO/backend/monitoring/internal/domain/system"
 )
 
@@ -237,4 +241,33 @@ func TestNVMLCollectDropsALostGPU(t *testing.T) {
 	if gpu := c.gm.GpuDataMap["1"]; gpu == nil || gpu.Name != "GPU B" || gpu.Count != 1 {
 		t.Fatalf("GPU 1 read again = %+v, want a new entry with one sample", gpu)
 	}
+}
+
+// TestNVMLCollectorReadsTheHostGPU runs the collector against the host's own
+// NVML, where there is one: every other test here hands the readers a fake.
+func TestNVMLCollectorReadsTheHostGPU(t *testing.T) {
+	lib, err := openLibrary(getNVMLPath())
+	if err != nil {
+		t.Skipf("no NVML library on this host: %v", err)
+	}
+	require.NoError(t, purego.Dlclose(lib))
+
+	gm, err := NewManager()
+	require.NoError(t, err)
+	require.NotNil(t, gm)
+
+	collector := &nvmlCollector{gm: gm}
+	if err := collector.init(); err != nil {
+		t.Skipf("NVML is installed but has no GPU to read: %v", err)
+	}
+	t.Cleanup(func() { nvmlShutdown() })
+	if len(collector.devices) == 0 {
+		t.Skip("NVML reports no GPU")
+	}
+
+	collector.collect()
+
+	gpu, ok := gpuDataForTest(gm, "0")
+	require.True(t, ok, "the first GPU NVML lists is in the map after a collect")
+	assert.NotEmpty(t, gpu.Name)
 }

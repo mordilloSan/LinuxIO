@@ -29,6 +29,15 @@ func startManagerForTest(t *testing.T, gm *Manager) {
 	require.NoError(t, gm.Start(ctx))
 }
 
+// withoutNVMLLibrary makes NVML fail to load for the test. PATH hides
+// nvidia-smi and not the library, which the dynamic loader finds on its own.
+func withoutNVMLLibrary(t *testing.T) {
+	t.Helper()
+	name := nvmlLibraryName
+	nvmlLibraryName = filepath.Join(t.TempDir(), "libnvidia-ml.so.1")
+	t.Cleanup(func() { nvmlLibraryName = name })
+}
+
 // gpuDataForTest copies a GPU entry under the manager's mutex. Collector
 // goroutines create and mutate GpuDataMap entries while holding that same
 // lock, so a test running alongside them must not read the map directly. The
@@ -1602,6 +1611,7 @@ echo '{"card0": {"Temperature (Sensor edge) (C)": "49.0", "Current Socket Graphi
 }
 
 func TestNewManagerPriorityNvmlFallbackToNvidiaSmi(t *testing.T) {
+	withoutNVMLLibrary(t)
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("GPU_COLLECTOR", "nvml,nvidia-smi")
@@ -1657,6 +1667,7 @@ func TestCollectorDefinitionsNvmlDoesNotRequireNvidiaSmi(t *testing.T) {
 }
 
 func TestNewManagerConfiguredNvmlBypassesCapabilityGate(t *testing.T) {
+	withoutNVMLLibrary(t)
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("GPU_COLLECTOR", "nvml")

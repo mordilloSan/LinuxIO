@@ -16,7 +16,7 @@ func openLibrary(name string) (uintptr, error) {
 }
 
 func getNVMLPath() string {
-	return "libnvidia-ml.so.1"
+	return nvmlLibraryName
 }
 
 func hasSymbol(lib uintptr, symbol string) bool {
