@@ -71,7 +71,9 @@ can end it with a close frame. That is what lets a reloaded page take its
 shell before the bridge has seen the old connection close; a duplicated tab,
 which copies the name, takes the shell from its original the same way, and the
 original is told so in a progress frame, `{"notice":"..."}`, whose text it
-prints in place of "The shell has ended".
+prints in place of "The shell has ended". The notice waits its turn behind a
+write of the shell's output under way, for a second at most on a stream that
+takes no writes.
 The page that comes back is a new terminal, so the bridge shows it what it
 missed, between two progress frames, `{"replay":true}` and
 `{"replay":false}`:

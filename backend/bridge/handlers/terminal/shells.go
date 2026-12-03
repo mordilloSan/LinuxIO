@@ -103,6 +103,10 @@ type noticeMark struct {
 	Notice string `json:"notice"`
 }
 
+// noticeWait is how long a page taking a shell waits to tell the page that
+// had it, when that page's stream takes no writes.
+const noticeWait = time.Second
+
 const (
 	noticeTaken = "This shell is now open in another tab or window. Reset terminal starts a new one here."
 	noticeFull  = "This sign-in has too many terminals open. Close one to open another."
@@ -242,14 +246,15 @@ func (sh *shell) attach(stream net.Conn, cols, rows int) *attachment {
 	sh.mu.Unlock()
 
 	if old != nil {
-		// Said only when nothing is being written to it: a stream that takes
-		// no writes must not hold up the page that has the shell now.
-		if old.write.TryLock() {
-			if err := ipc.WriteProgress(old.stream, streamrelay.StreamID, noticeMark{Notice: noticeTaken}); err != nil {
-				slog.Debug("failed to tell a page that its shell went to another", "error", err)
-			}
-			old.write.Unlock()
+		// A write of the shell's output may be under way. The deadline ends
+		// one to a stream that takes no writes, so the page that has the
+		// shell now waits no longer than that for the notice's turn.
+		_ = old.stream.SetWriteDeadline(time.Now().Add(noticeWait))
+		old.write.Lock()
+		if err := ipc.WriteProgress(old.stream, streamrelay.StreamID, noticeMark{Notice: noticeTaken}); err != nil {
+			slog.Debug("failed to tell a page that its shell went to another", "error", err)
 		}
+		old.write.Unlock()
 		_ = old.stream.Close()
 	}
 	if replay != nil {
