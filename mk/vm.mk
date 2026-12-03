@@ -59,6 +59,14 @@ vm_lock = source "$(vm_lock_lib)" && vm_lock "$(vm_script)" $(2) $(1) || exit 1
 vm_keep_lock = source "$(vm_lock_lib)" && vm_keep_lock "$(vm_script)" $(vm_one) || exit 1
 
 ##@ Test VM|yellow
+# Whether this host can run the test VMs at all, before a target builds for
+# them: virsh reaching qemu:///system, the default network and pool, and KVM.
+# Every lack is named with what fixes it, which is make setup-vm for most.
+check-vm-host: ## Check that this host has what the test VMs need (libvirt, its default network and pool, KVM)
+	@set -e
+	@"$(vm_script)" host-check
+	@echo "✅ This host can run the test VMs"
+
 vm-create: ## Create the test VM (VM=2 for one more) from the Ubuntu 26.04 cloud image (DISTRO=fedora: Fedora 45, DISTRO=debian: Debian 13) and snapshot it as clean
 	@$(call vm_lock,$(vm_one),lock)
 	@"$(vm_script)" create
@@ -265,7 +273,7 @@ endef
 # (playwright.vm.config.ts).
 vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,--project=specs) $(if $(PLAYWRIGHT_ARGS),$(PLAYWRIGHT_ARGS),$(if $(filter fedora,$(DISTRO)),$(vm_fedora_specs)))
 
-test-vm-browser-rerun: ensure-node setup-frontend ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
+test-vm-browser-rerun: ensure-node setup-frontend check-frontend-browser ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
 	@set -e
 	@$(call vm_lock,$(vm_numbers),lock)
 	@trap '$(vm_stop_all)' EXIT
@@ -294,7 +302,7 @@ endef
 # --project=release-update reverts its VMs and installs nothing, since that
 # spec starts from a VM with no LinuxIO.
 test-vm-browser: export LINUXIO_VM_UPDATE_BUILD = $(vm_update_build)
-test-vm-browser: build-nocheck vm-update-build ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs, then the release-update spec on a VM reverted again
+test-vm-browser: check-frontend-browser build-nocheck vm-update-build ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs, then the release-update spec on a VM reverted again
 	@set -e
 	@$(if $(VM),$(call vm_lock,$(VM),lock),$(call vm_lock,,pick $(call vm_want)))
 	@trap '$(vm_stop_all)' EXIT

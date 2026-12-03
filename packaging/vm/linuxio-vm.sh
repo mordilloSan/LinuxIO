@@ -31,7 +31,7 @@
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
 #        nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach |
 #        stop | reset | update | destroy | existing | locks N...|all |
-#        lock N:FD... | pick WANT N:FD... | running |
+#        lock N:FD... | pick WANT N:FD... | running | host-check |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
 set -euo pipefail
 
@@ -1897,7 +1897,49 @@ vm_new_lines() {
 	echo "$i"
 }
 
-[[ "$(v uri 2>/dev/null)" == qemu:///system ]] || die "virsh cannot reach qemu:///system (is this user in the libvirt group?)"
+# Why virsh does not answer on this host, in one line; nothing when it does.
+# make setup-vm (scripts/setup-vm.sh) installs and sets up what is named here.
+host_unreachable() {
+	local user
+	if ! command -v virsh >/dev/null 2>&1; then
+		echo "libvirt is not installed (no virsh): run make setup-vm"
+		return
+	fi
+	[[ "$(v uri 2>/dev/null)" != qemu:///system ]] || return 0
+	user="$(id -un)"
+	if [[ " $(id -nG) " == *" libvirt "* ]]; then
+		echo "virsh cannot reach qemu:///system though this user is in the libvirt group: is libvirt running? make setup-vm starts it"
+	elif [[ " $(id -nG "$user") " == *" libvirt "* ]]; then
+		# id with a name reads the group database, without one this process.
+		echo "virsh cannot reach qemu:///system: ${user} joined the libvirt group after this session began, so log out and in again (on WSL: wsl --shutdown from Windows)"
+	else
+		echo "virsh cannot reach qemu:///system: ${user} is not in the libvirt group, run make setup-vm"
+	fi
+}
+
+# The rest of what a VM needs of the host, each lack on a line of its own, for
+# make check-vm-host and the start of test-vm-all and test-full. The network
+# and the pool are looked up in the lists of active ones, which carry no
+# translated words.
+host_check() {
+	local lacks=0
+	if ! grep -qx -- "$NETWORK" <<<"$(v net-list --name)"; then
+		say "the libvirt network '${NETWORK}' is not active: run make setup-vm"
+		lacks=1
+	fi
+	if ! grep -qx -- "$POOL" <<<"$(v pool-list --name)"; then
+		say "the libvirt storage pool '${POOL}' is not active: run make setup-vm"
+		lacks=1
+	fi
+	if [[ ! -e /dev/kvm ]]; then
+		say "no /dev/kvm: the VMs are KVM domains (on WSL: nestedVirtualization=true under [wsl2] in .wslconfig)"
+		lacks=1
+	fi
+	return "$lacks"
+}
+
+unreachable="$(host_unreachable)"
+[[ -z $unreachable ]] || die "$unreachable"
 
 # A command run outside each may print below the rows each drew, so it ends
 # them (see each).
@@ -1947,6 +1989,7 @@ pick)
 	;;
 # Exits 0 when the VM is running: make vm-ssh VM_KEEP=1 locks one that is not.
 running) [[ "$(domain_state)" == running ]] ;;
+host-check) host_check ;;
 prepare) prepare "${2:-}" ;;
 test)
 	shift
@@ -1956,5 +1999,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac

@@ -77,6 +77,12 @@ ensure-actionlint: ensure-go ## Install actionlint (built with local Go @GO@)
 setup-system: ## Install the distribution packages development needs, with apt or dnf through sudo
 	@SUDO="$(SUDO)" "$(scripts_dir)/setup-system.sh"
 
+# What the test VMs need on this host, the other step that needs root: QEMU,
+# libvirt with its default network and pool, and the caller in the libvirt
+# group. make check-vm-host (mk/vm.mk) says whether it is all there.
+setup-vm: ## Install QEMU and libvirt for the test VMs and set up their network, pool and group, through sudo
+	@SUDO="$(SUDO)" "$(scripts_dir)/setup-vm.sh"
+
 # Everything a fresh checkout needs for make test and make build that needs no
 # root. Playwright Chromium (setup-frontend-browser) is a large download only
 # browser tests use, and the distribution's packages are setup-system's.

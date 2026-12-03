@@ -9,6 +9,9 @@ repo_root="$1" log_dir="$2"
 make_cmd="${MAKE:-make}"
 shown="${log_dir#"$repo_root"/}"
 
+# A host with no libvirt would fail all four the same way, each after its build.
+"$make_cmd" --no-print-directory check-vm-host || exit 1
+
 failed=0 stopped=0 recap=()
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then ok=$'\e[32m✓\e[0m' bad=$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
 # Ctrl-C reaches the target running too; the loop ends once it has stopped.

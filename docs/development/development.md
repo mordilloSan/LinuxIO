@@ -23,11 +23,19 @@ and the longer shell programs behind them in `scripts/`.
 
 ## Prerequisites
 
-Two targets install what development needs:
+Two targets install what development and `make test` need:
 
 ```sh
 make setup-system   # the distribution's packages, with apt or dnf through sudo
 make setup          # Node, the Go tools and the frontend packages, without root
+```
+
+Two more install what the browser tests and the test VMs need, and with them
+`make test-full` has everything:
+
+```sh
+make setup-frontend-browser   # Playwright Chromium, a download into ~/.cache/ms-playwright
+make setup-vm                 # QEMU and libvirt for the test VMs, through sudo
 ```
 
 Only git, to clone the repository, and GNU Make have to be there first
@@ -75,19 +83,52 @@ The build reaches Node through the pinned version's own folder
 `make check-c-build-deps` names a missing C compiler, `libsystemd-dev` or
 `libpam-dev` without installing anything.
 
-### What neither installs
+### What `make setup-vm` installs
+
+`scripts/setup-vm.sh` installs what the [Test VM](#test-vm) needs on this host
+and sets it up, through `sudo` like `setup-system`:
+
+| | Debian, Ubuntu | Fedora, RHEL |
+| --- | --- | --- |
+| The hypervisor | `qemu-system-x86`, `qemu-utils` | `qemu-kvm` |
+| libvirt, `virsh` and the default network | `libvirt-daemon-system`, `libvirt-clients`, `libvirt-daemon-config-network`, `dnsmasq-base` | `libvirt-daemon-kvm`, `libvirt-client`, `libvirt-daemon-config-network` |
+| What the VM script calls besides `virsh` | `curl`, `openssl`, `python3`, `openssh-client` | `curl`, `openssl`, `python3`, `openssh-clients` |
+
+It then starts libvirt now and at boot (`libvirtd.service` on Debian and
+Ubuntu, the per-driver `virt*d.socket` units on Fedora), defines the `default`
+NAT network and the `default` storage pool (`/var/lib/libvirt/images`) when
+they are missing, starts both and sets them to start at boot, and adds you to
+the `libvirt` group. It only adds: a network or pool named `default` that
+exists is never redefined, and no domain or volume is touched. A second run
+changes nothing.
+
+The group reaches your shells at the next login, so log out and in again
+before the first VM target; on WSL that is `wsl --shutdown` from Windows. WSL
+also needs systemd (`systemd=true` under `[boot]` in `/etc/wsl.conf`), which
+the script checks before it installs, and nested virtualisation for
+`/dev/kvm`, which it names at the end when it is missing.
+
+`make check-vm-host` says whether the host is ready, and names each thing that
+is not with what fixes it: `virsh` reaching `qemu:///system`, the `default`
+network and pool being active, and `/dev/kvm`.
+
+### What none of them installs
 
 - `systemd-analyze`, which `check-systemd` (part of `make test`) needs: it
   comes with systemd.
-- Playwright Chromium, for the browser tests: `make setup-frontend-browser`
-  downloads it.
+- Playwright Chromium, for the browser tests, is not part of `make setup`,
+  since it is a large download only they use: `make setup-frontend-browser`
+  downloads it. `make check-frontend-browser` says whether the Chromium of the
+  Playwright version in `package.json` is there; `test-frontend-browser`,
+  `test-vm-browser` and `test-vm-browser-rerun` run it first, so a missing
+  browser is one line naming the target instead of every spec failing to
+  launch.
 - Docker with its Compose plugin, optional. With `docker` on PATH, `make test`
   also runs the two Compose validation tests in
   `backend/bridge/handlers/docker/compose_test.go`, which skip without it.
   `make test-docker-update-integration` needs a running Docker daemon with
   Compose; the test VM's `docker` suite runs the same tests in a VM and needs
   no Docker on the host.
-- libvirt and the tools the VM script calls, for the [Test VM](#test-vm).
 
 The package itself needs only PAM, polkit, PackageKit and systemd
 ([Packages](../packaging.md#installing)). Docker and the other optional host
@@ -145,6 +186,12 @@ needs a browser, the network or the test VMs.
 time and fails when one failed, Ctrl-C ends it once the target running stops,
 and it takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`. It runs as long as
 `test-vm-all` and a few minutes more, and it is the owner's to run.
+
+Before anything is built it runs `check-frontend-browser` and `check-vm-host`,
+both of them, and does not start when either fails: a host with no Playwright
+Chromium or no libvirt is told so at once, with the target that installs each
+(`setup-frontend-browser`, `setup-vm`), and the last run's logs stay.
+`test-vm-all` starts with `check-vm-host` in the same way.
 
 Its recap names each one's log and is also kept in
 `.cache/test-logs/test-full/recap.log`, beside `make test`'s output
@@ -336,13 +383,16 @@ the tools are installed, a round trip with a key of its own.
 real kernel, systemd or Docker. `packaging/vm/linuxio-vm.sh` does the work on
 `qemu:///system`, so it needs `virsh`, membership in the `libvirt` group, the
 `default` NAT network (`192.168.122.1`), `curl`, `openssl` and `python3`, but no
-`sudo`. It touches only the `linuxio-e2e*` domains and their `linuxio-e2e*`
+`sudo`. `make setup-vm` installs and sets up all of it, once, with `sudo`
+([What `make setup-vm` installs](#what-make-setup-vm-installs)), and
+`make check-vm-host` says what is missing. It touches only the `linuxio-e2e*` domains and their `linuxio-e2e*`
 volumes in the `default` pool. Its state (the cloud image cache, the SSH key
 and the login) lives in `~/.cache/linuxio-vm`.
 
 ### Commands
 
 ```sh
+make check-vm-host          # whether this host has what the VMs need, and what to run when not
 make test-vm-browser        # everything below that a browser run needs, in one go
 make test-vm-backend        # the same for the root suites, shared out between the VMs
 make test-vm-all            # both of the above on Ubuntu, then on Fedora what is written for it
@@ -1243,7 +1293,7 @@ an intentional user-local tool directory.
 | `GOVULNCHECK_VERSION` | the pin in `packaging/build/pins.env` | govulncheck version installed by Make. |
 | `ACTIONLINT` | `$(GO_TOOLS_DIR)/bin/actionlint` | actionlint executable, which `check-actions` runs. |
 | `ACTIONLINT_VERSION` | the pin in `packaging/build/pins.env` | actionlint version installed by Make. |
-| `SUDO` | `sudo` | The command `setup-system` and `localinstall` run the package manager through. |
+| `SUDO` | `sudo` | The command `setup-system`, `setup-vm` and `localinstall` run the package manager through. |
 | `GOLANGCI_LINT_OPTS` | `--modules-download-mode=mod` | Additional golangci-lint options. |
 
 Go is not installed by `make setup`: any Go 1.21 or newer on PATH works
@@ -1397,7 +1447,7 @@ colour, as every dashboard card's does.
 `make help --full` is not possible, because Make parses dashed words itself.
 The full index groups the supported targets as follows:
 
-- setup: `setup-system`, `setup`, `setup-frontend`, `ensure-node`, `ensure-go`,
+- setup: `setup-system`, `setup`, `setup-vm`, `setup-frontend`, `ensure-node`, `ensure-go`,
   `ensure-golint`, `ensure-modernize`, `ensure-deadcode`, `ensure-govulncheck`,
   `ensure-actionlint`,
   `update-deps`, `update-go-deps`, `update-build-pins`, `update-agent-pins`,
@@ -1405,7 +1455,8 @@ The full index groups the supported targets as follows:
 - frontend checks: `lint`, `lint-only`, `format-frontend` (Oxfmt alone, for
   when Oxlint fails on files you are not changing), `tsc`, `tsc-only`, `test-frontend`,
   `test-frontend-only`, `lint-ci`, `tsc-ci`, `test-frontend-ci`,
-  `check-frontend`, `setup-frontend-browser`, `test-frontend-browser`,
+  `check-frontend`, `setup-frontend-browser`, `check-frontend-browser`,
+  `test-frontend-browser`,
   `update-frontend-screenshots`
 - backend checks: `golint`, `golint-only`, `test-backend`, `test-go`, `deadcode`,
   `deadcode-only`, `check-backend`, `test-auth`, `test-auth-protocol`,
@@ -1421,7 +1472,7 @@ The full index groups the supported targets as follows:
 - installation: `localinstall`, `package-root`, `package-deb`,
   `package-rpm`, `test-packages`, `test-packaging-scripts`, `repo-apt`,
   `repo-rpm`
-- test VM: `test-vm-browser`, `vm-create`, `vm-install`, `vm-ssh`, `vm-stop`, `vm-reset`, `vm-update`, `vm-update-build`, `vm-destroy`,
+- test VM: `check-vm-host`, `test-vm-browser`, `vm-create`, `vm-install`, `vm-ssh`, `vm-stop`, `vm-reset`, `vm-update`, `vm-update-build`, `vm-destroy`,
   `vm-test-btrfs-integration`, `vm-test-memory-integration`,
   `vm-test-filebrowser-root`, `vm-test-relay-root`, `test-vm-backend`,
   `test-vm-browser-rerun`, `test-vm-all`

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Install the distribution packages LinuxIO's development needs, with apt or
 # dnf through SUDO. What needs no root (Node, the Go tools, the frontend
-# packages) is `make setup`; the test VMs' libvirt and Docker are not installed
-# here (docs/development/development.md, "Prerequisites").
+# packages) is `make setup`; the test VMs' libvirt is `make setup-vm`, and
+# Docker is not installed here (docs/development/development.md,
+# "Prerequisites").
 #
 # The required packages are installed in one transaction and a failure ends
 # the script. The optional ones are tried together and then one by one, so a

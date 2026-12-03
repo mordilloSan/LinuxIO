@@ -306,14 +306,14 @@ $(quiet_aliases): ## Run a validation target with compact output and a saved ful
 # placeholder assets, the auth frame tool) are deliberately not phony.
 .PHONY: default help help-full help-overrides $(quiet_aliases)
 .PHONY: ensure-node ensure-go ensure-golint ensure-deadcode ensure-modernize ensure-govulncheck ensure-actionlint
-.PHONY: setup setup-system setup-frontend update-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
+.PHONY: setup setup-system setup-vm setup-frontendupdate-deps update-go-deps update-build-pins update-agent-pins record-subagent-trace ci-frontend-deps
 .PHONY: lint lint-only lint-ci lint-ci-only tsc tsc-only tsc-ci golint golint-only
 .PHONY: test test-full check-actions check-docs check-make-vars check-systemd check-frontend check-backend
-.PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser test-frontend-browser update-frontend-screenshots
+.PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser check-frontend-browser test-frontend-browser update-frontend-screenshots
 .PHONY: test-backend test-go test-auth test-auth-protocol test-auth-pam
 .PHONY: test-packaging-scripts test-indexer-systemd-integration test-docker-update-integration test-assistant-agent-integration test-btrfs-integration
 .PHONY: deadcode deadcode-only analyze analyze-auth bundle-metrics compiler-coverage check-c-build-deps
 .PHONY: dev-prep dev dev-stop dev-status-install dev-status-uninstall generate
 .PHONY: build build-nocheck fastbuild build-vite build-backend build-bridge build-cli build-docker-update build-indexer build-monitoring build-worker build-claude-relay build-auth build-leak-profile build-go-binaries build-binaries third-party-notices print-binaries print-bin-dir
 .PHONY: localinstall package-root package-deb package-rpm clean cloc
-.PHONY: vm-create vm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser vm-test-btrfs-integration vm-test-memory-integration vm-test-filebrowser-root vm-test-relay-root test-vm-browser-rerun test-vm-backend test-vm-all
+.PHONY: check-vm-host vm-createvm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser vm-test-btrfs-integration vm-test-memory-integration vm-test-filebrowser-root vm-test-relay-root test-vm-browser-rerun test-vm-backend test-vm-all

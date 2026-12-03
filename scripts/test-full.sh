@@ -11,6 +11,14 @@ repo_root="$1" log_dir="$2" browser_log="$3" agent_log="$4" vm_all_logs="$5" bui
 make_cmd="${MAKE:-make}"
 shown() { printf '%s' "${1#"$repo_root"/}"; }
 
+# What two of the four need and no target installs unasked: Playwright's
+# Chromium and libvirt for the test VMs. Both checks run, so every lack is
+# named at once, before anything is built and before the last run's logs go.
+if ! "$make_cmd" --no-print-directory -k check-frontend-browser check-vm-host; then
+	echo "❌ test-full did not start: this host lacks the above" >&2
+	exit 1
+fi
+
 failed=0 stopped=0 recap=() started="$(date '+%F %T')"
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then ok=$'\e[32m✓\e[0m' bad=$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
 # Ctrl-C reaches the target running too; the loop ends once it has stopped.
