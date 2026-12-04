@@ -6,16 +6,24 @@ import {
   createTestQueryClient,
   renderWithTanStackRouter,
   screen,
+  waitFor,
 } from "@/test/render";
 
 import AppUpdateBanner from "./AppUpdateBanner";
 
-const mocks = vi.hoisted(() => ({ refreshSources: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  listTasks: vi.fn(),
+  refreshSources: vi.fn(),
+}));
 
 vi.mock("@/api", async () => {
   const actual = await vi.importActual<typeof import("@/api")>("@/api");
   return {
     ...actual,
+    call: (route: string, ...rest: unknown[]) =>
+      route === "tasks.list"
+        ? mocks.listTasks()
+        : (actual.call as (...args: unknown[]) => unknown)(route, ...rest),
     linuxio: {
       ...actual.linuxio,
       updates: {
@@ -31,6 +39,7 @@ vi.mock("@/api", async () => {
 beforeEach(() => {
   localStorage.clear();
   mocks.refreshSources.mockClear();
+  mocks.listTasks.mockReset().mockResolvedValue([]);
 });
 
 const renderBanner = (
@@ -78,7 +87,7 @@ describe("AppUpdateBanner", () => {
   it("refreshes the update sources once an hour while no update is listed", async () => {
     const first = renderBanner({ current_version: "v0.55.0" });
     expect(await screen.findByText("Page")).toBeInTheDocument();
-    expect(mocks.refreshSources).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.refreshSources).toHaveBeenCalledTimes(1));
     // As a background refresh, whose failure raises no alert.
     expect(mocks.refreshSources).toHaveBeenCalledWith({ background: true });
     first.unmount();
@@ -87,6 +96,20 @@ describe("AppUpdateBanner", () => {
     renderBanner({ current_version: "v0.55.0" });
     expect(await screen.findByText("Page")).toBeInTheDocument();
     expect(mocks.refreshSources).toHaveBeenCalledTimes(1);
+    expect(mocks.listTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the sources alone, and the hour unspent, while a package update runs", async () => {
+    mocks.listTasks.mockResolvedValue([
+      { id: "t1", state: "running", type: "packages.update" },
+    ]);
+    renderBanner({ current_version: "v0.55.0" });
+
+    expect(await screen.findByText("Page")).toBeInTheDocument();
+    await waitFor(() => expect(mocks.listTasks).toHaveBeenCalled());
+    await mocks.listTasks.mock.results[0].value;
+    expect(mocks.refreshSources).not.toHaveBeenCalled();
+    expect(localStorage.length).toBe(0);
   });
 
   it("renders nothing to a session that cannot install the update", async () => {

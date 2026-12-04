@@ -5,11 +5,10 @@ import { endpointQueryPrefix } from "@/api/query-keys";
 
 const mocks = vi.hoisted(() => ({
   refreshCache: vi.fn(),
-  // What the page's refresh mutation was given, and what it last answered.
+  // What the page's refresh mutation was given.
   refreshConfig: undefined as
     | { success: (result: RefreshCacheResult) => Promise<void> }
     | undefined,
-  refreshResult: undefined as RefreshCacheResult | undefined,
   toastSuccess: vi.fn(),
   toastWarning: vi.fn(),
   updateAll: vi.fn(),
@@ -43,11 +42,7 @@ vi.mock("@/api", async () => {
         refresh_cache: {
           useMutation: (config: typeof mocks.refreshConfig) => {
             mocks.refreshConfig = config;
-            return {
-              data: mocks.refreshResult,
-              isPending: false,
-              mutate: mocks.refreshCache,
-            };
+            return { isPending: false, mutate: mocks.refreshCache };
           },
         },
       },
@@ -99,6 +94,21 @@ const update = (info_enum: number, package_id: string): Update => ({
   version: "1.0",
 });
 
+// A finished refresh under the route's key, the page's own or the banner's.
+const refreshed = async (
+  queryClient: ReturnType<typeof createTestQueryClient>,
+  result: RefreshCacheResult,
+) => {
+  await queryClient
+    .getMutationCache()
+    .build(queryClient, {
+      gcTime: Infinity,
+      mutationKey: endpointQueryPrefix("updates.refresh_cache"),
+      mutationFn: async () => result,
+    })
+    .execute(undefined);
+};
+
 describe("UpdatesPage", () => {
   it("counts and submits only currently actionable updates", async () => {
     mocks.updates = [update(11, "ready"), update(9, "later")];
@@ -143,36 +153,32 @@ describe("UpdatesPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("says when the last refresh could not read LinuxIO's repository", () => {
+  it("says when the last refresh, the banner's included, could not read LinuxIO's repository", async () => {
     mocks.updates = [];
-    mocks.refreshResult = {
+    const queryClient = createTestQueryClient();
+    await refreshed(queryClient, {
       own_repository_error:
         'Failed to download metadata for repository "linuxio"',
-    };
-    try {
-      render(<UpdatesPage />);
+    });
+    render(<UpdatesPage />, { queryClient });
 
-      const alert = screen.getByRole("alert");
-      expect(alert).toHaveTextContent(
-        "LinuxIO's package repository could not be read",
-      );
-      expect(alert).toHaveTextContent(
-        'The package manager reported: Failed to download metadata for repository "linuxio"',
-      );
-    } finally {
-      mocks.refreshResult = undefined;
-    }
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "LinuxIO's package repository could not be read",
+    );
+    expect(alert).toHaveTextContent(
+      'The package manager reported: Failed to download metadata for repository "linuxio"',
+    );
   });
 
-  it("says nothing of LinuxIO's repository when the refresh read it", () => {
+  it("says nothing of LinuxIO's repository once a later refresh read it", async () => {
     mocks.updates = [];
-    mocks.refreshResult = {};
-    try {
-      render(<UpdatesPage />);
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    } finally {
-      mocks.refreshResult = undefined;
-    }
+    const queryClient = createTestQueryClient();
+    await refreshed(queryClient, { own_repository_error: "unreadable" });
+    await refreshed(queryClient, {});
+    render(<UpdatesPage />, { queryClient });
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("warns in the refresh's toast instead of reporting success", async () => {

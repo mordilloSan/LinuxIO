@@ -457,8 +457,10 @@ dnf --repo=linuxio --setopt=linuxio.skip_if_unavailable=False --refresh --assume
 When dnf fails, its last line is the route's `own_repository_error`, and
 where dnf has not ended within a minute, that it did not answer is (it waits
 two minutes on a server that accepts no connection). The page shows the
-reason in a warning while it stays open and until the next refresh starts,
-and the refresh's toast warns where it would report success. A dnf that
+reason in a warning until the next refresh starts or the page is loaded
+again, whether Refresh Sources or the banner's background refresh
+([Jobs](./jobs.md)) found it, and the toast of Refresh Sources warns where
+it would report success. A dnf that
 cannot be started or is killed is logged and says nothing of the repository.
 `--assumeyes` accepts the repository's key, the one `linuxio.repo` names,
 where dnf has not held it yet: PackageKit keeps its own, so on a host whose

@@ -599,7 +599,10 @@ refreshed lists bring a release published since the host's last refresh. A
 browser does that at most once an hour (`localStorage`), since a refresh of
 every source takes seconds and leaves a job in the history; PackageKit has no
 refresh of one repository. The hour starts when the refresh does, so one that
-fails waits for the next hour.
+fails waits for the next hour. Before it starts one the banner reads the
+active tasks, and while a package update runs (`packages.update`) it starts
+none and leaves the hour unspent, since a refresh queued behind the update
+would wait for it and time out; the next load of the page asks again.
 
 Nobody asked for that refresh, so the banner sends it with `background`, and
 one that fails (a host that is offline, a source that cannot be read) is not
@@ -610,7 +613,10 @@ pressed on the Updates page sends no `background` and fails as its job. The
 page learns of the banner's refresh from the mutation key the two share: its
 Refresh Sources and Update All wait while either refresh runs, and
 `updates.refresh_cache` invalidates the update list as well as
-`control.version`, so the page shows what the refresh brought.
+`control.version`, so the page shows what the refresh brought. Its notice
+that LinuxIO's own repository could not be read
+([Packages](./packaging.md), "LinuxIO's own update") is the answer of the
+last refresh under that key, the banner's or its own.
 The administrator installs the update there like any package
 (`packages.update`, a job in the root job host). The bridge restarts nothing
 after it: what installs the new build restarts `linuxio.target`, and a
