@@ -375,8 +375,12 @@ of a message, since unattended-upgrades writes its log in the host's language
   name Python does not translate, makes the run a failure and is quoted in
   the alert, in the host's language.
 
-Where the start cannot be read, the hook logs a warning and reads neither
-log: the run is reported by its service result alone, as *Automatic updates
+Where systemd does not give the start, the hook takes the one in the run's
+record, which the run-record hook on the same unit wrote as the run began
+([Jobs](./jobs.md#scheduled-runs)); a record that hook wrote only at the
+run's end, having missed its beginning, holds no start. With neither, the
+hook reads neither log, and logs a warning when systemd answered with an
+error: the run is reported by its service result alone, as *Automatic updates
 ran*.
 The pre-update snapshot exists only while the drop-in does.
 

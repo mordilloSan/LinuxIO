@@ -20,6 +20,7 @@ import (
 
 	"github.com/mordilloSan/LinuxIO/backend/common/alerts"
 	"github.com/mordilloSan/LinuxIO/backend/common/hostcmd"
+	"github.com/mordilloSan/LinuxIO/backend/common/jobs"
 	"github.com/mordilloSan/LinuxIO/backend/common/scheduledrun"
 	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
@@ -44,7 +45,34 @@ var (
 	lookupEnv            = os.Getenv
 	pendingExecCommand   = exec.CommandContext
 	unitStartedAt        = systemd.GetInactiveExitTimestamp
+	recordStartedAt      = runRecordStartedAt
 )
+
+// runRecordStartedAt returns the start in the record the run-record hook
+// wrote when this run of the update service began, or the zero time.
+func runRecordStartedAt(ctx context.Context, invocationID string) time.Time {
+	id, err := jobs.UnitRunID(invocationID)
+	if err != nil {
+		return time.Time{}
+	}
+	record, err := jobs.NewScheduledStore().Get(ctx, id)
+	if err != nil {
+		slog.Debug("update run record not read", "job_id", id, "error", err)
+		return time.Time{}
+	}
+	return recordStart(record)
+}
+
+// recordStart returns the start of a run from its record, or the zero time
+// for a record that does not hold it: the run-record hook's end, which runs
+// before this hook (its drop-in sorts first), writes the record of a run
+// whose beginning it never saw, and starts it at the run's end.
+func recordStart(record jobs.Record) time.Time {
+	if !record.FinishedAt.IsZero() && !record.StartedAt.Before(record.FinishedAt) {
+		return time.Time{}
+	}
+	return record.StartedAt
+}
 
 func runAlert(ctx context.Context, args []string) int {
 	if len(args) == 0 {
@@ -156,7 +184,12 @@ func alertAutoUpdate(ctx context.Context, args []string) error {
 		// A run whose stamp was fresh skips unattended-upgrades and writes
 		// nothing, so only what was logged during this run is this run's.
 		since, err := unitStartedAt(ctx, aptUpgradeUnit)
-		if err != nil {
+		if since.IsZero() {
+			// unattended-upgrades' errors are the only sign of its failure,
+			// so a start systemd did not give is taken from the run's record.
+			since = recordStartedAt(ctx, lookupEnv("INVOCATION_ID"))
+		}
+		if since.IsZero() && err != nil {
 			slog.Warn("update run start unknown, not reading what the run installed", "unit", aptUpgradeUnit, "error", err)
 		}
 		run = readAptUnattendedRun(since)

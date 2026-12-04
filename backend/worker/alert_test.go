@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/alerts"
+	"github.com/mordilloSan/LinuxIO/backend/common/jobs"
 )
 
 func useTempAlertStore(t *testing.T) {
@@ -71,12 +73,14 @@ func aptLogTime(t *testing.T, value string) time.Time {
 	return at
 }
 
-// stubUnitStart answers the update unit's start for the hook.
+// stubUnitStart answers the update unit's start for the hook, and no run
+// record.
 func stubUnitStart(t *testing.T, at time.Time) {
 	t.Helper()
-	old := unitStartedAt
+	oldUnit, oldRecord := unitStartedAt, recordStartedAt
 	unitStartedAt = func(context.Context, string) (time.Time, error) { return at, nil }
-	t.Cleanup(func() { unitStartedAt = old })
+	recordStartedAt = func(context.Context, string) time.Time { return time.Time{} }
+	t.Cleanup(func() { unitStartedAt, recordStartedAt = oldUnit, oldRecord })
 }
 
 // useAptLogs points the hook at a history log and an unattended-upgrades
@@ -290,6 +294,55 @@ func TestRunAlertAutoUpdateAptEndToEnd(t *testing.T) {
 	doc, _ = alerts.Load()
 	if len(doc.Alerts) != 1 || doc.Alerts[0].OccurrenceID != "abc" {
 		t.Fatalf("store after a skipped run = %+v", doc.Alerts)
+	}
+}
+
+// A start systemd does not give is the one in the run's record, so a failed
+// run is still reported.
+func TestRunAlertAutoUpdateAptTakesTheStartFromTheRunRecord(t *testing.T) {
+	useTempAlertStore(t)
+	useAptLogs(t, aptHistory, "2026-12-04 00:06:40,000 ERROR dpkg returned a error!\n")
+	oldEnv := lookupEnv
+	lookupEnv = func(k string) string {
+		return map[string]string{"SERVICE_RESULT": "success", "INVOCATION_ID": "abc"}[k]
+	}
+	t.Cleanup(func() { lookupEnv = oldEnv })
+	stubUnitStart(t, time.Time{})
+	unitStartedAt = func(context.Context, string) (time.Time, error) {
+		return time.Time{}, errors.New("no bus")
+	}
+	recordStartedAt = func(_ context.Context, invocationID string) time.Time {
+		if invocationID != "abc" {
+			t.Errorf("record asked for invocation %q", invocationID)
+		}
+		return aptLogTime(t, "2026-12-04 00:06:11,000")
+	}
+
+	if code := runAlert(context.Background(), []string{"auto-update", "--provider", "apt", "--policy", "on_failure"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	doc, _ := alerts.Load()
+	if len(doc.Alerts) != 1 || doc.Alerts[0].Title != "Automatic updates failed" || doc.Alerts[0].Message != "dpkg returned a error!" {
+		t.Fatalf("store = %+v", doc.Alerts)
+	}
+}
+
+// A record the end hook wrote for a run whose beginning it never saw starts
+// at the run's end, which is no start to read the logs from.
+func TestRecordStart(t *testing.T) {
+	began := time.Date(2026, 12, 4, 0, 6, 11, 0, time.UTC)
+	for name, c := range map[string]struct {
+		record jobs.Record
+		want   time.Time
+	}{
+		"running":               {jobs.Record{StartedAt: began}, began},
+		"finished":              {jobs.Record{StartedAt: began, FinishedAt: began.Add(time.Minute)}, began},
+		"written at the end":    {jobs.Record{StartedAt: began, FinishedAt: began}, time.Time{}},
+		"started after its end": {jobs.Record{StartedAt: began.Add(time.Millisecond), FinishedAt: began}, time.Time{}},
+	} {
+		if got := recordStart(c.record); !got.Equal(c.want) {
+			t.Errorf("%s: start = %v, want %v", name, got, c.want)
+		}
 	}
 }
 
