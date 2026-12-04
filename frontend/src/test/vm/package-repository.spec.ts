@@ -187,7 +187,7 @@ const UNATTENDED_CONF =
     : "/etc/apt/apt.conf.d/99linuxio-e2e-unattended";
 // On APT, the ExecStopPost line of the notify hook the automatic-updates
 // settings write with "When something changed" (notify.go), which reads what
-// the run installed from unattended-upgrades' log (docs/alerts.md). Its
+// the run installed from APT's history log (docs/alerts.md). Its
 // ExecStartPre snapshot line is left out: a VM another spec gave snapshot
 // rules would take a snapshot.
 const ALERT_DROPIN =

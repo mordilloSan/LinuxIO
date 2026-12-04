@@ -211,7 +211,7 @@ which setting governs it. Every raise is then delivered as the
 
 | Source | Writer | Raises | Setting | Resolve |
 |---|---|---|---|---|
-| Automatic updates | `ExecStopPost=` drop-in on the provider's upgrade service, running `linuxio-worker alert auto-update` | `auto-update/run`: *Automatic updates failed* (alert) on a failed run; on a successful run that the policy reports, *Automatic updates installed N packages*, *Automatic updates found nothing to install* or, where the provider cannot tell what it installed, *Automatic updates ran* (notice). A notice becomes a warning with "Reboot required." when `/run/reboot-required` exists | The provider's policy ([below](#automatic-updates-notification-policy)); failures always: under every policy from the drop-in, and from the run-record hook where there is none | Never; each run is a new occurrence of the one record |
+| Automatic updates | `ExecStopPost=` drop-in on the provider's upgrade service, running `linuxio-worker alert auto-update` | `auto-update/run`: *Automatic updates failed* (alert) on a failed run; on a successful run that the policy reports, *Automatic updates installed N packages*, *Automatic updates installed nothing* or, where the provider cannot tell what it installed, *Automatic updates ran* (notice). A notice becomes a warning with "Reboot required." when `/run/reboot-required` exists | The provider's policy ([below](#automatic-updates-notification-policy)); failures always: under every policy from the drop-in, and from the run-record hook where there is none | Never; each run is a new occurrence of the one record |
 | Pending system updates | `ExecStopPost=` drop-in on `apt-daily.service`, running `linuxio-worker alert pending-updates` after each package-list refresh (APT only) | `auto-update/pending` (notice): packages an upgrade would install. The occurrence is the package set, so an unchanged set is not re-delivered | *Tell me when system updates are waiting* (the automatic-update options) | The next refresh that finds nothing pending |
 | Docker update outcome | Docker updater (`linuxio-docker-update`), already root; reads the settings once per pass | `docker-update/failed-<name>` (alert): a scheduled update fails or the replacement container is not ready, titled *Docker update rolled back: `<name>`* when the update was undone and the container runs its old image again ([Docker Updates](./docker-updates.md)). `docker-update/updated-<name>` (notice), *Docker container updated: `<name>`*: a scheduled update replaced the container; the message names the image, its versions when both images carry the `org.opencontainers.image.version` label, and the short image IDs ("Image nginx:1.27 went from version 1.27.2 to 1.27.3 (1a2b3c4d5e6f to 4d5e6f708192)."). `docker-update/linuxio-update-pass` (notice), one record for every pass, each pass a new occurrence, for a pass that replaced nothing (in either mode): *Docker updates: nothing to update* when nothing waits, *Docker updates: N waiting* when updates wait while the "waiting" alerts are off. `docker-update/linuxio-low-free-space` (warning), *Docker updates skipped: low free space*: a pass in update mode found less free space than its minimum (`min_free_gib`) and updated nothing; the message names the folder, its free space and the minimum, link `/settings?tab=docker`, one occurrence per folder and minimum ([Docker Updates](./docker-updates.md#the-scheduled-pass)) | Failures always, whatever is stored (also a stored `never`). `updated-` under `changes` and `every_run`. The pass notice under `every_run` only, and not for a pass that failed, replaced a container (it raises only the per-container notices), could not check one of its containers, or whose waiting updates the "waiting" alerts report. Low free space always, like a failure | Failure: the next successful update of that container. Updated and pass notice: dismissed by the user. Low free space: the next pass in update mode with containers to update that finds room or has no minimum set |
 | Docker update available | Docker updater (`linuxio-docker-update`), after the check every scheduled pass makes (the Check only mode is enough) | `docker-update/available-<name>` (notice), *Docker update available: `<name>`*. The occurrence is the remote digest. For a container whose image a Compose service builds on the host and a base image of it has a newer version, the same key titled *Docker rebuild available: `<name>`*, "A base image of `<image>` has a newer version. Rebuild and update the container from the Containers page."; its occurrence follows the digests of the moved bases ([Docker Updates](./docker-updates.md#checking)) | `dockerUpdatesAvailable` (*Tell me when Docker updates are waiting*) | The next check that finds the container current or cannot check it, or runs with the setting off, or the update or rebuild that replaces it |
@@ -237,8 +237,11 @@ What the sources cannot tell, or do not report, as built:
 
 - **DNF and Mint** report only their service result: they cannot tell what a
   run installed, so they offer no "when something changed", and their "every
-  run" notice reads *Automatic updates ran*. APT whose log cannot be read
-  reads the same way.
+  run" notice reads *Automatic updates ran*. An APT run whose start or
+  history log cannot be read reads the same way.
+- **An APT run is told apart by local time**: the two logs carry no time
+  zone, so in the hour a clock change repeats, a transaction of the run
+  before can be counted with this one.
 - **A host with no notify drop-in for system updates** (no policy was ever
   saved, or an older build stored `never`) still reports a failed automatic
   update: the run-record hook on the update service raises the same
@@ -344,22 +347,37 @@ ExecStopPost=/usr/libexec/linuxio/linuxio-worker alert auto-update --provider ap
 ```
 
 `ExecStopPost=` runs on success and failure and receives `$SERVICE_RESULT`
-and `$INVOCATION_ID`. The command reads the provider's run evidence
-(unattended-upgrades' log file for APT; service result only for the others),
-applies the policy, checks `/run/reboot-required`, and raises or stays quiet.
-From the log it takes the last block that began during this run of the
-service, told by the unit's start (`InactiveExitTimestamp`, which systemd
-still holds while the unit runs its `ExecStopPost=`): `apt.systemd.daily`
-skips unattended-upgrades when its stamp is fresh, which leaves an earlier
-run's block last, and that block is not reported again. The packages of the
-block's `Packages that will be upgraded:` line count as installed only when
-`All upgrades installed` follows, which unattended-upgrades writes once dpkg
-has committed them all, and every `ERROR` line makes the run a failure. A run
-with no block of its own, and a list with neither after it (an install
-postponed to shutdown, a run cut short), read as *Automatic updates ran*:
-what they installed is not known. Where the start cannot be read, the hook
-logs a warning and takes the last block. `Packages that were upgraded:` is in
-unattended-upgrades' mail and never in its log.
+and `$INVOCATION_ID`. The command reads the provider's run evidence (APT's
+history log and unattended-upgrades' log for APT; service result only for
+the others), applies the policy, checks `/run/reboot-required`, and raises or
+stays quiet.
+
+For APT it takes only what was logged during this run of the service, told
+by the unit's start (`InactiveExitTimestamp`, which systemd still holds while
+the unit runs its `ExecStopPost=`): `apt.systemd.daily` skips
+unattended-upgrades when its stamp is fresh, which leaves an earlier run's
+lines last, and those are not reported again. Nothing is told by the wording
+of a message, since unattended-upgrades writes its log in the host's language
+(Ubuntu's `language-pack-*-base`, Debian's own `.mo` files):
+
+- **What was installed** comes from `/var/log/apt/history.log`, whose keys
+  are not translated. unattended-upgrades commits one transaction for each
+  set of packages, each with `Commandline: /usr/bin/unattended-upgrade`; the
+  packages of the `Install:`, `Upgrade:` and `Downgrade:` lines of those that
+  began in this run count, a new dependency among them, when the transaction
+  has its `End-Date:` and no `Error:` line. A removal is not counted. A run
+  with none (nothing to install, an install postponed to shutdown, a run cut
+  short, unattended-upgrades skipped) reads as *Automatic updates installed
+  nothing*.
+- **Whether it failed** comes from unattended-upgrades' log as well as the
+  service result, which `apt.systemd.daily` leaves at success when
+  unattended-upgrades fails: every line of this run at the `ERROR` level, a
+  name Python does not translate, makes the run a failure and is quoted in
+  the alert, in the host's language.
+
+Where the start cannot be read, the hook logs a warning and reads neither
+log: the run is reported by its service result alone, as *Automatic updates
+ran*.
 The pre-update snapshot exists only while the drop-in does.
 
 Email stays with the providers. unattended-upgrades has `Mail` and
