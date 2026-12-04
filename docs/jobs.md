@@ -592,6 +592,14 @@ PackageKit gives it (`0.56.0` from a DEB, `0.56.0-1` from an RPM), with
 `Open Updates`, a link to the Updates page. Both read the one cached answer,
 fresh for 5 minutes; `packages.update` and `updates.refresh_cache` invalidate
 it. Closing the banner hides that version until the page is loaded again.
+PackageKit lists only what the host's package lists hold, so while the answer
+names no update the banner runs Refresh Sources (`updates.refresh_cache`) in
+the background, with no toast, and the refreshed lists bring a release
+published since the host's last refresh. A browser does that at most once an
+hour (`localStorage`), since a refresh of every source takes seconds and
+leaves a job in the history; PackageKit has no refresh of one repository.
+The hour starts when the refresh does: one that fails says nothing and waits
+for the next hour, since a failed job is always kept in the history.
 The administrator installs the update there like any package
 (`packages.update`, a job in the root job host). The bridge restarts nothing
 after it: what installs the new build restarts `linuxio.target`, and a

@@ -1,16 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { CACHE_TTL_MS, linuxio } from "@/api";
 import AppAlert from "@/components/ui/AppAlert";
 import AppRouterLinkButton from "@/components/ui/AppRouterLinkButton";
 import useAuth from "@/hooks/useAuth";
 
+// Refreshing the sources takes seconds and leaves a job in the history, so a
+// browser does it at most once an hour.
+const SOURCES_REFRESHED_AT = "linuxio:update-sources-refreshed-at";
+const SOURCES_REFRESH_EVERY_MS = 60 * 60 * 1000;
+
 /**
  * Names the LinuxIO update PackageKit lists for the linuxio package, to a
  * session that can install it, and opens the Updates page, where it is
  * installed like any other package. Closing it hides that version until the
- * page is loaded again.
+ * page is loaded again. While none is listed it refreshes the update sources
+ * in the background, so that a release published since the host's last
+ * refresh shows without a visit to the Updates page.
  */
 const AppUpdateBanner = () => {
   const { privileged } = useAuth();
@@ -20,8 +27,20 @@ const AppUpdateBanner = () => {
     retry: false,
     staleTime: CACHE_TTL_MS.FIVE_MINUTES,
   });
+  // No toast either way; on success the route invalidates control.version.
+  const { mutate: refreshSources } =
+    linuxio.updates.refresh_cache.useMutation();
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const answered = data !== undefined;
   const version = data?.update_version;
+
+  useEffect(() => {
+    if (!privileged || !answered || version) return;
+    const last = Number(localStorage.getItem(SOURCES_REFRESHED_AT));
+    if (Date.now() - last < SOURCES_REFRESH_EVERY_MS) return;
+    localStorage.setItem(SOURCES_REFRESHED_AT, String(Date.now()));
+    refreshSources();
+  }, [privileged, answered, version, refreshSources]);
 
   if (!privileged || !version || version === dismissed) return null;
 

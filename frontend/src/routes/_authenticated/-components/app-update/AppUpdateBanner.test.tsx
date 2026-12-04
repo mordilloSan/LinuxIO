@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { linuxio } from "@/api";
 import type { VersionResponse } from "@/api/generated/linuxio-types";
@@ -9,6 +9,29 @@ import {
 } from "@/test/render";
 
 import AppUpdateBanner from "./AppUpdateBanner";
+
+const mocks = vi.hoisted(() => ({ refreshSources: vi.fn() }));
+
+vi.mock("@/api", async () => {
+  const actual = await vi.importActual<typeof import("@/api")>("@/api");
+  return {
+    ...actual,
+    linuxio: {
+      ...actual.linuxio,
+      updates: {
+        ...actual.linuxio.updates,
+        refresh_cache: {
+          useMutation: () => ({ mutate: mocks.refreshSources }),
+        },
+      },
+    },
+  };
+});
+
+beforeEach(() => {
+  localStorage.clear();
+  mocks.refreshSources.mockClear();
+});
 
 const renderBanner = (version: VersionResponse, privileged = true) => {
   const queryClient = createTestQueryClient();
@@ -37,6 +60,7 @@ describe("AppUpdateBanner", () => {
       "href",
       "/updates",
     );
+    expect(mocks.refreshSources).not.toHaveBeenCalled();
   });
 
   it("renders nothing without a pending update", async () => {
@@ -44,6 +68,18 @@ describe("AppUpdateBanner", () => {
 
     expect(await screen.findByText("Page")).toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("refreshes the update sources once an hour while no update is listed", async () => {
+    const first = renderBanner({ current_version: "v0.55.0" });
+    expect(await screen.findByText("Page")).toBeInTheDocument();
+    expect(mocks.refreshSources).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    // A sign-in again within the hour asks nothing more.
+    renderBanner({ current_version: "v0.55.0" });
+    expect(await screen.findByText("Page")).toBeInTheDocument();
+    expect(mocks.refreshSources).toHaveBeenCalledTimes(1);
   });
 
   it("renders nothing to a session that cannot install the update", async () => {
@@ -54,6 +90,13 @@ describe("AppUpdateBanner", () => {
 
     expect(await screen.findByText("Page")).toBeInTheDocument();
     expect(screen.queryByText(/is available/)).not.toBeInTheDocument();
+  });
+
+  it("leaves the sources alone in a session without sudo", async () => {
+    renderBanner({ current_version: "v0.55.0" }, false);
+
+    expect(await screen.findByText("Page")).toBeInTheDocument();
+    expect(mocks.refreshSources).not.toHaveBeenCalled();
   });
 
   it("stays closed for the version it was closed on", async () => {

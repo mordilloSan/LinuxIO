@@ -424,7 +424,10 @@ package is installed.
 
 The bridge's `control.version` reports the version PackageKit gives for a
 pending update of the package `linuxio`, and a sudo session sees a one-line
-banner that names it and opens the Updates page. The administrator installs
+banner that names it and opens the Updates page. While none is listed, the
+page refreshes the update sources in the background, at most once an hour per
+browser, so a new release shows at sign-in without waiting for the
+distribution's own refresh ([Jobs](./jobs.md#updates)). The administrator installs
 it there like any other package (`packages.update`, a job in the root job
 host); PackageKit runs apt or dnf, which check the repository's and the
 package's signatures, and the package restarts LinuxIO as above. The bridge
