@@ -2779,7 +2779,12 @@ export interface QRCodeResponse {
   qrcode: string;
 }
 
+export interface RefreshCacheRequest {
+  background?: boolean;
+}
+
 export interface RefreshCacheResult {
+  refresh_error?: string;
   own_repository_error?: string;
 }
 
@@ -5556,7 +5561,11 @@ export interface LinuxIOSchema {
       result: UpdateHistoryRow[];
     };
     get_updates_basic: { input: []; request: void; result: Update[] };
-    refresh_cache: { input: []; request: void; result: RefreshCacheResult };
+    refresh_cache: {
+      input: [request: RefreshCacheRequest];
+      request: RefreshCacheRequest;
+      result: RefreshCacheResult;
+    };
     set_auto_updates: {
       input: [request: AutoUpdateOptions];
       request: AutoUpdateOptions;

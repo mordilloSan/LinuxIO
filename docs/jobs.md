@@ -594,12 +594,23 @@ fresh for 5 minutes; `packages.update` and `updates.refresh_cache` invalidate
 it. Closing the banner hides that version until the page is loaded again.
 PackageKit lists only what the host's package lists hold, so while the answer
 names no update the banner runs Refresh Sources (`updates.refresh_cache`) in
-the background, with no toast, and the refreshed lists bring a release
-published since the host's last refresh. A browser does that at most once an
-hour (`localStorage`), since a refresh of every source takes seconds and
-leaves a job in the history; PackageKit has no refresh of one repository.
-The hour starts when the refresh does: one that fails says nothing and waits
-for the next hour, since a failed job is always kept in the history.
+the background, with no toast, on a host that has PackageKit, and the
+refreshed lists bring a release published since the host's last refresh. A
+browser does that at most once an hour (`localStorage`), since a refresh of
+every source takes seconds and leaves a job in the history; PackageKit has no
+refresh of one repository. The hour starts when the refresh does, so one that
+fails waits for the next hour.
+
+Nobody asked for that refresh, so the banner sends it with `background`, and
+one that fails (a host that is offline, a source that cannot be read) is not
+a failed job, which would raise an alert at every such sign-in
+([Alerts](./alerts.md)): the job completes with the reason in its result
+(`refresh_error`), and the bridge logs it as a warning. Refresh Sources
+pressed on the Updates page sends no `background` and fails as its job. The
+page learns of the banner's refresh from the mutation key the two share: its
+Refresh Sources and Update All wait while either refresh runs, and
+`updates.refresh_cache` invalidates the update list as well as
+`control.version`, so the page shows what the refresh brought.
 The administrator installs the update there like any package
 (`packages.update`, a job in the root job host). The bridge restarts nothing
 after it: what installs the new build restarts `linuxio.target`, and a

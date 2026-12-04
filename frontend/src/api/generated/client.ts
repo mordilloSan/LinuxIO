@@ -786,7 +786,9 @@ const linuxio = {
     get_update_detail: defineCallWithRequest("updates.get_update_detail"),
     get_update_history: defineCall("updates.get_update_history"),
     get_updates_basic: defineCall("updates.get_updates_basic"),
-    refresh_cache: defineMutation("updates", "refresh_cache", { kind: "none" }),
+    refresh_cache: defineMutation("updates", "refresh_cache", {
+      kind: "object",
+    }),
     set_auto_updates: defineMutation("updates", "set_auto_updates", {
       kind: "object",
     }),

@@ -2,9 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { CACHE_TTL_MS, linuxio } from "@/api";
+import { endpointQueryPrefix } from "@/api/query-keys";
 import AppAlert from "@/components/ui/AppAlert";
 import AppRouterLinkButton from "@/components/ui/AppRouterLinkButton";
 import useAuth from "@/hooks/useAuth";
+import { useCapability } from "@/hooks/useCapabilities";
 
 // Refreshing the sources takes seconds and leaves a job in the history, so a
 // browser does it at most once an hour.
@@ -16,8 +18,8 @@ const SOURCES_REFRESH_EVERY_MS = 60 * 60 * 1000;
  * session that can install it, and opens the Updates page, where it is
  * installed like any other package. Closing it hides that version until the
  * page is loaded again. While none is listed it refreshes the update sources
- * in the background, so that a release published since the host's last
- * refresh shows without a visit to the Updates page.
+ * in the background, on a host with PackageKit, so that a release published
+ * since the host's last refresh shows without a visit to the Updates page.
  */
 const AppUpdateBanner = () => {
   const { privileged } = useAuth();
@@ -27,20 +29,24 @@ const AppUpdateBanner = () => {
     retry: false,
     staleTime: CACHE_TTL_MS.FIVE_MINUTES,
   });
-  // No toast either way; on success the route invalidates control.version.
-  const { mutate: refreshSources } =
-    linuxio.updates.refresh_cache.useMutation();
+  const { isEnabled: packageKit } = useCapability("packageKitAvailable");
+  // No toast, and no failed job either: a background refresh that fails
+  // completes with the reason. The route invalidates control.version and the
+  // update list, and the key tells the Updates page a refresh is running.
+  const { mutate: refreshSources } = linuxio.updates.refresh_cache.useMutation({
+    options: { mutationKey: endpointQueryPrefix("updates.refresh_cache") },
+  });
   const [dismissed, setDismissed] = useState<string | null>(null);
   const answered = data !== undefined;
   const version = data?.update_version;
 
   useEffect(() => {
-    if (!privileged || !answered || version) return;
+    if (!privileged || !packageKit || !answered || version) return;
     const last = Number(localStorage.getItem(SOURCES_REFRESHED_AT));
     if (Date.now() - last < SOURCES_REFRESH_EVERY_MS) return;
     localStorage.setItem(SOURCES_REFRESHED_AT, String(Date.now()));
-    refreshSources();
-  }, [privileged, answered, version, refreshSources]);
+    refreshSources({ background: true });
+  }, [privileged, packageKit, answered, version, refreshSources]);
 
   if (!privileged || !version || version === dismissed) return null;
 

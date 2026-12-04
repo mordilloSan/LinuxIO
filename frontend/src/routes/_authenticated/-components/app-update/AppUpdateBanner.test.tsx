@@ -33,7 +33,11 @@ beforeEach(() => {
   mocks.refreshSources.mockClear();
 });
 
-const renderBanner = (version: VersionResponse, privileged = true) => {
+const renderBanner = (
+  version: VersionResponse,
+  privileged = true,
+  packageKitAvailable = true,
+) => {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData(linuxio.control.version.queryKey, version);
   // The marker shows that the router has rendered the tree.
@@ -44,6 +48,7 @@ const renderBanner = (version: VersionResponse, privileged = true) => {
     </>,
     {
       auth: { isAuthenticated: true, privileged },
+      capabilities: { packageKitAvailable },
       queryClient,
     },
   );
@@ -74,6 +79,8 @@ describe("AppUpdateBanner", () => {
     const first = renderBanner({ current_version: "v0.55.0" });
     expect(await screen.findByText("Page")).toBeInTheDocument();
     expect(mocks.refreshSources).toHaveBeenCalledTimes(1);
+    // As a background refresh, whose failure raises no alert.
+    expect(mocks.refreshSources).toHaveBeenCalledWith({ background: true });
     first.unmount();
 
     // A sign-in again within the hour asks nothing more.
@@ -94,6 +101,13 @@ describe("AppUpdateBanner", () => {
 
   it("leaves the sources alone in a session without sudo", async () => {
     renderBanner({ current_version: "v0.55.0" }, false);
+
+    expect(await screen.findByText("Page")).toBeInTheDocument();
+    expect(mocks.refreshSources).not.toHaveBeenCalled();
+  });
+
+  it("leaves the sources alone on a host without PackageKit", async () => {
+    renderBanner({ current_version: "v0.55.0" }, true, false);
 
     expect(await screen.findByText("Page")).toBeInTheDocument();
     expect(mocks.refreshSources).not.toHaveBeenCalled();

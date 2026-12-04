@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { RefreshCacheResult, Update } from "@/api";
+import { endpointQueryPrefix } from "@/api/query-keys";
 
 const mocks = vi.hoisted(() => ({
   refreshCache: vi.fn(),
@@ -83,7 +84,8 @@ vi.mock("./PackageUpdateController", () => ({
 vi.mock("./UpdateStatus", () => ({ default: () => null }));
 
 const { default: UpdatesPage } = await import("./UpdatesPage");
-const { render, screen } = await import("@/test/render");
+const { createTestQueryClient, render, screen, waitFor } =
+  await import("@/test/render");
 
 const update = (info_enum: number, package_id: string): Update => ({
   changelog: "",
@@ -107,6 +109,29 @@ describe("UpdatesPage", () => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Update All (1)" }));
     expect(mocks.updateAll).toHaveBeenCalledWith(["ready"]);
+  });
+
+  it("holds its actions while the banner refreshes the sources in the background", async () => {
+    mocks.updates = [update(11, "ready")];
+    // The banner's refresh: another mutation under the route's key.
+    const queryClient = createTestQueryClient();
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationKey: endpointQueryPrefix("updates.refresh_cache"),
+        mutationFn: () => new Promise(() => {}),
+      })
+      .execute(undefined);
+    render(<UpdatesPage />, { queryClient });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Update All (1)" }),
+      ).toBeDisabled(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Refresh Sources" }),
+    ).toBeDisabled();
   });
 
   it("does not show Update All when every update is deferred", () => {
