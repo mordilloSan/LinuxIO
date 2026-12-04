@@ -347,6 +347,19 @@ ExecStopPost=/usr/libexec/linuxio/linuxio-worker alert auto-update --provider ap
 and `$INVOCATION_ID`. The command reads the provider's run evidence
 (unattended-upgrades' log file for APT; service result only for the others),
 applies the policy, checks `/run/reboot-required`, and raises or stays quiet.
+From the log it takes the last block that began during this run of the
+service, told by the unit's start (`InactiveExitTimestamp`, which systemd
+still holds while the unit runs its `ExecStopPost=`): `apt.systemd.daily`
+skips unattended-upgrades when its stamp is fresh, which leaves an earlier
+run's block last, and that block is not reported again. The packages of the
+block's `Packages that will be upgraded:` line count as installed only when
+`All upgrades installed` follows, which unattended-upgrades writes once dpkg
+has committed them all, and every `ERROR` line makes the run a failure. A run
+with no block of its own, and a list with neither after it (an install
+postponed to shutdown, a run cut short), read as *Automatic updates ran*:
+what they installed is not known. Where the start cannot be read, the hook
+logs a warning and takes the last block. `Packages that were upgraded:` is in
+unattended-upgrades' mail and never in its log.
 The pre-update snapshot exists only while the drop-in does.
 
 Email stays with the providers. unattended-upgrades has `Mail` and

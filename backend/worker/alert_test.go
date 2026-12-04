@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/alerts"
 )
@@ -18,30 +19,101 @@ func useTempAlertStore(t *testing.T) {
 	t.Cleanup(func() { alerts.Path = old })
 }
 
+// A run of unattended-upgrades 2.12ubuntu9 on Ubuntu 26.04 (2026-12-04), as
+// its log has it; the origins line is shortened.
+const aptRunInstalled = `2026-12-04 00:06:12,497 INFO Starting unattended upgrades script
+2026-12-04 00:06:12,497 INFO Allowed origins are: o=Ubuntu,a=resolute, o=Ubuntu,a=resolute-security
+2026-12-04 00:06:12,497 INFO Initial blacklist:
+2026-12-04 00:06:12,497 INFO Initial whitelist (not strict):
+2026-12-04 00:06:32,998 INFO Packages that will be upgraded: bsdextrautils bsdutils claude-code fdisk libasound2-data libasound2t64 libblkid1 libdrm-amdgpu1 libdrm-common libdrm-intel1 libdrm2 libegl-mesa0 libfdisk1 libgbm1 libgl1-mesa-dri libglx-mesa0 libjxl0.11 libmount1 libnghttp2-14 libsmartcols1 libssl3t64 libuuid1 linuxio login mesa-libgallium mesa-vulkan-drivers mount openssl openssl-provider-legacy qemu-block-extra qemu-system-common qemu-system-data qemu-system-gui qemu-system-modules-opengl qemu-system-modules-spice qemu-system-x86 qemu-utils ubuntu-virt util-linux
+2026-12-04 00:06:32,999 INFO Writing dpkg log to /var/log/unattended-upgrades/unattended-upgrades-dpkg.log
+2026-12-04 00:06:56,077 INFO All upgrades installed
+`
+
+// The local time of a line of aptRunInstalled, for a run's start.
+func aptLogTime(t *testing.T, value string) time.Time {
+	t.Helper()
+	at, err := time.ParseInLocation(aptLogTimeLayout, value, time.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// stubUnitStart answers the update unit's start for the hook.
+func stubUnitStart(t *testing.T, at time.Time) {
+	t.Helper()
+	old := unitStartedAt
+	unitStartedAt = func(context.Context, string) (time.Time, error) { return at, nil }
+	t.Cleanup(func() { unitStartedAt = old })
+}
+
+func TestParseAptUnattendedLogInstalled(t *testing.T) {
+	// The unit started a moment before unattended-upgrades did.
+	since := aptLogTime(t, "2026-12-04 00:06:11,000")
+	run := parseAptUnattendedLog(strings.NewReader(aptRunInstalled), since)
+	if !run.Listed || len(run.Upgraded) != 39 || run.Upgraded[0] != "bsdextrautils" || run.Upgraded[38] != "util-linux" || len(run.Errors) != 0 {
+		t.Fatalf("run = %d upgraded %v, errors %v", len(run.Upgraded), run.Upgraded, run.Errors)
+	}
+}
+
+// A run whose stamp was fresh skips unattended-upgrades, so the log's last
+// block is an earlier run's: it is not this run's to report.
+func TestParseAptUnattendedLogIgnoresAnEarlierRun(t *testing.T) {
+	since := aptLogTime(t, "2026-12-04 09:00:00,000")
+	run := parseAptUnattendedLog(strings.NewReader(aptRunInstalled), since)
+	if run.Listed || len(run.Upgraded) != 0 || len(run.Errors) != 0 {
+		t.Fatalf("run = %+v", run)
+	}
+}
+
+// A run whose install failed installed nothing it can name; its ERROR lines
+// (unattended-upgrades' upgrade_normal) make it a failure.
 func TestParseAptUnattendedLogTakesLastRun(t *testing.T) {
-	log := strings.Join([]string{
-		"2026-10-07 06:00:00,000 INFO Starting unattended upgrades script",
-		"2026-10-07 06:00:05,000 INFO Packages that were upgraded: old1 old2",
-		"2026-10-08 06:00:00,000 INFO Starting unattended upgrades script",
-		"2026-10-08 06:00:01,000 INFO Packages that will be upgraded: curl libssl3",
-		"2026-10-08 06:00:09,000 ERROR Installing the upgrades failed!",
-		"2026-10-08 06:00:09,000 INFO Packages that were upgraded: curl",
+	log := aptRunInstalled + strings.Join([]string{
+		"2026-12-05 00:06:00,000 INFO Starting unattended upgrades script",
+		"2026-12-05 00:06:01,000 INFO Packages that will be upgraded: curl libssl3",
+		"2026-12-05 00:06:09,000 ERROR Installing the upgrades failed!",
+		"2026-12-05 00:06:09,000 ERROR error message: installArchives() failed",
+		"2026-12-05 00:06:09,000 ERROR dpkg returned a error! See /var/log/unattended-upgrades/unattended-upgrades-dpkg.log for details",
 	}, "\n")
-	run := parseAptUnattendedLog(strings.NewReader(log))
-	if strings.Join(run.Upgraded, ",") != "curl" {
+	run := parseAptUnattendedLog(strings.NewReader(log), time.Time{})
+	if len(run.Upgraded) != 0 {
 		t.Fatalf("upgraded = %v", run.Upgraded)
 	}
-	if len(run.Errors) != 1 || !strings.Contains(run.Errors[0], "Installing the upgrades failed") {
+	if len(run.Errors) != 3 || run.Errors[0] != "Installing the upgrades failed!" {
 		t.Fatalf("errors = %v", run.Errors)
+	}
+}
+
+// A list with no "All upgrades installed" after it (the install postponed
+// to shutdown, or the run cut short) is not reported as installed, nor as a
+// run that found nothing: what it installed is not known.
+func TestParseAptUnattendedLogPlannedOnly(t *testing.T) {
+	log := "2026-12-05 00:06:00,000 INFO Starting unattended upgrades script\n" +
+		"2026-12-05 00:06:01,000 INFO Packages that will be upgraded: curl\n"
+	run := parseAptUnattendedLog(strings.NewReader(log), time.Time{})
+	if run.Listed || len(run.Upgraded) != 0 || len(run.Errors) != 0 {
+		t.Fatalf("run = %+v", run)
+	}
+	if got, _ := autoUpdateAlert("always", "success", run, false, "inv"); got.Title != "Automatic updates ran" {
+		t.Fatalf("title = %q", got.Title)
 	}
 }
 
 func TestParseAptUnattendedLogNothingToDo(t *testing.T) {
 	log := "2026-10-08 06:00:00,000 INFO Starting unattended upgrades script\n" +
 		"2026-10-08 06:00:01,000 INFO No packages found that can be upgraded unattended and no pending auto-removals\n"
-	run := parseAptUnattendedLog(strings.NewReader(log))
-	if len(run.Upgraded) != 0 || len(run.Errors) != 0 {
+	run := parseAptUnattendedLog(strings.NewReader(log), time.Time{})
+	if !run.Listed || len(run.Upgraded) != 0 || len(run.Errors) != 0 {
 		t.Fatalf("unexpected run %+v", run)
+	}
+}
+
+func TestAutoUpdateAlertNamesOnePackage(t *testing.T) {
+	got, _ := autoUpdateAlert("on_change", "success", autoUpdateRun{Listed: true, Upgraded: []string{"linuxio"}}, false, "inv")
+	if got.Title != "Automatic updates installed 1 package" || got.Message != "linuxio" {
+		t.Fatalf("alert = %q %q", got.Title, got.Message)
 	}
 }
 
@@ -129,7 +201,9 @@ func TestRunAlertAutoUpdateAptEndToEnd(t *testing.T) {
 	useTempAlertStore(t)
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "unattended-upgrades.log")
-	_ = os.WriteFile(logPath, []byte("2026-10-08 06:00:00,000 INFO Starting unattended upgrades script\n2026-10-08 06:00:09,000 INFO Packages that were upgraded: curl\n"), 0o644)
+	if err := os.WriteFile(logPath, []byte(aptRunInstalled), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	oldLog, oldReboot, oldEnv := aptUnattendedLogPath, rebootRequiredPath, lookupEnv
 	aptUnattendedLogPath = logPath
 	rebootRequiredPath = filepath.Join(dir, "reboot-required")
@@ -137,12 +211,14 @@ func TestRunAlertAutoUpdateAptEndToEnd(t *testing.T) {
 		return map[string]string{"SERVICE_RESULT": "success", "INVOCATION_ID": "abc"}[k]
 	}
 	t.Cleanup(func() { aptUnattendedLogPath, rebootRequiredPath, lookupEnv = oldLog, oldReboot, oldEnv })
+	stubUnitStart(t, aptLogTime(t, "2026-12-04 00:06:11,000"))
 
 	if code := runAlert(context.Background(), []string{"auto-update", "--provider", "apt", "--policy", "on_change"}); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	doc, _ := alerts.Load()
-	if len(doc.Alerts) != 1 || doc.Alerts[0].OccurrenceID != "abc" || doc.Alerts[0].Severity != alerts.SeverityInfo {
+	if len(doc.Alerts) != 1 || doc.Alerts[0].OccurrenceID != "abc" || doc.Alerts[0].Severity != alerts.SeverityInfo ||
+		doc.Alerts[0].Title != "Automatic updates installed 39 packages" {
 		t.Fatalf("store = %+v", doc.Alerts)
 	}
 	// Same invocation again is silent.
@@ -150,6 +226,20 @@ func TestRunAlertAutoUpdateAptEndToEnd(t *testing.T) {
 	doc, _ = alerts.Load()
 	if doc.Alerts[0].OccurrenceCount != 1 {
 		t.Fatalf("count = %d", doc.Alerts[0].OccurrenceCount)
+	}
+
+	// A later run of the unit that skipped unattended-upgrades raises
+	// nothing: the log's run is the earlier one.
+	stubUnitStart(t, aptLogTime(t, "2026-12-04 09:00:00,000"))
+	lookupEnv = func(k string) string {
+		return map[string]string{"SERVICE_RESULT": "success", "INVOCATION_ID": "def"}[k]
+	}
+	if code := runAlert(context.Background(), []string{"auto-update", "--provider", "apt", "--policy", "on_change"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	doc, _ = alerts.Load()
+	if len(doc.Alerts) != 1 || doc.Alerts[0].OccurrenceID != "abc" {
+		t.Fatalf("store after a skipped run = %+v", doc.Alerts)
 	}
 }
 
@@ -162,6 +252,7 @@ func TestAlwaysWithoutPackageListSaysItRan(t *testing.T) {
 		return map[string]string{"SERVICE_RESULT": "success", "INVOCATION_ID": "inv-1"}[k]
 	}
 	t.Cleanup(func() { aptUnattendedLogPath, rebootRequiredPath, lookupEnv = oldLog, oldReboot, oldEnv })
+	stubUnitStart(t, time.Time{})
 	if err := os.WriteFile(aptUnattendedLogPath, []byte("2026-10-08 06:00:00,000 INFO Starting unattended upgrades script\n2026-10-08 06:00:01,000 INFO No packages found that can be upgraded unattended and no pending auto-removals\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

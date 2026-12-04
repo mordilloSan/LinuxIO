@@ -48,6 +48,18 @@ after a change that issues ioctls).
 
 ## Needs the owner
 
+- On a host whose locale is not English, unattended-upgrades writes its log
+  translated (Ubuntu's `language-pack-*-base`, Debian's own `.mo` files), so
+  the APT notify hook (`parseAptUnattendedLog` in `backend/worker/alert.go`)
+  finds neither the run's start nor its package list: "When something
+  changed" stays silent on every run, and "Every run" says only that it ran.
+  Failures are still reported by the service result. Either LinuxIO's
+  drop-in sets `LC_MESSAGES=C.UTF-8` on the update service, which also turns
+  unattended-upgrades' own mail English, or LinuxIO ships an
+  unattended-upgrades plugin (2.11 and later call its `postrun` with
+  `success`, `packages_upgraded` and `reboot_required`), which Ubuntu 24.04's
+  2.9.1 does not run, so the log stays the fallback there. **checked**
+
 ## Needs a real machine or a measurement
 
 - The Gemini CLI and Codex profiles (`GEMINI_CLI_HOME`, `CODEX_HOME`,

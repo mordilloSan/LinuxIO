@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	godbus "github.com/godbus/dbus/v5"
 
@@ -177,6 +178,35 @@ func GetInvocationID(ctx context.Context, name string) (string, error) {
 		return nil
 	})
 	return id, err
+}
+
+// GetInactiveExitTimestamp returns when name last left the inactive state:
+// for a unit that is running, or running its ExecStopPost= commands, the
+// start of its current run. A unit that is not loaded, or never ran, gives
+// the zero time.
+func GetInactiveExitTimestamp(ctx context.Context, name string) (time.Time, error) {
+	if err := requireUnitName(name); err != nil {
+		return time.Time{}, err
+	}
+	var at time.Time
+	err := dbusclient.SystemdManager.UseSession(ctx, func(session dbusclient.SystemSession) error {
+		var path dbusclient.ObjectPath
+		if err := session.CallStore(dbusclient.SystemdManagerIface+".GetUnit", dbusclient.CallPolicy{}, []any{name}, &path); err != nil {
+			if noSuchUnit(err) {
+				return nil
+			}
+			return fmt.Errorf("get unit %s: %w", name, err)
+		}
+		usec, err := dbusclient.GetProperty[uint64](session, session.ObjectAt(path), dbusclient.SystemdUnitIface, "InactiveExitTimestamp")
+		if err != nil {
+			return fmt.Errorf("get inactive exit timestamp %s: %w", name, err)
+		}
+		if usec != 0 {
+			at = time.UnixMicro(int64(usec))
+		}
+		return nil
+	})
+	return at, err
 }
 
 // UnitRunsInvocation reports whether unit's current invocation is

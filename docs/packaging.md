@@ -621,7 +621,9 @@ sets the notices name).
 with a job running both from a shell and through the distribution's own
 unattended service (`apt-daily-upgrade.service` running unattended-upgrades
 allowed the LinuxIO origin, or `dnf5-automatic.service` with
-`apply_updates`). The whole file passed on Debian 13 and Fedora 44, and its
+`apply_updates`); on APT the unattended run also has the notify hook with
+"When something changed" and must raise *Automatic updates installed 1
+package* for that run ([Alerts](./alerts.md#automatic-updates-notification-policy)). The whole file passed on Debian 13 and Fedora 44, and its
 unattended test on Ubuntu 26.04 and Fedora 45 too (2026-11-24, test VMs);
 the DEB's removal, purge and install again and the RPM's erase and install
 again were checked by hand on Debian 13 and Fedora 44.
