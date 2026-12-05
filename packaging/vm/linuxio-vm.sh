@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Disposable LinuxIO test VM on qemu:///system, driven by mk/vm.mk
 # (docs/development/development.md, "Test VM"). It is hard-wired to the domain linuxio-e2e
-# and its linuxio-e2e-* volumes in the default pool, and never changes or
-# deletes any other domain, volume or network; it reads the names of the
+# and its linuxio-e2e-* volumes in the default pool and, for the data disks,
+# the linuxio-e2e-ram pool, and never changes or deletes any other domain,
+# volume or network; it reads the names of the
 # running domains only to find the test VMs among them (check_memory). State
 # (image cache, SSH key, login) lives in ~/.cache/linuxio-vm.
 #
@@ -146,11 +147,19 @@ readonly VM_HOST_THREADS=2
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
 readonly POOL=default
+# The pool of the data disks, a folder on a tmpfs that scripts/setup-vm.sh
+# mounts: what a RAID sync, a balance or a replace writes stays in the host's
+# memory, off its disk, and the tmpfs's size is the most the data disks of
+# every test VM hold together. A full one pauses the VM that wrote, and a
+# host reboot leaves them blank (start_domain).
+readonly RAM_POOL=linuxio-e2e-ram
 # The libvirt network of the VM's network cards.
 readonly NETWORK=default
 readonly BASE_VOL="${DOMAIN}-base.qcow2"
 readonly SYSTEM_VOL="${DOMAIN}-system.qcow2"
 readonly DATA_VOLS=("${DOMAIN}-data1.qcow2" "${DOMAIN}-data2.qcow2" "${DOMAIN}-data3.qcow2" "${DOMAIN}-data4.qcow2")
+# The guest's names of the data disks, in the order of DATA_VOLS.
+readonly DATA_DEVS=(vdb vdc vdd vde)
 readonly HOST_IP=192.168.122.1
 readonly SEED_PORT=$((SEED_BASE + INDEX))
 readonly SEED_URL="http://${HOST_IP}:${SEED_PORT}/"
@@ -220,7 +229,28 @@ domain_exists() {
 
 domain_state() { v domstate "$DOMAIN" 2>/dev/null; }
 
-vol_exists() { v vol-info --pool "$POOL" "$1" >/dev/null 2>&1; }
+# vol_exists POOL VOL
+vol_exists() { v vol-info --pool "$1" "$2" >/dev/null 2>&1; }
+
+# delete_vols POOL VOL... deletes those that exist.
+delete_vols() {
+	local pool=$1 vol
+	shift
+	for vol in "$@"; do
+		if vol_exists "$pool" "$vol"; then v vol-delete --pool "$pool" "$vol" >/dev/null; fi
+	done
+}
+
+# The data volumes that are missing, made blank; fails when none was.
+make_data_vols() {
+	local vol made=1
+	for vol in "${DATA_VOLS[@]}"; do
+		if vol_exists "$RAM_POOL" "$vol"; then continue; fi
+		v vol-create-as "$RAM_POOL" "$vol" 8G --format qcow2 >/dev/null || die "cannot create ${vol} in the ${RAM_POOL} pool"
+		made=0
+	done
+	return "$made"
+}
 
 # shellcheck disable=SC2029 # the caller's command is meant for the VM's shell
 vm_ssh() { ssh "${SSH_OPTS[@]}" "${VM_USER}@${IP}" "$@"; }
@@ -312,6 +342,18 @@ available_kib() {
 	echo "$kib"
 }
 
+# What the data disks of the test VMs may still take of the host's memory: the
+# room left on the tmpfs of RAM_POOL, which counts as spent since a suite may
+# fill it. Fails where the pool is missing or its folder is not a tmpfs, so no
+# data disk is ever written to the host's disk in its place.
+data_disks_left_kib() {
+	local dir
+	dir="$(v pool-dumpxml "$RAM_POOL" 2>/dev/null | sed -n 's|.*<path>\(.*\)</path>.*|\1|p')" || true
+	[[ -n $dir && "$(stat -f -c %T "$dir" 2>/dev/null)" == tmpfs ]] ||
+		die "the libvirt storage pool '${RAM_POOL}' of the data disks is missing or not on a tmpfs: run make setup-vm"
+	df -k --output=avail "$dir" | tail -n 1 | tr -d ' '
+}
+
 # The running test VMs, of every distribution and release, a "NAME KIB" line
 # each: what it was given and has not touched yet (its memory less its RSS),
 # since it will, or all of it when libvirt does not say.
@@ -339,9 +381,10 @@ untouched() {
 # check_memory [RESTART]: before a test VM starts, the host needs its memory
 # free and HOST_RESERVE_MIB more, or only its memory when RESTART is 1 (see
 # start_domain). Free is MemAvailable less what the running test VMs have not
-# touched yet (untouched).
+# touched yet (untouched) and what the data disks may still fill
+# (data_disks_left_kib).
 check_memory() {
-	local restart=${1:-0} vm_kib reserve_kib need_kib avail_kib given_kib=0 free_kib vms name kib why
+	local restart=${1:-0} vm_kib reserve_kib need_kib avail_kib given_kib=0 disks_kib free_kib vms name kib why
 	local -a running=()
 	vm_kib=$((VM_MEMORY_GIB * 1048576))
 	reserve_kib=$((restart ? 0 : HOST_RESERVE_MIB * 1024))
@@ -353,11 +396,12 @@ check_memory() {
 		running+=("$name")
 		given_kib=$((given_kib + kib))
 	done <<<"$vms"
-	free_kib=$((avail_kib - given_kib))
+	disks_kib="$(data_disks_left_kib)"
+	free_kib=$((avail_kib - given_kib - disks_kib))
 	if ((free_kib < need_kib)); then
 		why="${VM_MEMORY_GIB} GiB for the VM, $(gib "$reserve_kib") kept for the host"
 		((restart == 0)) || why="${VM_MEMORY_GIB} GiB for the VM, which this target started before"
-		die "not enough memory to start ${DOMAIN}: it needs $(gib "$need_kib") (${why}) and $(gib $((free_kib > 0 ? free_kib : 0))) is free ($(gib "$avail_kib") available less $(gib "$given_kib") that running test VMs were given and have not used yet); test VMs running: ${running[*]:-none}"
+		die "not enough memory to start ${DOMAIN}: it needs $(gib "$need_kib") (${why}) and $(gib $((free_kib > 0 ? free_kib : 0))) is free ($(gib "$avail_kib") available less $(gib "$given_kib") that running test VMs were given and have not used yet and $(gib "$disks_kib") that the data disks may still fill); test VMs running: ${running[*]:-none}"
 	fi
 }
 
@@ -378,6 +422,15 @@ start_domain() {
 	local restart=0
 	if [[ -n ${LINUXIO_VM_RUN:-} && "$(cat "${STATE}/run" 2>/dev/null)" == "$LINUXIO_VM_RUN" ]]; then restart=1; fi
 	mkdir -p "${START_LOCK%/*}"
+	# Not for a VM made when the data disks were in the default pool, which
+	# still has them there. The definition lacks one when a reset or a new
+	# snapshot was cut before it put them back.
+	if has_clean_snapshot; then
+		if make_data_vols; then
+			say "${DOMAIN}: its data disks went with the host's memory and are blank again; make vm-reset when it kept a pool on them"
+		fi
+		attach_data_disks
+	fi
 	(
 		flock -w 120 7 || die "another test VM took more than 120 seconds to start"
 		check_memory "$restart"
@@ -465,14 +518,53 @@ serial_of() { echo "linuxio-$1"; }
 # or Fedora's mark instead of a plain screen.
 readonly OS_METADATA="<metadata><linuxio xmlns='https://linuxio.local/libvirt/v1' os='${DISTRO}'/></metadata>"
 
+# The definition of the data disk $1, 0 to 3. Zeroes written to it take no
+# room (detect_zeroes), so the first sync of a RAID over blank members does
+# not fill the tmpfs with them.
+data_disk_xml() {
+	local path
+	path="$(v vol-path --pool "$RAM_POOL" "${DATA_VOLS[$1]}")"
+	echo "<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap' detect_zeroes='unmap'/><source file='${path}'/><target dev='${DATA_DEVS[$1]}' bus='virtio'/><serial>$(serial_of "${DATA_DEVS[$1]}")</serial></disk>"
+}
+
+# Puts the data disks its definition lacks into the stopped domain. Each
+# takes the PCIe root port it had when the domain was defined with them, the
+# lowest free one, so the guest's names and the free port of a hot plug stay.
+attach_data_disks() {
+	local i have
+	have="$(v domblklist "$DOMAIN" --inactive)" || die "cannot list the disks of ${DOMAIN}"
+	for i in "${!DATA_VOLS[@]}"; do
+		if grep -q "^ *${DATA_DEVS[i]} " <<<"$have"; then continue; fi
+		v attach-device "$DOMAIN" /dev/stdin --config >/dev/null <<<"$(data_disk_xml "$i")"
+	done
+}
+
+# take_snapshot DESCRIPTION takes the clean snapshot of the stopped domain, in
+# place of the one it has, with the data disks out of its definition, and
+# puts them back. A snapshot inside a data disk would go with the tmpfs at a
+# host reboot and the revert would fail for the lack of it, and libvirt takes
+# an internal snapshot of every disk of the definition or of none. A revert
+# therefore brings back a definition without them (reset). Between the delete
+# and the create the VM has no clean snapshot: if the create fails, make
+# vm-destroy and make vm-create bring one back. A run cut before the disks
+# are back leaves them to the next start (start_domain).
+take_snapshot() {
+	local dev snapshots
+	for dev in "${DATA_DEVS[@]}"; do
+		v detach-disk "$DOMAIN" "$dev" --config >/dev/null
+	done
+	snapshots="$(v snapshot-list "$DOMAIN" --name)" || die "cannot list the snapshots of ${DOMAIN}"
+	if grep -qx "$SNAPSHOT" <<<"$snapshots"; then v snapshot-delete "$DOMAIN" "$SNAPSHOT" >/dev/null; fi
+	v snapshot-create-as "$DOMAIN" "$SNAPSHOT" --description "$1" >/dev/null
+	attach_data_disks
+}
+
 define_domain() {
-	local disks="" path i serial
-	local -r vols=("$SYSTEM_VOL" "${DATA_VOLS[@]}") devs=(vda vdb vdc vdd vde)
-	for i in "${!vols[@]}"; do
-		path="$(v vol-path --pool "$POOL" "${vols[i]}")"
-		serial=""
-		((i == 0)) || serial="<serial>$(serial_of "${devs[i]}")</serial>"
-		disks+="<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap'/><source file='${path}'/><target dev='${devs[i]}' bus='virtio'/>${serial}</disk>"
+	local disks path i
+	path="$(v vol-path --pool "$POOL" "$SYSTEM_VOL")"
+	disks="<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap'/><source file='${path}'/><target dev='vda' bus='virtio'/></disk>"
+	for i in "${!DATA_VOLS[@]}"; do
+		disks+="$(data_disk_xml "$i")"
 	done
 	v define /dev/stdin >/dev/null <<EOF
 <domain type='kvm'>
@@ -509,7 +601,7 @@ EOF
 create() {
 	if domain_exists; then die "${DOMAIN} already exists; run make vm-destroy first"; fi
 	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}"; do
-		if vol_exists "$vol"; then die "volume ${vol} already exists; run make vm-destroy first"; fi
+		if vol_exists "$POOL" "$vol" || vol_exists "$RAM_POOL" "$vol"; then die "volume ${vol} already exists; run make vm-destroy first"; fi
 	done
 	# Before the download, so a host without room is told at once; the first
 	# boot checks again (start_domain).
@@ -527,9 +619,7 @@ create() {
 	v vol-upload --pool "$POOL" "$BASE_VOL" "${IMAGE_DIR}/${IMAGE_NAME}"
 	exec 8>&-
 	v vol-create-as "$POOL" "$SYSTEM_VOL" 25G --format qcow2 --backing-vol "$BASE_VOL" --backing-vol-format qcow2 >/dev/null
-	for vol in "${DATA_VOLS[@]}"; do
-		v vol-create-as "$POOL" "$vol" 8G --format qcow2 >/dev/null
-	done
+	make_data_vols || true
 	define_domain
 
 	trap stop_seed EXIT
@@ -552,25 +642,34 @@ create() {
 	vm_ssh 'sudo touch /etc/cloud/cloud-init.disabled && sync'
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
-	v snapshot-create-as "$DOMAIN" "$SNAPSHOT" --description "cloud-init done, LinuxIO not installed" >/dev/null
+	take_snapshot "cloud-init done, LinuxIO not installed"
 	say "${DOMAIN} is ready (snapshot ${SNAPSHOT}); next: make vm-install"
 }
 
 # A VM ready to use: nothing to do when it has its clean snapshot. Otherwise
-# what is left of it (volumes without a domain, a first boot that was cut)
-# goes, and it is created.
+# what is left of it (volumes without a domain, a first boot that was cut, a
+# VM made when the data disks were in the default pool) goes, and it is
+# created.
 ensure() {
 	if has_clean_snapshot; then return; fi
-	if domain_exists; then say "${DOMAIN} has no ${SNAPSHOT} snapshot, so it is created again"; fi
+	# Before anything goes: create would only then find no pool for the data
+	# disks or no memory.
+	check_memory
+	if domain_exists; then say "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks on the host's disk, so it is created again"; fi
 	destroy
 	create
 }
 
+# Whether the domain has a clean snapshot taken without the data disks
+# (take_snapshot): one with them is of a VM made when they were in the
+# default pool.
 has_clean_snapshot() {
-	local snapshots
+	local snapshots xml
 	domain_exists || return 1
 	snapshots="$(v snapshot-list "$DOMAIN" --name)" || die "cannot list the snapshots of ${DOMAIN}"
-	grep -qx "$SNAPSHOT" <<<"$snapshots"
+	grep -qx "$SNAPSHOT" <<<"$snapshots" || return 1
+	xml="$(v snapshot-dumpxml "$DOMAIN" "$SNAPSHOT")" || die "cannot read the ${SNAPSHOT} snapshot of ${DOMAIN}"
+	[[ $xml != *"dev='${DATA_DEVS[0]}'"* ]]
 }
 
 # What make test-vm-browser and test-vm-backend do to each VM before their
@@ -1428,10 +1527,10 @@ scsi_attach() {
 	connect
 	v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<<"$SCSI_CONTROLLER"
 	for i in 1 2 3; do
-		v vol-create-as "$POOL" "${SCSI_VOLS[i - 1]}" 8G --format qcow2 >/dev/null
-		path="$(v vol-path --pool "$POOL" "${SCSI_VOLS[i - 1]}")"
+		v vol-create-as "$RAM_POOL" "${SCSI_VOLS[i - 1]}" 8G --format qcow2 >/dev/null
+		path="$(v vol-path --pool "$RAM_POOL" "${SCSI_VOLS[i - 1]}")"
 		v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<EOF
-<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap'/><source file='${path}'/><target dev='${SCSI_DEVS[i - 1]}' bus='scsi'/><wwn>$(wwn_of "$i")</wwn><serial>linuxio-scsi${i}</serial><address type='drive' controller='0' bus='0' target='$((i - 1))' unit='0'/></disk>
+<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap' detect_zeroes='unmap'/><source file='${path}'/><target dev='${SCSI_DEVS[i - 1]}' bus='scsi'/><wwn>$(wwn_of "$i")</wwn><serial>linuxio-scsi${i}</serial><address type='drive' controller='0' bus='0' target='$((i - 1))' unit='0'/></disk>
 EOF
 		links+="/dev/disk/by-id/wwn-0x$(wwn_of "$i") "
 	done
@@ -1444,7 +1543,7 @@ EOF
 # guest releases the controller after virsh returns, so this waits until it
 # has.
 scsi_detach() {
-	local dev vol deadline=$((SECONDS + 30))
+	local dev deadline=$((SECONDS + 30))
 	if [[ "$(domain_state)" == running ]]; then
 		for dev in "${SCSI_DEVS[@]}"; do
 			if v domblklist "$DOMAIN" | awk -v dev="$dev" '$1 == dev { found = 1 } END { exit !found }'; then
@@ -1459,9 +1558,7 @@ scsi_detach() {
 			done
 		fi
 	fi
-	for vol in "${SCSI_VOLS[@]}"; do
-		if vol_exists "$vol"; then v vol-delete --pool "$POOL" "$vol" >/dev/null; fi
-	done
+	delete_vols "$RAM_POOL" "${SCSI_VOLS[@]}"
 }
 
 # Shut the domain down in order when it runs, keeping its disks as they are:
@@ -1474,30 +1571,20 @@ stop() {
 	say "${DOMAIN} is stopped; the next VM target starts it"
 }
 
+# The revert brings back the system disk and a definition without the data
+# disks (take_snapshot), which are then made new and put back: four blank
+# disks, whatever the VM kept on them or a host reboot took.
 reset() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
+	has_clean_snapshot || die "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks on the host's disk; run make vm-destroy, then make vm-create"
 	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 	v snapshot-revert "$DOMAIN" "$SNAPSHOT"
 	scsi_detach
-	disk_serials
-	guest_os
+	delete_vols "$RAM_POOL" "${DATA_VOLS[@]}"
+	make_data_vols || true
+	attach_data_disks
 	rm -f "${STATE}/installed"
 	say "${DOMAIN} reverted to ${SNAPSHOT} and stopped; the next VM target starts it"
-}
-
-# Gives the data disks of the stopped domain their serials (serial_of) when
-# its definition has none: a VM created before they existed, whose clean
-# snapshot keeps the definition a revert brings back. make vm-update takes
-# the snapshot again with them.
-disk_serials() {
-	local xml dev
-	xml="$(v dumpxml --inactive "$DOMAIN")" || die "cannot read the definition of ${DOMAIN}"
-	[[ $xml != *"<serial>$(serial_of vdb)</serial>"* ]] || return 0
-	for dev in vdb vdc vdd vde; do
-		xml="${xml/"<target dev='${dev}' bus='virtio'/>"/"<target dev='${dev}' bus='virtio'/><serial>$(serial_of "$dev")</serial>"}"
-	done
-	v define /dev/stdin >/dev/null <<<"$xml" || die "cannot give the data disks of ${DOMAIN} their serials"
-	say "${DOMAIN}: the data disks have serials now"
 }
 
 # Bring the clean snapshot up to date: revert to it, upgrade every package,
@@ -1536,24 +1623,8 @@ UPGRADE
 	esac
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
-	# Between these two the VM has no clean snapshot: if the second fails,
-	# make vm-destroy and make vm-create bring one back.
-	v snapshot-delete "$DOMAIN" "$SNAPSHOT" >/dev/null
-	v snapshot-create-as "$DOMAIN" "$SNAPSHOT" --description "cloud-init done, packages upgraded $(date -u +%F), LinuxIO not installed" >/dev/null
+	take_snapshot "cloud-init done, packages upgraded $(date -u +%F), LinuxIO not installed"
 	say "${DOMAIN} is upgraded and stopped (snapshot ${SNAPSHOT} taken again); next: make vm-install"
-}
-
-# Gives the stopped domain its OS metadata (OS_METADATA) when its definition
-# has none: a VM created before it existed, whose clean snapshot keeps the
-# definition a revert brings back. make vm-update takes the snapshot again
-# with it.
-guest_os() {
-	local xml
-	xml="$(v dumpxml --inactive "$DOMAIN")" || die "cannot read the definition of ${DOMAIN}"
-	[[ $xml != *"https://linuxio.local/libvirt/v1"* ]] || return 0
-	xml="${xml/"</name>"/"</name>${OS_METADATA}"}"
-	v define /dev/stdin >/dev/null <<<"$xml" || die "cannot give ${DOMAIN} its OS metadata"
-	say "${DOMAIN}: the OS is ${DISTRO} now"
 }
 
 destroy() {
@@ -1561,9 +1632,10 @@ destroy() {
 		if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 		v undefine "$DOMAIN" --snapshots-metadata >/dev/null
 	fi
-	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"; do
-		if vol_exists "$vol"; then v vol-delete --pool "$POOL" "$vol" >/dev/null; fi
-	done
+	# Both pools for each: a VM made when the data disks were in the default
+	# pool has them there.
+	delete_vols "$POOL" "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"
+	delete_vols "$RAM_POOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"
 	rm -f "${STATE}/known_hosts" "${STATE}/installed"
 	say "${DOMAIN} and its volumes are gone; the image cache stays in ${IMAGE_DIR}"
 }
@@ -1625,16 +1697,17 @@ lock_vms() {
 # (untouched), and 4 GiB for one that is off or still being created, since
 # its target will start it. A VM that runs with no target holding it was left
 # up to look at (VM_KEEP=1), so it is left alone. Then, while the memory has
-# room for one more (4 GiB for each VM of the run and HOST_RESERVE_MIB for the
-# host), it takes the free VMs that hold no build install put there, then
-# those that do, which their reset loses, then numbers that do not exist yet,
-# which prepare creates; each in order. WANT is a number, or plan for as many
+# room for one more (4 GiB for each VM of the run, HOST_RESERVE_MIB for the
+# host and what the data disks may still fill), it takes the free VMs that
+# hold no build install put there, then those that do, which their reset
+# loses, then numbers that do not exist yet, which prepare creates; each in
+# order. WANT is a number, or plan for as many
 # as the host's threads allow (plan:MAX for MAX at most): VM_HOST_THREADS for
 # each, less one VM for each test VM that runs or that another target holds,
 # and one at least. It says on stderr what it took, why no more and the
 # threads and memory it counted, and fails when it took none.
 pick() {
-	local want=${1:-} threads others=0 room vm_kib reserve_kib avail_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
+	local want=${1:-} threads others=0 room vm_kib reserve_kib avail_kib disks_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
 	local -a busy=() plain=() built=() missing=() got=() new=() reverted=()
 	local -A spent=() fds=()
 	shift
@@ -1642,6 +1715,7 @@ pick() {
 	vm_kib=$((VM_MEMORY_GIB * 1048576)) reserve_kib=$((HOST_RESERVE_MIB * 1024))
 	take_guard
 	avail_kib="$(available_kib)"
+	disks_kib="$(data_disks_left_kib)"
 	vms="$(untouched)"
 	while read -r name kib; do
 		[[ -n $name ]] || continue
@@ -1676,7 +1750,7 @@ pick() {
 	((want >= 1)) || want=1
 	for n in "${plain[@]}" "${built[@]}" "${missing[@]}"; do
 		((${#got[@]} < want)) || break
-		left_kib=$((avail_kib - others_kib - reserve_kib - ${#got[@]} * vm_kib))
+		left_kib=$((avail_kib - others_kib - disks_kib - reserve_kib - ${#got[@]} * vm_kib))
 		if ((left_kib < vm_kib)); then
 			short="another VM needs $(gib "$vm_kib") and $(gib $((left_kib > 0 ? left_kib : 0))) is left"
 			break
@@ -1689,7 +1763,7 @@ pick() {
 		[[ " ${got[*]} " == *" $n "* ]] || flock -u "${fds[$n]}"
 	done
 	exec 6>&-
-	memory="$(gib "$avail_kib") available, less $(gib "$others_kib") for other test VMs and $(gib "$reserve_kib") kept for the host"
+	memory="$(gib "$avail_kib") available, less $(gib "$others_kib") for other test VMs, $(gib "$disks_kib") that the data disks may still fill and $(gib "$reserve_kib") kept for the host"
 	((${#got[@]} > 0)) || die "no VM for this run:${busy[*]:+ in use: ${busy[*]};}${short:+ ${short}} (${memory})"
 	line="VM ${got[*]} for this run${new[*]:+ (created first: ${new[*]})}${reverted[*]:+ (VM ${reverted[*]} held an installed build, which the revert removes)}"
 	((${#got[@]} == want)) || line+=", ${#got[@]} of ${want} wanted${short:+ (${short})}"
@@ -1922,15 +1996,18 @@ host_unreachable() {
 # and the pool are looked up in the lists of active ones, which carry no
 # translated words.
 host_check() {
-	local lacks=0
+	local lacks=0 pool pools
 	if ! grep -qx -- "$NETWORK" <<<"$(v net-list --name)"; then
 		say "the libvirt network '${NETWORK}' is not active: run make setup-vm"
 		lacks=1
 	fi
-	if ! grep -qx -- "$POOL" <<<"$(v pool-list --name)"; then
-		say "the libvirt storage pool '${POOL}' is not active: run make setup-vm"
-		lacks=1
-	fi
+	pools="$(v pool-list --name)"
+	for pool in "$POOL" "$RAM_POOL"; do
+		if ! grep -qx -- "$pool" <<<"$pools"; then
+			say "the libvirt storage pool '${pool}' is not active: run make setup-vm"
+			lacks=1
+		fi
+	done
 	if [[ ! -e /dev/kvm ]]; then
 		say "no /dev/kvm: the VMs are KVM domains (on WSL: nestedVirtualization=true under [wsl2] in .wslconfig)"
 		lacks=1
