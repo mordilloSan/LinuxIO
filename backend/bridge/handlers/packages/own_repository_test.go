@@ -150,7 +150,7 @@ func TestRefreshCarriesTheOwnRepositoryReason(t *testing.T) {
 	setupFakePackageKit(t, false)
 	fakeDnf(t, "echo 'the repository cannot be read' >&2\nexit 1")
 
-	got, err := handleRefreshUpdateCache(context.Background(), apischema.NoRequest{})
+	got, err := handleRefreshUpdateCache(context.Background(), apischema.RefreshCacheRequest{})
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
@@ -164,9 +164,25 @@ func TestRefreshThatFailsChecksNothing(t *testing.T) {
 	service.setRefreshError("no network")
 	argsFile := fakeDnf(t, "exit 1")
 
-	got, err := handleRefreshUpdateCache(context.Background(), apischema.NoRequest{})
+	got, err := handleRefreshUpdateCache(context.Background(), apischema.RefreshCacheRequest{})
 	if err == nil || got.OwnRepositoryError != "" {
 		t.Fatalf("refresh = %#v, %v; want the refresh's error and no reason", got, err)
+	}
+	if _, statErr := os.Stat(argsFile); !os.IsNotExist(statErr) {
+		t.Fatalf("dnf was run after a failed refresh (stat: %v)", statErr)
+	}
+}
+
+// A refresh nobody asked for that fails completes with the reason, so its
+// job raises no alert, and checks nothing either.
+func TestBackgroundRefreshThatFailsAnswersWithTheReason(t *testing.T) {
+	service := setupFakePackageKit(t, false)
+	service.setRefreshError("no network")
+	argsFile := fakeDnf(t, "exit 1")
+
+	got, err := handleRefreshUpdateCache(context.Background(), apischema.RefreshCacheRequest{Background: true})
+	if err != nil || !strings.Contains(got.RefreshError, "no network") || got.OwnRepositoryError != "" {
+		t.Fatalf("refresh = %#v, %v; want the reason in the result and no error", got, err)
 	}
 	if _, statErr := os.Stat(argsFile); !os.IsNotExist(statErr) {
 		t.Fatalf("dnf was run after a failed refresh (stat: %v)", statErr)

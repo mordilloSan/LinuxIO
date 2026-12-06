@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	pkgkit "github.com/mordilloSan/LinuxIO/backend/bridge/handlers/packages/internal/packagekit"
 	"github.com/mordilloSan/LinuxIO/backend/common/dbusclient"
+	pkgkit "github.com/mordilloSan/LinuxIO/backend/common/packagekit"
 )
 
 // refreshingStatus is the progress frame InstallByName sends

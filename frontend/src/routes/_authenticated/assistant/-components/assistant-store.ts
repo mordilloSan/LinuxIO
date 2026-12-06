@@ -538,6 +538,14 @@ function cancelPermissions() {
   state.waiting.forEach((waiting) => waiting.resolve(cancelled));
 }
 
+// The agent keeps a process for every chat it holds open, so the chat the
+// page leaves is closed. Best effort: the next chat does not wait for it.
+function closeLeft(conn: AssistantConnection, sessionId: string | null) {
+  if (sessionId && conn.canClose) {
+    void conn.closeSession(sessionId).catch(() => {});
+  }
+}
+
 // Best effort: the panel does not wait for the agent, and errors are dropped.
 async function releaseSide(conn: AssistantConnection, sessionId: string) {
   try {
@@ -993,9 +1001,11 @@ export const assistantStore = {
     // A newer chat open supersedes this load, not just a reconnect.
     const isCurrent = () =>
       attempt === currentAttempt && state.sessionId === sessionId;
+    const left = state.sessionId;
     pendingUpdates = [];
     void dropSide();
     setState({ ...sessionReset(), sessionId, status: "connecting" });
+    if (left !== sessionId) closeLeft(conn, left);
     try {
       const opened = await conn.loadSession(sessionId);
       if (isCurrent()) {
@@ -1020,7 +1030,11 @@ export const assistantStore = {
     }
     const attempt = currentAttempt;
     const isCurrent = () => attempt === currentAttempt;
+    const left = state.sessionId;
     void dropSide();
+    // "connecting" is also what refuses a second New chat while this one starts.
+    setState({ ...sessionReset(), sessionId: null, status: "connecting" });
+    closeLeft(conn, left);
     try {
       const opened = await conn.newSession();
       const { configOptions, modes } = await withChatDefaults(conn, opened);

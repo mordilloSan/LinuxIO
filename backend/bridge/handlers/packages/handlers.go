@@ -2,6 +2,7 @@ package packages
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/bridgeipc"
@@ -58,8 +59,16 @@ func handleApplyOfflineUpdates(ctx context.Context, _ apischema.NoRequest) (apis
 	return applyOfflineUpdates(ctx)
 }
 
-func handleRefreshUpdateCache(ctx context.Context, _ apischema.NoRequest) (apischema.RefreshCacheResult, error) {
-	if err := RefreshUpdateCache(ctx); err != nil {
+func handleRefreshUpdateCache(ctx context.Context, req apischema.RefreshCacheRequest) (apischema.RefreshCacheResult, error) {
+	err := RefreshUpdateCache(ctx)
+	// Nobody is waiting for a background refresh, so one that fails on a host
+	// that is offline or has a broken source must not raise a failed job's
+	// alert at every sign-in. A cancelled one ends as such.
+	if err != nil && req.Background && ctx.Err() == nil {
+		slog.Warn("background refresh of the package sources failed", "error", err)
+		return apischema.RefreshCacheResult{RefreshError: err.Error()}, nil
+	}
+	if err != nil {
 		return apischema.RefreshCacheResult{}, err
 	}
 	return apischema.RefreshCacheResult{OwnRepositoryError: checkOwnRepository(ctx)}, nil

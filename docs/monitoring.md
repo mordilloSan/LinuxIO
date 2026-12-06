@@ -67,7 +67,7 @@ own socket). Commands are served only there; no configured listener ever mounts
 | Read-only metrics API and optional outside consumers | `linuxio-monitoring` listeners |
 | Commands: config, status, SMART refresh, database checks | `linuxio-monitoring` control socket, root peers only |
 | Complete wire contract shared by daemon and bridge: routes, socket constants, command and response envelopes, live, history and process types | `backend/monitoring/api` |
-| Unix-socket clients and LinuxIO API adapters | `backend/bridge/handlers/monitoring` |
+| Unix-socket clients and LinuxIO API adapters | `backend/bridge/handlers/monitoring`, over the transport in `backend/common/monitoringclient` |
 | Public generated bridge contract | `backend/bridge/apischema` |
 | Hardware identity that needs a shutdown to change | `linuxio-bridge`, cached per session |
 | Browser transport relay | `linuxio-webserver` |
@@ -424,7 +424,11 @@ before it opens the sockets. There is no health file.
 
 `api.Live` (`backend/monitoring/api/live.go`) is a byte-precise, LinuxIO-shaped
 payload built for the bridge, which reads it over `api.sock`
-(`monitoring.FetchLive`). The unprivileged `monitoring.get_live` bridge route
+(`monitoring.FetchLive`). `linuxio-worker check` reads the same payload for
+its *Disk failing* and *Too hot* checks
+([Watched conditions](./watched-conditions.md)), through the transport both
+share (`backend/common/monitoringclient`); it decodes only the SMART and
+sensor fields it needs, so a field added here does not break it. The unprivileged `monitoring.get_live` bridge route
 embeds this contract in the generated frontend API. Dashboard, hardware, network
 and storage views select measurements from this shared query:
 

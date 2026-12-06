@@ -18,7 +18,7 @@ LinuxIO uses **privilege separation** (the same shape Cockpit uses): split the s
 | Maintain the filesystem index | `linuxio-indexer` | Needs broad read access but a narrow write boundary → isolated, sandboxed, and socket activated. |
 | Sample and store host metrics | `linuxio-monitoring` | Needs **root** for SMART, hwmon, GPU and the Docker socket, and must keep sampling with no session open → one long-running collector, read-only metrics on a world-readable socket, commands behind a root-only one. |
 | Operate/inspect the stack | `linuxio` (CLI) | Convenience wrapper over `systemctl`/`journalctl` → runs as the invoking admin. The only program an administrator types, and the only one with commands for people. |
-| Run what systemd starts with a word | `linuxio-worker` | The timer jobs (btrfs snapshots, replication, health, resync, rebuild, the degraded mount at boot) and the unit hooks that record a scheduled run and raise alerts → **root**, started only by systemd, installed for root only. Every private command word lives here, so no other program takes one. |
+| Run what systemd starts with a word | `linuxio-worker` | The timer jobs (btrfs snapshots, replication, health, resync, rebuild, the degraded mount at boot, the watched conditions) and the unit hooks that record a scheduled run and raise alerts → **root**, started only by systemd, installed for root only. Every private command word lives here, so no other program takes one. |
 
 ## Binaries
 
@@ -30,7 +30,7 @@ LinuxIO uses **privilege separation** (the same shape Cockpit uses): split the s
 | `linuxio-bridge` | Go | `backend/bridge/` | logged-in user (root only if privileged); the job host as its uid | per login session; the job host per uid, started by a connection to its socket, idle exit | **yamux server**; executes reads and relays mutations to the job host; the job host runs mutations as jobs |
 | `linuxio-docker-update` | Go | `backend/docker-update/` | root, sandboxed | per scheduled update run | Docker updater |
 | `linuxio-indexer` | Go | `backend/indexer/` | root, sandboxed | socket activated; exits when idle | Filesystem scanner, SQLite index, local HTTP/SSE API |
-| `linuxio-worker` | Go | `backend/worker/` | root | oneshot, started by systemd timers, the snapshot pass, the unit hooks and the auto-update drop-ins | Btrfs timeline/pre-update snapshots, replication, the periodic health check, the degraded mount at boot, resync and the automatic rebuild; the hooks that record scheduled runs and raise alerts |
+| `linuxio-worker` | Go | `backend/worker/` | root | oneshot, started by systemd timers, the snapshot pass, the unit hooks and the auto-update drop-ins | Btrfs timeline/pre-update snapshots, replication, the periodic health check, the degraded mount at boot, resync and the automatic rebuild; the watched conditions; the hooks that record scheduled runs and raise alerts |
 | `linuxio-monitoring` | Go | `backend/monitoring/` | root, sandboxed | long-running (no idle exit) | Metrics collector, SQLite history, local HTTP API on two Unix sockets |
 | `linuxio-claude-relay` | Go | `backend/claude-relay/` | logged-in user, never root | one per `claude` an Assistant chat starts | Runs the real `claude` for the ACP adapter and carries plugin pane requests to the bridge ([Assistant](./AI-assistant.md#plugin-panes)) |
 
@@ -152,6 +152,8 @@ The words of `linuxio-worker` are:
 - `replicate [--now RFC3339]`: the replication the btrfs timer runs.
 - `health`, `degraded`, `resync <uuid>` and `rebuild <uuid>`: the other btrfs
   units.
+- `check`: the watched conditions of `linuxio-check.timer`
+  ([Watched conditions](./watched-conditions.md)).
 - `recycle`: the daily emptying of the shared folders' recycle bins
   ([Shared Folders](./shared-folders.md#network)).
 - `scheduled-run begin|end --unit <unit>`: the hooks of the scheduled units
@@ -187,6 +189,8 @@ linuxio.target                       umbrella; WantedBy=multi-user.target
 │                                    ends itself when it stops moving, and is stopped after 24 hours
 ├─ linuxio-btrfs-health.timer       every 10 min; enabled only on hosts with btrfs
 │  └─ linuxio-btrfs-health.service  runs `linuxio-worker health`; root
+├─ linuxio-check.timer              3 min after boot, then every 5 min
+│  └─ linuxio-check.service         runs `linuxio-worker check`; root
 ├─ linuxio-monitoring.service        runs `linuxio-monitoring`; root; owns
 │                                    /run/linuxio/monitoring/{api,control}.sock
 ├─ linuxio-bridge-socket-user.service  oneshot: materializes the linuxio-bridge-socket user/group
@@ -223,7 +227,7 @@ Key unit facts (see `packaging/systemd/`):
 - **`linuxio-webserver.socket`** — `ListenStream=8090`, `BindIPv6Only=both` (one socket answers both the A and AAAA records Avahi publishes). systemd owns the listening fd; the service inherits it. `After=linuxio-auth.socket` makes a restart of `linuxio.target` stop this socket before the auth socket and start it after: with no ordering, systemd started `linuxio-auth.socket` in the same window, its `sd-chown` helper (a fork of PID 1) inherited the old :8090 fd and held it a few ms past PID 1's close, and the new bind failed with "Address already in use" (3 of 10 `linuxio restart --full` runs on Ubuntu 24.04, systemd 255; 0 of 50 with the ordering).
 - **`linuxio-webserver.service`** — `ExecStart=/usr/libexec/linuxio/linuxio-webserver`, `DynamicUser=yes`, `Group=linuxio-bridge-socket`. `StateDirectory=linuxio/webserver` gives the dynamic user private persistent storage for the managed TLS certificate. `RuntimeDirectory=linuxio/webserver` is an indexer activity marker whose lifetime is owned by systemd; `Wants=linuxio-indexer.service` warms the indexer without making it a prerequisite. Extensive hardening: `ProtectSystem=strict`, `PrivateDevices`, `MemoryDenyWriteExecute`, `NoNewPrivileges`, `SystemCallFilter`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, etc.
 - **`linuxio-auth.socket`** — `ListenStream=/run/linuxio/auth.sock`, `SocketUser=root`, `SocketGroup=linuxio-bridge-socket`, `SocketMode=0660`, **`Accept=yes`**, `MaxConnections=64`. The group+mode is the access-control boundary: only members of `linuxio-bridge-socket` (i.e. the webserver) may connect. Each accepted connection stays open as the bridge's transport until the session ends (sign-out, or the webserver's 60 min idle or 12 h absolute expiry), so `MaxConnections` caps live sessions host-wide, including those of browsers closed without signing out; concurrent login attempts are capped separately by the webserver (`maxConcurrentLogins`, 8).
-- **`linuxio-auth@.service`** — template; one instance per accepted connection, with the connected socket as `StandardInput=socket`. `User=root`. It declares no `TasksMax` or `MemoryMax`: a login is not capped (see below). The bridge inherits its rlimits (`LimitNOFILE=2048`, `LimitCORE=0`).
+- **`linuxio-auth@.service`** — template; one instance per accepted connection, with the connected socket as `StandardInput=socket`. `User=root`. It declares no `TasksMax` or `MemoryMax`: a login is not capped (see below). `CollectMode=inactive-or-failed` unloads an instance when its session ends, also one that failed: a bridge that is killed (by its own user, or for memory) ends its unit with a failure, and without it each would stay loaded until `systemctl reset-failed`, as many as a user without sudo cares to make. How a session ended is in the journal (`linuxio logs`), not in `systemctl --failed`. An instance that had failed under an earlier unit file is unloaded at the upgrade's `daemon-reload` (seen with systemd on Ubuntu). The bridge inherits its rlimits (`LimitNOFILE=2048`, `LimitCORE=0`).
 - **`linuxio-indexer.socket` / `linuxio-indexer.service`** — the `root:root`,
   mode-`0600` Unix socket activates one database/scanner owner. The daemon exits
   after its fixed idle grace while systemd retains the socket. Indexer-backed
@@ -353,8 +357,8 @@ ExecStopPost=-+/usr/libexec/linuxio/linuxio-worker scheduled-run end --unit %n
   errors only `NoSuchUnit` (a unit that is not loaded) counts as gone; any
   other leaves the record as it is.
 
-`linuxio-btrfs-health.service`, the degraded mount at boot and the indexer's
-timer are not recorded.
+`linuxio-btrfs-health.service`, `linuxio-check.service`, the degraded mount
+at boot and the indexer's timer are not recorded.
 
 ## Boot & Login Flow
 

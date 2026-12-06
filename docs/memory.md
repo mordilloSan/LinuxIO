@@ -212,6 +212,15 @@ only); a cgroup whose files are missing, cannot be read or do not parse is
 left out of `limited_cgroups`, and a host without a cgroup v2 tree with the
 memory controller lists none.
 
+### The alert
+
+While nobody has the dialog open, `linuxio-worker check` watches the same
+`/proc/swaps`: it raises the warning *Overflow nearly full* when all swap
+together is 80% used or more, and for one zram device that is while other swap
+stands behind it, and clears it under 70%. It can be switched off on the
+Notifications tab of Settings. See
+[Watched conditions](./watched-conditions.md#the-checks).
+
 ## Swap files
 
 ### Which swap LinuxIO acts on
@@ -1976,5 +1985,3 @@ Each is by design or unlikely to be met, or is an open item in
 - `undoZramEnable` reads `/proc/swaps` and then stops the service, so a zram
   device that appears between the two is stopped without a room check. The
   window is a few milliseconds and the device would hold almost nothing.
-- The overflow alert is not built
-  ([Watched conditions](./TODO/watched-conditions.md)).

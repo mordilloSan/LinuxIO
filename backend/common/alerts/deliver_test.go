@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // webhookSink collects the JSON bodies posted to it.
@@ -62,6 +63,66 @@ func TestRaiseDeliversNewOccurrencesOnly(t *testing.T) {
 	}
 	if got[0]["severity"] != SeverityError || got[0]["source"] != "test" || got[0]["title"] == "" || !strings.Contains(got[0]["text"], "ERROR") {
 		t.Fatalf("payload = %v", got[0])
+	}
+}
+
+// An alert that clears and comes back is in the list again and is sent once
+// more within the hour, saying it is the last time: whoever can bring a
+// condition and take it away must not have an email sent each time. Another
+// occurrence is sent, and so is an alert whose source gives no occurrence,
+// which is new every time.
+func TestRaiseDeliversAnOccurrenceTwiceWithinTheHour(t *testing.T) {
+	useTempStore(t)
+	at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	oldNow := now
+	now = func() time.Time { return at }
+	t.Cleanup(func() { now = oldNow })
+	hook, received := webhookSink(t)
+	if _, err := saveNotifications(t.Context(), NotificationSettings{MinSeverity: SeverityInfo, WebhookURL: hook}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cycle := func(key, occurrence string) {
+		t.Helper()
+		o := obs(key)
+		o.OccurrenceID = occurrence
+		if err := Raise(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := Load()
+		if err != nil || len(doc.Alerts) != 1 || strings.Contains(doc.Alerts[0].Message, lastDeliveryNote) {
+			t.Fatalf("after the raise: %+v, %v; want the alert in the list, as its source wrote it", doc.Alerts, err)
+		}
+		if err := Resolve(ctx, o.Source, o.Key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		cycle("disk", "full")
+		at = at.Add(10 * time.Minute)
+	}
+	got := received()
+	if len(got) != 2 {
+		t.Fatalf("deliveries of one occurrence in 50 minutes = %d, want 2", len(got))
+	}
+	if strings.Contains(got[0]["message"], lastDeliveryNote) || !strings.HasSuffix(got[1]["message"], lastDeliveryNote) {
+		t.Fatalf("messages = %q, %q; want only the second to say it is the last", got[0]["message"], got[1]["message"])
+	}
+	cycle("disk", "fuller") // another occurrence
+	cycle("other", "full")  // another alert
+	cycle("each-run", "")   // new every time, by its source
+	cycle("each-run", "")
+	if got := received(); len(got) != 6 {
+		t.Fatalf("deliveries = %d, want 6", len(got))
+	}
+	at = at.Add(10 * time.Minute) // an hour after the first
+	cycle("disk", "full")
+	if got := received(); len(got) != 7 {
+		t.Fatalf("deliveries after the hour = %d, want 7", len(got))
+	}
+	doc, err := Load()
+	if err != nil || len(doc.Delivered) != 4 {
+		t.Fatalf("remembered = %+v, %v; want the four of the last hour", doc.Delivered, err)
 	}
 }
 

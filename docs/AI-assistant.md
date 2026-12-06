@@ -59,6 +59,20 @@ connected the open chat wins over the address: an older history entry naming
 another chat is rewritten, not loaded. There is no bridge-side session
 registry, so a lost websocket ends the agent process.
 
+One chat is open per page. The adapter keeps every session it has opened, and
+Claude Code's keeps a `claude` process for each, until `session/close` or the
+end of the connection. So when the page leaves a chat, for another one from
+the Chats card or for a new one, it sends `session/close` for the chat it
+leaves, when the agent advertises it, without waiting for the answer
+(`closeLeft` in `assistant-store.ts`). New chat shows the page as starting
+until `session/new` answers, which is also what refuses a second New chat in
+that time: each one would start a session and a process of its own. The
+message field stays enabled while a chat opens, so it keeps the keyboard and
+what is typed; nothing is sent until the chat is there.
+
+Known limit: a subagent a chat left running in the background stops when the
+page leaves that chat.
+
 Known limit: every tab starts an agent of its own, so a chat's address opened
 in a second tab gives two agent processes on one session, and LinuxIO does
 not stop both from sending to it.
@@ -515,10 +529,18 @@ advertises the matching capability.
     the words that only set something (`export`, `shopt`, `umask`,
     `pushd`…) say nothing either way. A command reaches out by its name
     (`curl`, `ssh`, `gh`, `kubectl`, `aws`…) or with its subcommand:
-    `git push`, `npm install`, `pip install`, `docker pull` and
-    `podman pull`, and the package managers' installs, updates and
-    refreshes (`apt`, `dnf`, `yum`, `zypper`, `pacman -S`, `apk`, `snap`,
-    `flatpak`). The command that counts is the one run behind `sudo`,
+    `git push`, `npm install`, `pip install` (also as
+    `python3 -u -m pip` or `-mpip`), `docker pull` and `podman pull`,
+    `claude install` and `update`, `claude plugin install` and `plugin update`,
+    `plugin marketplace add` and `update`, and the package managers' installs,
+    updates and refreshes (`apt`, `dnf`, `yum`, `zypper`, `pacman -S`,
+    `apk`, `snap`, `flatpak`). A package run by its name reaches out too,
+    since it is fetched when it is not there and the line does not say
+    whether it is: `npx`, `npm exec`, `bunx`, `bun x`, `uvx`,
+    `uv tool run`, `go run` of a version (`x.org/tool@latest`) and
+    `deno run` of an address (`https:`, `jsr:`, `npm:`), so `npx tsc`
+    lights Network with `tsc` installed; `npx --no-install` and
+    `go run ./cmd` do not. The command that counts is the one run behind `sudo`,
     `env`, `timeout`, `nice`, `xargs`, `chroot`, `runuser` and the like
     (past their flags, a long one that takes a word as its short one:
     `timeout --signal KILL 5 curl x` is `curl`),
@@ -526,7 +548,9 @@ advertises the matching capability.
     it (`2>/dev/null ls` is `ls`, and the text of `<<<"…"` is never a
     name), inside `$(…)`, backticks (also backticks written inside
     backticks) or a function's body, in the line handed to
-    `bash -c`, `su -c`, `eval` or `watch`, and by `find -exec`. A `;` or
+    `bash -c` (with `c` anywhere among the flags, `bash -ce`,
+    `bash -c -e`, `sh -c --`), `su -c`, `env -S`, `eval` or `watch`, and
+    by `find -exec`. A `;` or
     `|` in quotes splits nothing, a comment is not read, a `case` pattern
     on any branch (`a|b)`, `(a|b)`) runs nothing but the commands after
     its `)` do, the list of an array (`a=(…)`, `a+=(…)`, also after
@@ -552,8 +576,8 @@ advertises the matching capability.
     later (`cmd=(curl …); "${cmd[@]}"`) lands on Shell, where lot-map shows
     Network, a here-document whose bare mark starts with anything but a
     letter or `_` (`<<1`, `<<$X`, `<<!`) is taken for a shift, which it
-    far more often is, so its text is read as commands, the line handed
-    to `env -S` is not read, an array element whose index holds a space (`m[a b]=1`)
+    far more often is, so its text is read as commands, an array element
+    whose index holds a space (`m[a b]=1`)
     is read as a command, and so are the patterns of a `case` whose `in`
     stands on a line of its own, while a `case` inside `$(…)` ends the
     `$(…)` at the `)` of its first pattern unless that opens with `(`. A call
@@ -1153,8 +1177,7 @@ as a report.
 - Terminal panes for commands the agent runs; the agent keeps its own
   terminal tools.
 - Persisted "allow always" permission choices.
-- Chats that survive websocket loss: planned as a per-user agent host in
-  [Assistant agent host](./TODO/assistant-agent-host.md).
+- Chats that survive websocket loss, which would take a per-user agent host.
 - Proactive alerts.
 - Automatic agent updates: a newer agent arrives with a LinuxIO release and
   is installed when the user presses Install.

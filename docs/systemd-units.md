@@ -73,6 +73,7 @@ Docker shutdown unit (see [Docker Shutdown](./docker-shutdown.md)) use these.
 | `UnitStopPropagatedFrom` | The units whose stop the manager passes on to this one (`StopPropagatedFrom=`, systemd 249 and later), such as the device of a mount made from `/etc/fstab`. An older manager without the property is an error. |
 | `ManagerVersion` | systemd's version as a number: 259 for `259.9-0ubuntu0.1`. |
 | `GetInvocationID` | The unit's `InvocationID` as hex, or empty for a unit that is not loaded or has never run. |
+| `GetInactiveExitTimestamp` | When the unit last left `inactive`: the start of its current run, also from its own `ExecStopPost=` commands; the zero time for a unit that is not loaded (systemd unloads a finished unit nothing holds, so after its run it reads zero) or has never run. |
 | `UnitRunsInvocation` | Whether the unit's current invocation is the given one and the unit is `activating`, `active`, `reloading` or `deactivating`. |
 | `GetSocketState` | For a loaded socket unit: whether a job is pending, and otherwise its `ActiveState` and `Result` (`resources` when it could not open its listening socket, as when the address is in use). |
 | `ListUnitsWithPrefix` | The loaded units whose names start with the prefix, with their description and states. |

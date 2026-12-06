@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
+	"github.com/mordilloSan/LinuxIO/backend/common/monitoringclient"
 	monitoringapi "github.com/mordilloSan/LinuxIO/backend/monitoring/api"
 )
 
@@ -71,5 +72,13 @@ func TestGetAPIBoundsReplySize(t *testing.T) {
 	err := getAPI(context.Background(), "/x", limit, &out)
 	if !errors.Is(err, errOversize) || errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "exceeds 16 bytes") {
 		t.Fatalf("oversized reply err = %v, want exceeds 16 bytes without ErrUnavailable", err)
+	}
+}
+
+// The socket and the live route that common repeats are the daemon's.
+func TestCommonClientNamesTheDaemonsSocketAndRoute(t *testing.T) {
+	if monitoringclient.APISocketPath != monitoringapi.APISocketPath || monitoringclient.RouteLive != monitoringapi.RouteLive {
+		t.Fatalf("common/monitoringclient names %s and %s, the daemon %s and %s",
+			monitoringclient.APISocketPath, monitoringclient.RouteLive, monitoringapi.APISocketPath, monitoringapi.RouteLive)
 	}
 }

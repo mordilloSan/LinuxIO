@@ -420,7 +420,9 @@ export default function Composer({
             <AppTextField
               aria-keyshortcuts={offered ? "Tab Shift+Tab" : "Shift+Tab"}
               aria-label="Message"
-              disabled={disabled}
+              // A disabled field loses the keyboard, so it stays while a chat
+              // opens (New chat by its shortcut); nothing is sent until then.
+              disabled={disabled && !connecting}
               fullWidth
               helperText={
                 hint ?? (offered ? "Tab to use the suggestion" : undefined)

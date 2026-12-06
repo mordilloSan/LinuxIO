@@ -102,7 +102,8 @@ func saveNotifications(ctx context.Context, r apischema.NotificationSettings) (s
 
 // notificationsFromRequest is r over the stored settings. The script overrides
 // travel with their schedules, so the stored ones are kept. Sent levels and
-// report decide alone: a level or kind they leave out takes its default, and
+// report decide alone, and so do sent checks, which an older page leaves out
+// and so keeps: a level or kind they leave out takes its default, and
 // the request's minSeverity and dockerUpdates, which this page echoes, are
 // ignored, so a value a hand edit left cannot refuse the save; the store
 // derives them for an older build. A request without them comes from an older
@@ -114,7 +115,13 @@ func notificationsFromRequest(r apischema.NotificationSettings, stored store.Not
 		MinSeverity: r.MinSeverity, DockerUpdates: string(r.DockerUpdates), DockerUpdatesAvailable: r.DockerUpdatesAvailable, WebhookURL: r.WebhookURL,
 		SMTPHost: r.SMTPHost, SMTPPort: r.SMTPPort, SMTPUsername: r.SMTPUsername, SMTPPassword: r.SMTPPassword,
 		EmailFrom: r.EmailFrom, EmailTo: r.EmailTo,
-		Scripts: stored.Scripts,
+		Scripts: stored.Scripts, Checks: stored.Checks,
+	}
+	if r.Checks != nil {
+		n.Checks = make(map[string]store.CheckSetting, len(r.Checks))
+		for id, c := range r.Checks {
+			n.Checks[id] = store.CheckSetting{Off: c.Off, Ignore: c.Ignore}
+		}
 	}
 	defaults := store.DefaultNotifications()
 	if r.Levels != nil {
@@ -162,7 +169,13 @@ func notificationsView(n store.NotificationSettings) apischema.NotificationSetti
 	for severity, c := range n.Levels {
 		levels[severity] = apischema.NotificationChannels(c)
 	}
+	checks := make(map[string]apischema.NotificationCheck, len(store.CheckIDs))
+	for _, id := range store.CheckIDs {
+		c := n.Checks[id]
+		checks[id] = apischema.NotificationCheck{Off: c.Off, Ignore: c.Ignore}
+	}
 	return apischema.NotificationSettingsView{
+		Checks:      checks,
 		MinSeverity: n.MinSeverity, DockerUpdates: apischema.DockerUpdateNotify(n.DockerUpdates), DockerUpdatesAvailable: n.DockerUpdatesAvailable, WebhookURL: n.WebhookURL,
 		SMTPHost: n.SMTPHost, SMTPPort: n.SMTPPort, SMTPUsername: n.SMTPUsername, SMTPPasswordSet: n.SMTPPassword != "",
 		EmailFrom: n.EmailFrom, EmailTo: n.EmailTo,

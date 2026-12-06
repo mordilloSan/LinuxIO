@@ -2576,7 +2576,13 @@ export interface NotificationChannels {
   webhook: boolean;
 }
 
+export interface NotificationCheck {
+  ignore?: string[];
+  off: boolean;
+}
+
 export interface NotificationSettings {
+  checks?: Record<string, NotificationCheck>;
   dockerUpdates: DockerUpdateNotify;
   dockerUpdatesAvailable: boolean;
   emailFrom: string;
@@ -2592,6 +2598,7 @@ export interface NotificationSettings {
 }
 
 export interface NotificationSettingsView {
+  checks: Record<string, NotificationCheck>;
   dockerUpdates: DockerUpdateNotify;
   dockerUpdatesAvailable: boolean;
   emailFrom: string;
@@ -2779,7 +2786,12 @@ export interface QRCodeResponse {
   qrcode: string;
 }
 
+export interface RefreshCacheRequest {
+  background?: boolean;
+}
+
 export interface RefreshCacheResult {
+  refresh_error?: string;
   own_repository_error?: string;
 }
 
@@ -5556,7 +5568,11 @@ export interface LinuxIOSchema {
       result: UpdateHistoryRow[];
     };
     get_updates_basic: { input: []; request: void; result: Update[] };
-    refresh_cache: { input: []; request: void; result: RefreshCacheResult };
+    refresh_cache: {
+      input: [request: RefreshCacheRequest];
+      request: RefreshCacheRequest;
+      result: RefreshCacheResult;
+    };
     set_auto_updates: {
       input: [request: AutoUpdateOptions];
       request: AutoUpdateOptions;

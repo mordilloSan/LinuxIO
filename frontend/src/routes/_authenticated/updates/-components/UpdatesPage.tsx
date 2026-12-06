@@ -1,7 +1,12 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutationState,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import { linuxio } from "@/api";
+import { linuxio, type RefreshCacheResult } from "@/api";
+import { endpointQueryPrefix } from "@/api/query-keys";
 import { RoutedTabActions } from "@/components/tabbar";
 import AppActionIconButton from "@/components/ui/AppActionIconButton";
 import AppAlert, { AppAlertTitle } from "@/components/ui/AppAlert";
@@ -17,6 +22,8 @@ const UPDATES_TOAST_META = {
   label: "Open updates",
   to: "/updates",
 } as const;
+
+const REFRESH_SOURCES_KEY = endpointQueryPrefix("updates.refresh_cache");
 
 const UpdatesPage = () => {
   const { status: packageKitStatus, reason: packageKitReason } = useCapability(
@@ -37,7 +44,7 @@ const UpdatesPage = () => {
 };
 
 const AvailableUpdatesPage = () => {
-  const { data: rawUpdates, refetch } = useSuspenseQuery({
+  const { data: rawUpdates } = useSuspenseQuery({
     ...linuxio.updates.get_updates_basic,
     refetchInterval: 50000,
   });
@@ -64,15 +71,23 @@ const AvailableUpdatesPage = () => {
     canCancel,
     recoveryPending,
   } = usePackageUpdateController();
-  // The last refresh's answer is what the page shows of LinuxIO's own
-  // repository; it goes when the next refresh starts.
-  const {
-    mutate: refreshCache,
-    isPending: isRefreshingCache,
-    data: lastRefresh,
-  } = linuxio.updates.refresh_cache.useMutation({
-    success: async (result) => {
-      await refetch();
+  // A refresh by this page or by the banner, which starts one in the
+  // background at sign-in under the same key.
+  const isRefreshingCache =
+    useIsMutating({ mutationKey: REFRESH_SOURCES_KEY }) > 0;
+  // The last refresh's answer, the banner's included, is what the page shows
+  // of LinuxIO's own repository; it goes when the next refresh starts.
+  const refreshes = useMutationState({
+    filters: { mutationKey: REFRESH_SOURCES_KEY },
+    select: (mutation) => mutation.state.data as RefreshCacheResult | undefined,
+  });
+  const ownRepositoryError = refreshes.at(-1)?.own_repository_error;
+  const { mutate: refreshCache } = linuxio.updates.refresh_cache.useMutation({
+    // Kept while the tab lives: were this page's refresh dropped after the
+    // page is left, an older one by the banner would be the last again.
+    options: { mutationKey: REFRESH_SOURCES_KEY, gcTime: Infinity },
+    // The route has reloaded the list by now (its invalidation).
+    success: (result) => {
       if (result.own_repository_error) {
         toast.warning(
           "Update sources refreshed, but LinuxIO's repository could not be read",
@@ -84,7 +99,6 @@ const AvailableUpdatesPage = () => {
     error: "Failed to refresh update sources",
     toast: UPDATES_TOAST_META,
   });
-  const ownRepositoryError = lastRefresh?.own_repository_error;
   const packageOperationPending =
     recoveryPending || isUpdating || isRefreshingCache;
   const actions = (
@@ -111,7 +125,7 @@ const AvailableUpdatesPage = () => {
           iconSize={20}
           label={isRefreshingCache ? "Refreshing" : "Refresh Sources"}
           loading={isRefreshingCache}
-          onClick={() => refreshCache()}
+          onClick={() => refreshCache({})}
         />
       }
     />

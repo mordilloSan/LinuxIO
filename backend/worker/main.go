@@ -1,7 +1,7 @@
 // Command linuxio-worker is the one program systemd starts with a word: the
 // btrfs snapshot, replication, health, boot-time degraded mount, resync and
-// rebuild jobs of the timer units, and the hooks that record a scheduled run and
-// raise alerts. It is installed for root only and is not an admin command;
+// rebuild jobs of the timer units, the watched conditions of the host, and the
+// hooks that record a scheduled run and raise alerts. It is installed for root only and is not an admin command;
 // linuxio is.
 package main
 
@@ -30,6 +30,7 @@ var program = version.Program{
 		"linuxio-worker snapshot pre-update",
 		"linuxio-worker replicate [--now RFC3339]",
 		"linuxio-worker health",
+		"linuxio-worker check",
 		"linuxio-worker degraded",
 		"linuxio-worker resync <uuid>",
 		"linuxio-worker rebuild <uuid>",
@@ -96,6 +97,8 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runReplicate(ctx, args[1:], stdout, stderr)
 	case "health":
 		return runHealth(ctx, args[1:], stderr)
+	case "check":
+		return runCheck(ctx, args[1:], stderr)
 	case "degraded":
 		return runDegraded(ctx, args[1:], stderr)
 	case "resync":

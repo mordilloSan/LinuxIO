@@ -212,7 +212,8 @@ func (r Result) exited(status int) bool {
 // reason is how the run failed, and is the alert's occurrence: a unit that
 // keeps failing the same way is one occurrence, delivered once, whose link
 // follows the latest run; one that fails in another way, or again after a run
-// cleared the alert, is delivered again.
+// cleared the alert, is delivered again, the same way at most twice an hour
+// (alerts.Raise).
 func runAlert(kind Kind, record jobs.Record, reason, message string) alerts.Observation {
 	return alerts.Observation{
 		Source:       AlertSource,

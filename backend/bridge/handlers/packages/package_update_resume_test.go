@@ -13,8 +13,8 @@ import (
 
 	godbus "github.com/godbus/dbus/v5"
 
-	pkgkit "github.com/mordilloSan/LinuxIO/backend/bridge/handlers/packages/internal/packagekit"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/bridgeipc"
+	pkgkit "github.com/mordilloSan/LinuxIO/backend/common/packagekit"
 )
 
 // savedCheckpoint is a checkpoint the job saved, with how many packages it had

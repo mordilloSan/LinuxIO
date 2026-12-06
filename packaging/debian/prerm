@@ -5,7 +5,7 @@ set -e
 
 # What the postinst may have enabled through deb-systemd-helper, and LinuxIO
 # itself (the btrfs units); the root job host is enabled with systemctl.
-enabled_units="linuxio.target linuxio-indexer-index.timer linuxio-monitoring.service linuxio-btrfs-health.timer linuxio-btrfs-degraded.service"
+enabled_units="linuxio.target linuxio-indexer-index.timer linuxio-check.timer linuxio-monitoring.service linuxio-btrfs-health.timer linuxio-btrfs-degraded.service"
 # The units LinuxIO writes to /etc/systemd/system when a setting is saved:
 # left running, a timer would start a service this removal takes away, and an
 # enabled unit would leave its link behind (the Docker shutdown unit's under
@@ -20,7 +20,7 @@ if [ "$1" = remove ]; then
 		hosts=$(systemctl list-units --all --plain --no-legend --full 'linuxio-jobs@*' 2>/dev/null | grep -o 'linuxio-jobs@[^ ]*' || true)
 		# shellcheck disable=SC2086 # one unit a word
 		deb-systemd-invoke stop linuxio.target linuxio-webserver.socket linuxio-auth.socket \
-			linuxio-indexer.socket linuxio-indexer-index.timer linuxio-btrfs-health.timer \
+			linuxio-indexer.socket linuxio-indexer-index.timer linuxio-check.timer linuxio-btrfs-health.timer \
 			linuxio-monitoring.service linuxio-issue.service $hosts >/dev/null || true
 	fi
 	# Disabled while the unit files are still there, and forgotten by

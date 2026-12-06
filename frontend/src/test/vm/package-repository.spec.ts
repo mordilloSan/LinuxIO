@@ -185,6 +185,15 @@ const UNATTENDED_CONF =
   vmDistro === "fedora"
     ? "/etc/dnf/automatic.conf"
     : "/etc/apt/apt.conf.d/99linuxio-e2e-unattended";
+// On APT, the ExecStopPost line of the notify hook the automatic-updates
+// settings write with "When something changed" (notify.go), which reads what
+// the run installed from APT's history log (docs/alerts.md). Its
+// ExecStartPre snapshot line is left out: a VM another spec gave snapshot
+// rules would take a snapshot. The setup saves a drop-in already there before
+// anything else, since the teardown, which runs after a setup that failed
+// too, removes the drop-in when it finds no saved one.
+const ALERT_DROPIN =
+  "/etc/systemd/system/apt-daily-upgrade.service.d/linuxio-alert.conf";
 const UNATTENDED_SETUP =
   vmDistro === "fedora"
     ? `rpm -q dnf5-plugin-automatic >/dev/null || sudo dnf install -y -q dnf5-plugin-automatic
@@ -198,7 +207,9 @@ reboot = never
 [emitters]
 emit_via = stdio
 EOF`
-    : `command -v unattended-upgrade >/dev/null || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 unattended-upgrades
+    : `sudo mkdir -p ${path.dirname(ALERT_DROPIN)}
+sudo cp -a ${ALERT_DROPIN} ${ALERT_DROPIN}.e2e 2>/dev/null || true
+command -v unattended-upgrade >/dev/null || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q -o DPkg::Lock::Timeout=600 unattended-upgrades
 sudo tee ${UNATTENDED_CONF} >/dev/null <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
@@ -206,7 +217,12 @@ APT::Periodic::RandomSleep "0";
 #clear Unattended-Upgrade::Allowed-Origins;
 #clear Unattended-Upgrade::Origins-Pattern;
 Unattended-Upgrade::Origins-Pattern:: "origin=LinuxIO";
-EOF`;
+EOF
+sudo tee ${ALERT_DROPIN} >/dev/null <<'EOF'
+[Service]
+ExecStopPost=/usr/libexec/linuxio/linuxio-worker alert auto-update --provider apt --policy on_change
+EOF
+sudo systemctl daemon-reload`;
 // dnf5-automatic imports no key: it declines the prompt for the metadata key
 // and exits 0 with nothing done, and fails a package whose key rpm lacks. The
 // README's dnf install leaves both in place; make vm-install installed LinuxIO
@@ -222,7 +238,7 @@ const UNATTENDED_RUN =
 const UNATTENDED_TEARDOWN =
   vmDistro === "fedora"
     ? `if [ -e ${UNATTENDED_CONF}.e2e ]; then sudo mv ${UNATTENDED_CONF}.e2e ${UNATTENDED_CONF}; else sudo rm -f ${UNATTENDED_CONF}; fi`
-    : `sudo rm -f ${UNATTENDED_CONF}`;
+    : `sudo rm -f ${UNATTENDED_CONF}; if [ -e ${ALERT_DROPIN}.e2e ]; then sudo mv ${ALERT_DROPIN}.e2e ${ALERT_DROPIN}; else sudo rm -f ${ALERT_DROPIN}; fi; sudo systemctl daemon-reload`;
 
 test.describe
   .serial("LinuxIO updated from its signed repository in a shell", () => {
@@ -254,11 +270,31 @@ test.describe
     // As above, with the unattended tool's install, and a dnf5-automatic run
     // that also takes the distribution's pending updates.
     test.setTimeout(2_400_000);
-    await vmSsh(UNATTENDED_SETUP);
+    const reported = async () =>
+      JSON.parse(
+        await vmSsh(
+          `sudo sh -c 'cat /var/lib/linuxio/alerts.json 2>/dev/null || echo "{}"' | jq -c '[(.alerts // [])[] | select(.id == "auto-update/run")][0]'`,
+        ),
+      ) as { occurrence_id?: string } | null;
+    const earlier = (await reported())?.occurrence_id ?? "";
     try {
+      // In the try, so that a setup that fails part-way is still undone.
+      await vmSsh(UNATTENDED_SETUP);
       await updateWithAJobRunning(page, async () => {
         console.log(await vmSsh(UNATTENDED_RUN));
       });
+      if (vmDistro !== "fedora") {
+        // The run installed LinuxIO alone, and the hook named it in a new
+        // occurrence (the run's invocation ID, which systemctl no longer
+        // shows once the unit has ended), raised once the unit has ended.
+        await expect.poll(reported, { timeout: 60_000 }).toMatchObject({
+          title: "Automatic updates installed 1 package",
+          message: expect.stringMatching(/^linuxio(\n|$)/),
+          occurrence_id: expect.not.stringMatching(
+            new RegExp(`^(${earlier})?$`),
+          ),
+        });
+      }
     } finally {
       await vmSsh(UNATTENDED_TEARDOWN);
     }

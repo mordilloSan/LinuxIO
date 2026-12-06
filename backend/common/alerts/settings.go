@@ -42,13 +42,49 @@ type NotificationSettings struct {
 	Report                 map[string]string   `json:"report,omitempty"`  // kind -> report; ReportFor says what a missing kind reports
 	Scripts                map[string]string   `json:"scripts,omitempty"` // schedule ID -> report, overriding the scheduled scripts' line
 	Levels                 map[string]Channels `json:"levels,omitempty"`  // severity -> channels
-	WebhookURL             string              `json:"webhookUrl"`
-	SMTPHost               string              `json:"smtpHost"`
-	SMTPPort               int                 `json:"smtpPort"`
-	SMTPUsername           string              `json:"smtpUsername"`
-	SMTPPassword           string              `json:"smtpPassword,omitempty"`
-	EmailFrom              string              `json:"emailFrom"`
-	EmailTo                []string            `json:"emailTo"`
+	// Checks holds what was set for the watched conditions linuxio-worker
+	// check raises: check ID -> setting. A check it does not name is on.
+	Checks       map[string]CheckSetting `json:"checks,omitempty"`
+	WebhookURL   string                  `json:"webhookUrl"`
+	SMTPHost     string                  `json:"smtpHost"`
+	SMTPPort     int                     `json:"smtpPort"`
+	SMTPUsername string                  `json:"smtpUsername"`
+	SMTPPassword string                  `json:"smtpPassword,omitempty"`
+	EmailFrom    string                  `json:"emailFrom"`
+	EmailTo      []string                `json:"emailTo"`
+}
+
+// CheckSetting is what an administrator set for one watched condition.
+type CheckSetting struct {
+	// Off stops the check and clears the alerts it raised.
+	Off bool `json:"off,omitzero"`
+	// Ignore names the units the failed-service check skips; only CheckUnits
+	// takes it.
+	Ignore []string `json:"ignore,omitempty"`
+}
+
+// The watched conditions (backend/common/hostcheck), in the order the
+// settings page lists them.
+const (
+	CheckSwap        = "swap"
+	CheckFilesystem  = "filesystem"
+	CheckMD          = "md"
+	CheckUnits       = "units"
+	CheckSmart       = "smart"
+	CheckTemperature = "temperature"
+	CheckNTP         = "ntp"
+	CheckCertificate = "certificate"
+	CheckSSHLogins   = "ssh-logins"
+	CheckRelease     = "release"
+
+	maxIgnoredUnits = 200
+	maxUnitNameLen  = 255
+)
+
+// CheckIDs are the watched conditions.
+var CheckIDs = []string{
+	CheckSwap, CheckFilesystem, CheckMD, CheckUnits, CheckSmart, CheckTemperature,
+	CheckNTP, CheckCertificate, CheckSSHLogins, CheckRelease,
 }
 
 // Channels says where the alerts of one level go.
@@ -297,12 +333,15 @@ func (n NotificationSettings) prepare(storedPassword string) (NotificationSettin
 	return n, nil
 }
 
-// complete names every level and kind in Levels and Report. A stored report
-// or script override that its kind does not offer, as a hand edit or a newer
+// complete names every level and kind in Levels and Report. A stored report,
+// script override or check that is not offered, as a hand edit or a newer
 // build before a downgrade may leave, is dropped and takes its default rather
-// than failing every later save.
+// than failing every later save; so is a check with nothing set.
 func (n NotificationSettings) complete() NotificationSettings {
-	n.Report, n.Scripts = maps.Clone(n.Report), maps.Clone(n.Scripts)
+	n.Report, n.Scripts, n.Checks = maps.Clone(n.Report), maps.Clone(n.Scripts), maps.Clone(n.Checks)
+	maps.DeleteFunc(n.Checks, func(id string, c CheckSetting) bool {
+		return !slices.Contains(CheckIDs, id) || (!c.Off && len(c.Ignore) == 0)
+	})
 	maps.DeleteFunc(n.Report, func(kind, report string) bool { return !ReportOffered(kind, report) })
 	maps.DeleteFunc(n.Scripts, func(_, report string) bool { return !ReportOffered(KindScripts, report) })
 	levels := make(map[string]Channels, len(severityRank))
@@ -416,6 +455,28 @@ func (n NotificationSettings) validateReports() error {
 	for severity := range n.Levels {
 		if !validSeverity(severity) {
 			return fmt.Errorf("invalid alert level %q", severity)
+		}
+	}
+	return n.validateChecks()
+}
+
+// validateChecks accepts only the watched conditions there are, and a list of
+// ignored units only on the failed-service check: unit names, never patterns.
+func (n NotificationSettings) validateChecks() error {
+	for id, c := range n.Checks {
+		if !slices.Contains(CheckIDs, id) {
+			return fmt.Errorf("unknown watched condition %q", id)
+		}
+		if id != CheckUnits && len(c.Ignore) > 0 {
+			return fmt.Errorf("watched condition %q takes no ignored units", id)
+		}
+		if len(c.Ignore) > maxIgnoredUnits {
+			return fmt.Errorf("more than %d ignored units", maxIgnoredUnits)
+		}
+		for _, unit := range c.Ignore {
+			if unit == "" || len(unit) > maxUnitNameLen || strings.ContainsFunc(unit, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+				return fmt.Errorf("invalid unit name %q", unit)
+			}
 		}
 	}
 	return nil

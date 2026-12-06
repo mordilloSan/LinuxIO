@@ -101,6 +101,16 @@ var fsidOf = func(fd int) ([16]byte, error) {
 	return info.FSID, nil
 }
 
+// UUIDOf returns the UUID of the btrfs filesystem the folder open at fd is
+// on, and ErrNotOnFilesystem when it is on no btrfs.
+func UUIDOf(fd int) (string, error) {
+	fsid, err := fsidOf(fd)
+	if err != nil {
+		return "", err
+	}
+	return formatUUID(fsid[:]), nil
+}
+
 // openAtBelow is openBelow from the open folder dirFD.
 func openAtBelow(dirFD int, rel string) (int, error) {
 	if rel == "" {

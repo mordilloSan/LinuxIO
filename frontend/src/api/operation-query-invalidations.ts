@@ -147,7 +147,11 @@ export const OPERATION_QUERY_INVALIDATIONS: Record<string, QueryKey[]> = {
     endpointQueryPrefix("updates.get_updates_basic"),
     endpointQueryPrefix("control.version"),
   ],
-  "updates.refresh_cache": [endpointQueryPrefix("control.version")],
+  // The banner refreshes in the background, away from the Updates page.
+  "updates.refresh_cache": [
+    endpointQueryPrefix("updates.get_updates_basic"),
+    endpointQueryPrefix("control.version"),
+  ],
 
   "filebrowser.index": INDEXER_KEYS,
   "filebrowser.copy_batch": FILEBROWSER_LISTING_KEYS,

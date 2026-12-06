@@ -22,9 +22,10 @@ with **Create pool**, and the shared folders with the protocols that share
 each, a path counted once whatever its trailing slash. Pools, pools not
 mounted and md arrays are read every ten seconds while the page is open.
 Without the btrfs tools or administrator rights it says that pools need them.
-It does not read SMART; a failing disk is the
-[watched conditions](./TODO/watched-conditions.md)' to raise, and only pool
-health also reaches the bell on its own (`linuxio-btrfs-health.timer`).
+It does not read SMART; a failing disk, an md array without a disk and a
+full filesystem are the [watched conditions](./watched-conditions.md)' to
+raise, and pool health reaches the bell from its own timer
+(`linuxio-btrfs-health.timer`).
 
 Old links still land: `/storage?drive=`, `?fs=` and `?raid=` redirect to the
 Disks page with their selection, and `?pool=` to the pool's page.

@@ -40,7 +40,7 @@ pass "web socket ordered after the auth socket"
 
 # The indexer: socket-activated on a root-only Unix socket, started by
 # linuxio.target's sockets and its own timer, never by the target directly.
-for unit in linuxio-indexer.socket linuxio-indexer.service linuxio-indexer-index.service linuxio-indexer-index.timer linuxio-btrfs-health.service linuxio-btrfs-health.timer; do
+for unit in linuxio-indexer.socket linuxio-indexer.service linuxio-indexer-index.service linuxio-indexer-index.timer linuxio-btrfs-health.service linuxio-btrfs-health.timer linuxio-check.service linuxio-check.timer; do
 	grep -Fqx 'PartOf=linuxio.target' "${UNITS}/${unit}" || fail "${unit} is not part of linuxio.target"
 done
 # Boot-time, resync and rebuild jobs outlive a linuxio.target restart.
@@ -163,6 +163,10 @@ grep -Fqx 'OOMPolicy=continue' "$JOBS_HOST" || fail "an OOM kill must not stop a
 if grep -Eq '^(TasksMax|MemoryMax)=' "${UNITS}/linuxio-auth@.service"; then
 	fail "the auth worker must not declare a task or memory cap for the login"
 fi
+# A session whose bridge was killed must not leave a failed unit behind: a
+# user without sudo could pile them up.
+grep -Fqx 'CollectMode=inactive-or-failed' "${UNITS}/linuxio-auth@.service" ||
+	fail "a failed sign-in unit must be unloaded"
 # The root host starts at boot to mark, alert and resume what a reboot interrupted.
 grep -Fqx 'WantedBy=multi-user.target' "$JOBS_HOST" || fail "the root job host must be enableable at boot"
 pass "job units stay outside linuxio.target"
@@ -229,7 +233,7 @@ for my $unit ("linuxio-jobs\@0.service", "linuxio-jobs\@1001.service", "linuxio-
 	die "$unit would be restarted\n" if restarts($unit);
 }
 for my $unit ("linuxio-webserver.service", "linuxio-monitoring.service", "linuxio-indexer.service",
-	"linuxio-auth\@0-1234-0.service", "linuxio-btrfs-health.service", "linuxio-indexer-index.service",
+	"linuxio-auth\@0-1234-0.service", "linuxio-btrfs-health.service", "linuxio-check.service", "linuxio-indexer-index.service",
 	"linuxio-issue.service", "linuxio-jobs\@0.socket", "linuxio-jobs-reconcile.service") {
 	die "$unit would not be restarted\n" unless restarts($unit);
 }

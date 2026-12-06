@@ -32,8 +32,10 @@ type AlertIDsRequest struct {
 // what it reports besides failures. A sent map decides alone: a level or kind
 // it leaves out takes its default. Left out, as by an older page, the levels
 // follow MinSeverity, and Report keeps the stored kinds except Docker updates,
-// which follow DockerUpdates.
+// which follow DockerUpdates. Checks maps a watched condition to what is set
+// for it; sent, it decides alone, and left out the stored one is kept.
 type NotificationSettings struct {
+	Checks                 map[string]NotificationCheck    `json:"checks,omitzero"`
 	DockerUpdates          DockerUpdateNotify              `json:"dockerUpdates"`
 	DockerUpdatesAvailable bool                            `json:"dockerUpdatesAvailable"`
 	EmailFrom              string                          `json:"emailFrom"`
@@ -52,6 +54,14 @@ type NotificationSettings struct {
 // on_failure or on_change.
 type DockerUpdateNotify string
 
+// NotificationCheck is what is set for one watched condition: Off stops the
+// check and clears its alerts, and Ignore names the units the failed-service
+// check ("units") skips.
+type NotificationCheck struct {
+	Ignore []string `json:"ignore,omitzero"`
+	Off    bool     `json:"off"`
+}
+
 // NotificationChannels says where the alerts of one level go.
 type NotificationChannels struct {
 	Browser bool `json:"browser"`
@@ -60,10 +70,11 @@ type NotificationChannels struct {
 }
 
 // NotificationSettingsView is the get/set_notifications response. It never
-// carries the SMTP password, only whether one is stored. Levels and Report
-// name every level and kind of work. SettingsUnreadable says the stored file
+// carries the SMTP password, only whether one is stored. Levels, Report and
+// Checks name every level, kind of work and watched condition. SettingsUnreadable says the stored file
 // does not parse: the rest is then the defaults, and a save replaces the file.
 type NotificationSettingsView struct {
+	Checks                 map[string]NotificationCheck    `json:"checks"`
 	DockerUpdates          DockerUpdateNotify              `json:"dockerUpdates"`
 	DockerUpdatesAvailable bool                            `json:"dockerUpdatesAvailable"`
 	EmailFrom              string                          `json:"emailFrom"`

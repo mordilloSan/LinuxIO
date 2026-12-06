@@ -29,8 +29,19 @@ type AutoUpdateOptionSupport struct {
 	Scopes          []AutoUpdateScope        `json:"scopes"`
 }
 
+// RefreshCacheRequest says who asked for a refresh of the package sources.
+type RefreshCacheRequest struct {
+	// Background is set by the page when nobody pressed Refresh Sources. A
+	// refresh that fails then answers with RefreshError, where one asked for
+	// by hand fails as its job, with the alert a failed job raises.
+	Background bool `json:"background,omitempty"`
+}
+
 // RefreshCacheResult is what a refresh of the package sources found.
 type RefreshCacheResult struct {
+	// RefreshError is why a background refresh failed; nothing was
+	// refreshed.
+	RefreshError string `json:"refresh_error,omitempty"`
 	// OwnRepositoryError is the package manager's reason when the refresh
 	// went through and LinuxIO's own repository still could not be read, so
 	// that no LinuxIO update is listed; empty when it was read and on a host

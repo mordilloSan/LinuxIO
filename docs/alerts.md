@@ -22,7 +22,7 @@ level by channel.
 
 | Path | Owner | Purpose |
 |---|---|---|
-| `/var/lib/linuxio/alerts.json` | `root:root` `0600` | All alert records |
+| `/var/lib/linuxio/alerts.json` | `root:root` `0600` | All alert records, and what was delivered in the last hour ([Delivery](#delivery)) |
 | `/var/lib/linuxio/alerts.json.lock` | `root:root` `0600` | `filelock` sidecar |
 | `/var/lib/linuxio/notifications.json` | `root:root` `0600` | The [notification settings](#notification-settings), including the SMTP password |
 | `/var/lib/linuxio/notifications.json.lock` | `root:root` `0600` | `filelock` sidecar of the settings |
@@ -99,6 +99,7 @@ channels.
 report    kind -> what it reports besides failures
 levels    level (info | warning | error) -> { browser, email, webhook }
 scripts   schedule ID -> failures | every_run, overriding report.scheduled_scripts
+checks    check ID -> { off, ignore }: the watched conditions switched off
 minSeverity, dockerUpdates      the older members, still written (below)
 dockerUpdatesAvailable          also report each container with a newer image
 webhookUrl, smtpHost, smtpPort, smtpUsername, smtpPassword, emailFrom, emailTo
@@ -211,7 +212,7 @@ which setting governs it. Every raise is then delivered as the
 
 | Source | Writer | Raises | Setting | Resolve |
 |---|---|---|---|---|
-| Automatic updates | `ExecStopPost=` drop-in on the provider's upgrade service, running `linuxio-worker alert auto-update` | `auto-update/run`: *Automatic updates failed* (alert) on a failed run; on a successful run that the policy reports, *Automatic updates installed N packages*, *Automatic updates found nothing to install* or, where the provider cannot tell what it installed, *Automatic updates ran* (notice). A notice becomes a warning with "Reboot required." when `/run/reboot-required` exists | The provider's policy ([below](#automatic-updates-notification-policy)); failures always: under every policy from the drop-in, and from the run-record hook where there is none | Never; each run is a new occurrence of the one record |
+| Automatic updates | `ExecStopPost=` drop-in on the provider's upgrade service, running `linuxio-worker alert auto-update` | `auto-update/run`: *Automatic updates failed* (alert) on a failed run; on a successful run that the policy reports, *Automatic updates installed N packages*, *Automatic updates installed nothing* or, where the provider cannot tell what it installed, *Automatic updates ran* (notice). A notice becomes a warning with "Reboot required." when `/run/reboot-required` exists | The provider's policy ([below](#automatic-updates-notification-policy)); failures always: under every policy from the drop-in, and from the run-record hook where there is none | Never; each run is a new occurrence of the one record |
 | Pending system updates | `ExecStopPost=` drop-in on `apt-daily.service`, running `linuxio-worker alert pending-updates` after each package-list refresh (APT only) | `auto-update/pending` (notice): packages an upgrade would install. The occurrence is the package set, so an unchanged set is not re-delivered | *Tell me when system updates are waiting* (the automatic-update options) | The next refresh that finds nothing pending |
 | Docker update outcome | Docker updater (`linuxio-docker-update`), already root; reads the settings once per pass | `docker-update/failed-<name>` (alert): a scheduled update fails or the replacement container is not ready, titled *Docker update rolled back: `<name>`* when the update was undone and the container runs its old image again ([Docker Updates](./docker-updates.md)). `docker-update/updated-<name>` (notice), *Docker container updated: `<name>`*: a scheduled update replaced the container; the message names the image, its versions when both images carry the `org.opencontainers.image.version` label, and the short image IDs ("Image nginx:1.27 went from version 1.27.2 to 1.27.3 (1a2b3c4d5e6f to 4d5e6f708192)."). `docker-update/linuxio-update-pass` (notice), one record for every pass, each pass a new occurrence, for a pass that replaced nothing (in either mode): *Docker updates: nothing to update* when nothing waits, *Docker updates: N waiting* when updates wait while the "waiting" alerts are off. `docker-update/linuxio-low-free-space` (warning), *Docker updates skipped: low free space*: a pass in update mode found less free space than its minimum (`min_free_gib`) and updated nothing; the message names the folder, its free space and the minimum, link `/settings?tab=docker`, one occurrence per folder and minimum ([Docker Updates](./docker-updates.md#the-scheduled-pass)) | Failures always, whatever is stored (also a stored `never`). `updated-` under `changes` and `every_run`. The pass notice under `every_run` only, and not for a pass that failed, replaced a container (it raises only the per-container notices), could not check one of its containers, or whose waiting updates the "waiting" alerts report. Low free space always, like a failure | Failure: the next successful update of that container. Updated and pass notice: dismissed by the user. Low free space: the next pass in update mode with containers to update that finds room or has no minimum set |
 | Docker update available | Docker updater (`linuxio-docker-update`), after the check every scheduled pass makes (the Check only mode is enough) | `docker-update/available-<name>` (notice), *Docker update available: `<name>`*. The occurrence is the remote digest. For a container whose image a Compose service builds on the host and a base image of it has a newer version, the same key titled *Docker rebuild available: `<name>`*, "A base image of `<image>` has a newer version. Rebuild and update the container from the Containers page."; its occurrence follows the digests of the moved bases ([Docker Updates](./docker-updates.md#checking)) | `dockerUpdatesAvailable` (*Tell me when Docker updates are waiting*) | The next check that finds the container current or cannot check it, or runs with the setting off, or the update or rebuild that replaces it |
@@ -223,13 +224,15 @@ which setting governs it. Every raise is then delivered as the
 | Btrfs snapshots | `linuxio-worker snapshot` (hourly timer, pre-update hook), and the page's Run now (`storage.btrfs_snapshot_run_now`, a Mutation, so a job in the root job host) | `btrfs/snapshot-<uuid8>-<path>` (alert): a failed snapshot or an unmounted filesystem. `btrfs/snapshot-run` (notice), one record, each timer pass a new occurrence: *Snapshots: N taken* or, under `every_run`, *Snapshots: nothing to do*, link `/storage/subvolumes?view=snapshots`. Only the timer's own pass (`snapshot run`) raises it: not the pre-update pass, not the page's Run now (which runs the rules itself, not the timer), not a stopped pass, and not a pass that failed and took nothing | Failures always. The notice under `report.snapshots`: `changes` for a pass that took a snapshot, `every_run` for every pass | Failure: the next successful run for that rule. Notice: dismissed by the user |
 | Btrfs replication | `linuxio-worker replicate` (`linuxio-btrfs-replicate.service`, which each snapshot pass starts) and Run now | `btrfs/replication-<job id>` (alert): a failed replication run. `btrfs/replication-run` (notice), one record, each run of the unit a new occurrence: *Replication: N sent* or, under `every_run`, *Replication: nothing to do*, link `/storage/subvolumes?view=replication`; not a job's Run now, not a stopped run, and not a run that failed and sent nothing | Failures always. The notice under `report.snapshots`, as for the snapshot pass: `changes` for a run that sent a snapshot, `every_run` for every run | Failure: the next successful run of that job. Notice: dismissed by the user |
 | Docker update check | Docker updater (`linuxio-docker-update`), after the check every scheduled pass makes | `docker-update-check/<name>` (warning), *Docker update check failed: `<name>`*, "The image `<image>` could not be checked for updates. The containers page shows the reason.", for a container whose check failed, such as one whose registry could not be reached or throttled the request. A check that keeps failing is one occurrence, so it is delivered once. The source is its own, so a container's name is the whole key | None: a failed check is always raised | The next scheduled check that does not find that container failing (its check succeeded, or it is gone or no longer checked), or the update that replaces it |
-| Timer runs that fail as a whole | The end hook of `linuxio-docker-update.service`, `linuxio-btrfs-snapshot.service`, `linuxio-btrfs-replicate.service`, `linuxio-btrfs-resync@<uuid>.service` and `linuxio-btrfs-rebuild@<uuid>.service` (`linuxio-worker scheduled-run end`, run as root by `ExecStopPost=`); the root job host for a run it finds ended without that hook. Not the distribution's automatic update, which the same hook only records: the *Automatic updates* row reports its failure | `jobs/run-docker-update`, `jobs/run-btrfs-snapshot`, `jobs/run-btrfs-replicate`, `jobs/run-btrfs-resync-<uuid>`, `jobs/run-btrfs-rebuild-<uuid>` (alert): *Container updates failed*, *Snapshots failed*, *Replication failed*, *Pool resync failed* or *Pool rebuild failed*, with how the run ended and where its output is: "Exited with status 1. The run's output is in the history." (or "Killed by signal …", "Timed out", "Killed for using too much memory"), or "The run ended without reporting its result." from the root job host. A worker that raised an alert for every failure it met (a container, a rule, a replication job, a pool) completes and gets no run alert; a failed run gets it: a worker that could not read its configuration, a Docker daemon that does not answer, a scheduled container that is gone, a Docker pass that could not read the free space its settings ask for ([Docker Updates](./docker-updates.md#the-scheduled-pass)), an outcome that could not be recorded, failed items whose count could not be stored in the run's summary, a worker that was killed. One record per unit, whose occurrence is how the run failed: a unit that keeps failing the same way is delivered once and its link follows the latest such run, and one that fails in another way, or again after a run cleared the alert, is delivered again. Link `/history?job=<run id>`. A run the system stopped or that was cancelled, and one that did no work (a Docker pass that found a manual update holding the lock, a replication run whose every job another run held; it completes with a summary that says it was skipped), raises none and clears none | None: a failure is always raised | The next run of that unit that completes without having been skipped, or, for a resync or a rebuild, the health check that finds its pool gone |
+| Timer runs that fail as a whole | The end hook of `linuxio-docker-update.service`, `linuxio-btrfs-snapshot.service`, `linuxio-btrfs-replicate.service`, `linuxio-btrfs-resync@<uuid>.service` and `linuxio-btrfs-rebuild@<uuid>.service` (`linuxio-worker scheduled-run end`, run as root by `ExecStopPost=`); the root job host for a run it finds ended without that hook. Not the distribution's automatic update, which the same hook only records: the *Automatic updates* row reports its failure | `jobs/run-docker-update`, `jobs/run-btrfs-snapshot`, `jobs/run-btrfs-replicate`, `jobs/run-btrfs-resync-<uuid>`, `jobs/run-btrfs-rebuild-<uuid>` (alert): *Container updates failed*, *Snapshots failed*, *Replication failed*, *Pool resync failed* or *Pool rebuild failed*, with how the run ended and where its output is: "Exited with status 1. The run's output is in the history." (or "Killed by signal …", "Timed out", "Killed for using too much memory"), or "The run ended without reporting its result." from the root job host. A worker that raised an alert for every failure it met (a container, a rule, a replication job, a pool) completes and gets no run alert; a failed run gets it: a worker that could not read its configuration, a Docker daemon that does not answer, a scheduled container that is gone, a Docker pass that could not read the free space its settings ask for ([Docker Updates](./docker-updates.md#the-scheduled-pass)), an outcome that could not be recorded, failed items whose count could not be stored in the run's summary, a worker that was killed. One record per unit, whose occurrence is how the run failed: a unit that keeps failing the same way is delivered once and its link follows the latest such run, and one that fails in another way, or again after a run cleared the alert, is delivered again (the same way at most twice an hour, see [Delivery](#delivery)). Link `/history?job=<run id>`. A run the system stopped or that was cancelled, and one that did no work (a Docker pass that found a manual update holding the lock, a replication run whose every job another run held; it completes with a summary that says it was skipped), raises none and clears none | None: a failure is always raised | The next run of that unit that completes without having been skipped, or, for a resync or a rebuild, the health check that finds its pool gone |
+| Watched conditions | `linuxio-worker check` every five minutes (`linuxio-check.timer`), each check on its own interval | `host/<check>` or `host/<check>.<thing>`: swap nearly full, a filesystem nearly full (notice at 85%, warning at 90%, alert at 95%), an md array without a disk (alert; warning while it rebuilds), a failed unit (warning; alert for LinuxIO's own; the instances of one template are one alert), a failing disk, a sensor or disk too hot, a clock that does not synchronize, LinuxIO's certificate about to end, many failed SSH logins, and a LinuxIO release that can be installed (notice). The level is the occurrence, so a change of level is delivered again (the same level at most twice an hour). See [Watched conditions](./watched-conditions.md#the-checks) | `checks.<check>.off` (the card *Watched conditions*); every check is on by default | The next run of the check that finds the condition gone, or the next run after the check was switched off. A check that cannot read changes nothing |
 
 Later sources follow the same shape: a root process that already knows the
 outcome calls `alerts.Raise` or `alerts.Resolve`, or a unit drop-in runs
-`linuxio-worker alert raise`. Checks of a condition nothing reports by itself
-(swap, a full filesystem, SMART, a failed service) are planned as one word of
-`linuxio-worker` on a timer: [Watched conditions](./TODO/watched-conditions.md).
+`linuxio-worker alert raise`. A condition nothing reports by itself (swap, a
+full filesystem, SMART, a failed service) is a check of `linuxio-worker
+check`, which one timer runs: [Watched conditions](./watched-conditions.md)
+has the checks, their limits and how one is added.
 
 ### Limits
 
@@ -237,8 +240,11 @@ What the sources cannot tell, or do not report, as built:
 
 - **DNF and Mint** report only their service result: they cannot tell what a
   run installed, so they offer no "when something changed", and their "every
-  run" notice reads *Automatic updates ran*. APT whose log cannot be read
-  reads the same way.
+  run" notice reads *Automatic updates ran*. An APT run whose start or
+  history log cannot be read reads the same way.
+- **An APT run is told apart by local time**: the two logs carry no time
+  zone, so in the hour a clock change repeats, a transaction of the run
+  before can be counted with this one.
 - **A host with no notify drop-in for system updates** (no policy was ever
   saved, or an older build stored `never`) still reports a failed automatic
   update: the run-record hook on the update service raises the same
@@ -344,9 +350,41 @@ ExecStopPost=/usr/libexec/linuxio/linuxio-worker alert auto-update --provider ap
 ```
 
 `ExecStopPost=` runs on success and failure and receives `$SERVICE_RESULT`
-and `$INVOCATION_ID`. The command reads the provider's run evidence
-(unattended-upgrades' log file for APT; service result only for the others),
-applies the policy, checks `/run/reboot-required`, and raises or stays quiet.
+and `$INVOCATION_ID`. The command reads the provider's run evidence (APT's
+history log and unattended-upgrades' log for APT; service result only for
+the others), applies the policy, checks `/run/reboot-required`, and raises or
+stays quiet.
+
+For APT it takes only what was logged during this run of the service, told
+by the unit's start (`InactiveExitTimestamp`, which systemd still holds while
+the unit runs its `ExecStopPost=`): `apt.systemd.daily` skips
+unattended-upgrades when its stamp is fresh, which leaves an earlier run's
+lines last, and those are not reported again. Nothing is told by the wording
+of a message, since unattended-upgrades writes its log in the host's language
+(Ubuntu's `language-pack-*-base`, Debian's own `.mo` files):
+
+- **What was installed** comes from `/var/log/apt/history.log`, whose keys
+  are not translated. unattended-upgrades commits one transaction for each
+  set of packages, each with `Commandline: /usr/bin/unattended-upgrade`; the
+  packages of the `Install:`, `Upgrade:` and `Downgrade:` lines of those that
+  began in this run count, a new dependency among them, when the transaction
+  has its `End-Date:` and no `Error:` line. A removal is not counted. A run
+  with none (nothing to install, an install postponed to shutdown, a run cut
+  short, unattended-upgrades skipped) reads as *Automatic updates installed
+  nothing*.
+- **Whether it failed** comes from unattended-upgrades' log as well as the
+  service result, which `apt.systemd.daily` leaves at success when
+  unattended-upgrades fails: every line of this run at the `ERROR` level, a
+  name Python does not translate, makes the run a failure and is quoted in
+  the alert, in the host's language.
+
+Where systemd does not give the start, the hook takes the one in the run's
+record, which the run-record hook on the same unit wrote as the run began
+([Jobs](./jobs.md#scheduled-runs)); a record that hook wrote only at the
+run's end, having missed its beginning, holds no start. With neither, the
+hook reads neither log, and logs a warning when systemd answered with an
+error: the run is reported by its service result alone, as *Automatic updates
+ran*.
 The pre-update snapshot exists only while the drop-in does.
 
 Email stays with the providers. unattended-upgrades has `Mail` and
@@ -455,6 +493,21 @@ The grid decides at delivery and in the bell:
 
 An alert is delivered when `Raise` creates it or records a new occurrence,
 after the store is written; re-observing the same occurrence sends nothing.
+An occurrence is delivered at most twice within an hour (`deliveriesAnHour`,
+`redeliverAfter`): an alert that is resolved and raised again, or that
+changes to another occurrence and back, is in the bell again, unseen, and is
+sent once more, with a sentence added to the message that is sent saying it
+is the last time within the hour; after that nothing is sent until an hour
+has passed since the first. A resolve deletes the record, so the store keeps
+what it delivered in the last hour beside the alerts (`delivered` in
+`alerts.json`, at most 500 entries). Without the limit, whoever can bring a
+condition and take it away, such as a user without sudo who mounts and
+unmounts a full disk, would have an email sent each time. It is twice and
+not once because what comes back may be a real second failure, such as a
+disk that drops out of a pool again after the message that said the pool
+was whole. A delivery that failed counts as one. An
+alert whose source gives no occurrence ID is a new occurrence every time and
+is always delivered, as is another occurrence of the same alert.
 Delivery is synchronous in the raising process. Each delivery is bounded to
 15 seconds and its failure is logged (`alert delivery failed`), never
 returned, since the alert is already recorded. A webhook error names only the
@@ -507,6 +560,4 @@ says once what happened while the user was away:
   a line for the file indexer.
 - Matchers, digests, push services other than webhooks.
 - `alerts.restore`, `alerts.mark_unseen`, resolved history.
-- Storage, unit-failure, and release-check sources: planned in
-  [Watched conditions](./TODO/watched-conditions.md).
 - Alerts raised by unprivileged sessions or a user's job host.

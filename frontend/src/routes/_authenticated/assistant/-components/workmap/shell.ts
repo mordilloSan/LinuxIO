@@ -25,7 +25,7 @@ const NEUTRAL_WORDS = set(
 );
 // Commands that reach the network whatever they are asked.
 const NETWORK_WORDS = set(
-  "aws, az, curl, dig, ftp, gcloud, gh, host, http, https, kubectl, mtr, nc, ncat, nmap, nslookup, ping, rsync, scp, sftp, ssh, ssh-copy-id, ssh-keyscan, telnet, tracepath, traceroute, wget, whois",
+  "aws, az, bunx, curl, dig, ftp, gcloud, gh, host, http, https, kubectl, mtr, nc, ncat, nmap, nslookup, ping, rsync, scp, sftp, ssh, ssh-copy-id, ssh-keyscan, telnet, tracepath, traceroute, uvx, wget, whois",
 );
 // Commands that reach the network with some of their subcommands only. A
 // subcommand may be two words.
@@ -44,11 +44,11 @@ const NETWORK_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
   ["npm", set("install, i, ci, add, update, publish, view, audit")],
   ["pnpm", set("install, i, add, update, publish, dlx")],
   ["yarn", set("install, add, upgrade, publish, dlx")],
-  ["bun", set("install, i, add, update, publish")],
+  ["bun", set("install, i, add, update, publish, x")],
   ["deno", set("install, add, cache")],
   ["pip", set("install, download")],
   ["pipx", set("install, upgrade, upgrade-all, run")],
-  ["uv", set("add, sync, lock, publish, tool install")],
+  ["uv", set("add, sync, lock, publish, tool install, tool run")],
   ["poetry", set("install, add, update, lock, publish")],
   ["cargo", set("install, fetch, publish, update")],
   ["go", set("get, install, mod download")],
@@ -75,6 +75,11 @@ const NETWORK_SUBCOMMANDS = new Map<string, ReadonlySet<string>>([
   ["snap", set("install, refresh, download, find")],
   ["flatpak", set("install, update, remote-add, remote-ls")],
   ["apk", set("add, update, upgrade, fetch")],
+  ["claude", set("install, update")],
+  [
+    "claude plugin",
+    set("install, update, marketplace add, marketplace update"),
+  ],
 ]);
 // pacman and its AUR helpers sync with `-S`; with s, i, l, g, c or p beside it
 // they search, show, list or clean what is already on the host.
@@ -83,6 +88,40 @@ const syncs = (word: string) =>
   /^-S[a-z]*$/.test(word) && !/[cgilps]/.test(word.slice(2));
 // Programs that Python runs as a module: `python -m pip install` is pip's.
 const PY_MODULES = set("pip, uv, pipx, poetry");
+// Python's own flags before `-m`: those that take no word, grouped or not,
+// and `-W` and `-X`, which take one. `-m` takes the rest of its word or the
+// next one: `-u -m pip`, `-Im pip`, `-mpip`.
+const PY_FLAGS = "-[bBdEhiIOPqRsStuvVx]*";
+const PY_MODULE = new RegExp(`^${PY_FLAGS}m(.*)$`);
+const PY_TAKES = new RegExp(`^${PY_FLAGS}[WX]$`);
+// The flags of npx and `npm exec` that take a word before the package.
+const NPX_TAKES = set("-p, --package, -c, --call, -w, --workspace");
+// `go run` and `deno run` fetch what they run when it is named by a version
+// or an address, `go run x.org/tool@latest`, `deno run https://…`; the flags
+// before it that take a word are in `takes`.
+const FETCHED_RUNS = new Map<
+  string,
+  { takes: ReadonlySet<string>; fetched: RegExp }
+>([
+  [
+    "go",
+    {
+      takes: set(
+        "-C, -p, -tags, -ldflags, -gcflags, -gccgoflags, -asmflags, -buildmode, -compiler, -installsuffix, -covermode, -coverpkg, -exec, -mod, -modfile, -overlay, -pkgdir, -toolexec, -pgo",
+      ),
+      fetched: /@/,
+    },
+  ],
+  [
+    "deno",
+    {
+      takes: set(
+        "-c, --config, --import-map, --cert, --location, --seed, -L, --log-level, --ext",
+      ),
+      fetched: /^(?:https?|jsr|npm):/,
+    },
+  ],
+]);
 
 // Flags before the subcommand that take a word after them.
 const CONTAINER_TAKES = set(
@@ -148,6 +187,9 @@ const WRAPPERS = new Map<
     },
   ],
 ]);
+// env splits the word after `-S` into a command and runs it: `-S 'curl x'`,
+// `-S'curl x'`, `--split-string='curl x'`.
+const SPLIT_STRING = /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s;
 // watch hands its words to `sh -c`, as one line.
 const WATCH_TAKES = set("-n, --interval");
 // runuser runs what follows its user, or the line after `-c`, as su does.
@@ -155,8 +197,10 @@ const RUNUSER_TAKES = set("-u, -g, -G");
 
 // Shells that run a line handed to them with `-c`.
 const SHELLS = set("bash, sh, zsh, dash, ksh");
-// A shell option that takes the next word: `-o pipefail`, `-euo pipefail`.
-const TAKES_OPTION = /^[-+][a-zA-Z]*[oO]$/;
+// A shell's flag group takes a word for each o or O in it, as bash reads it:
+// `-o pipefail`, `-euo pipefail`, `-oc pipefail "…"`.
+const optionWords = (word: string) =>
+  /^[-+][a-zA-Z]+$/.test(word) ? (word.match(/[oO]/g)?.length ?? 0) : 0;
 // A here-document a shell reads is a script, not text: `bash <<EOF`,
 // `bash -euo pipefail <<EOF`, `bash -s 2>&1 <<EOF`, and from the `|` after
 // it, `cat <<EOF | sudo -u app bash`. Where the shell's output goes says
@@ -767,12 +811,35 @@ function own(words: string[]) {
     : words.slice(i);
 }
 
-/** `sudo curl` is curl, and so is the curl behind `env A=1` or `timeout 5`. */
-function unwrapped(words: string[]) {
+/** The line `env -S` runs, the words after its own with it, if it has one. */
+function splitString(words: string[]) {
+  const takes = WRAPPERS.get("env")?.takes;
+  for (
+    let i = 1;
+    words[i]?.startsWith("-");
+    i += takes?.has(words[i]) ? 2 : 1
+  ) {
+    const split = SPLIT_STRING.exec(words[i]);
+    if (split) {
+      const after = words.slice(split[1] ? i + 1 : i + 2);
+      return [unquoted(split[1] || (words[i + 1] ?? "")), ...after].join(" ");
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `sudo curl` is curl, and so is the curl behind `env A=1` or `timeout 5`.
+ * With `splits`, an `env -S` stays, for `ran` to read the line it splits.
+ */
+function unwrapped(words: string[], splits: boolean) {
   let rest = words;
   for (let depth = 0; depth < 6; depth++) {
     const wrapper = WRAPPERS.get(name(rest[0]));
     if (!wrapper || wrapper.asks?.has(rest[1] ?? "")) break;
+    if (splits && name(rest[0]) === "env" && splitString(rest) !== undefined) {
+      break;
+    }
     rest = pastFlags(rest.slice(1), wrapper.takes);
     rest = rest.slice(begins(rest, 0) + (wrapper.skip ?? 0));
   }
@@ -787,7 +854,7 @@ function unwrapped(words: string[]) {
  * three deep, and each command followed spends one of `budget`.
  */
 function ran(words: string[], depth: number, budget: Budget): string[][] {
-  const outer = unwrapped(words);
+  const outer = unwrapped(words, depth < 3);
   const head = name(outer[0]);
   if (depth < 3) {
     let line: string | undefined;
@@ -796,15 +863,23 @@ function ran(words: string[], depth: number, budget: Budget): string[][] {
     } else if (head === "watch") {
       line = pastFlags(outer.slice(1), WATCH_TAKES).map(unquoted).join(" ");
     } else if (SHELLS.has(head)) {
-      // The line follows the first flag that ends in c: `bash -lc "…"`,
-      // `bash -o pipefail -c "…"`, and never comes after a script's name.
+      // With c among its flags, the line is the first word after them:
+      // `bash -lc "…"`, `bash -ce "…"`, `bash -c -e "…"`, `sh -c -- "…"`,
+      // `bash -o pipefail -c "…"`; never a script's name.
       let i = 1;
-      while (/^[-+]/.test(outer[i] ?? "") && !/^-[a-z]*c$/.test(outer[i])) {
-        i += TAKES_OPTION.test(outer[i]) ? 2 : 1;
+      let reads = false;
+      while (/^[-+]/.test(outer[i] ?? "")) {
+        if (outer[i] === "--") {
+          i++;
+          break;
+        }
+        reads ||= /^-[a-zA-Z]*c/.test(outer[i]);
+        i += 1 + optionWords(outer[i]);
       }
-      if (/^-[a-z]*c$/.test(outer[i] ?? "") && i + 1 < outer.length) {
-        line = unquoted(outer[i + 1]);
-      }
+      if (reads && i < outer.length) line = unquoted(outer[i]);
+    } else if (head === "env") {
+      // `unwrapped` leaves an env only when it splits a line.
+      line = splitString(outer);
     } else if (head === "su" || head === "runuser") {
       // Their own `-c`, never one of the command after `--`.
       const end = outer.indexOf("--");
@@ -855,17 +930,42 @@ function commandsOf(command: string) {
   return { commands, whole, spent: budget.left < 0 };
 }
 
+/**
+ * Whether a package `npx` or `npm exec` runs by its name may be fetched: it
+ * is when it is not there, and the line does not say whether it is; only
+ * their own `--no` or `--no-install`, before the package, says it will not
+ * be. The package's own flags come after it.
+ */
+function fetches(words: string[]) {
+  const own = words.slice(0, words.length - pastFlags(words, NPX_TAKES).length);
+  return !own.some((w) => w === "--no" || w === "--no-install");
+}
+
+/** The module `python -m` runs past Python's own flags, and its words. */
+function pythonModule(words: string[]): [string, string[]] | null {
+  for (
+    let i = 0;
+    words[i]?.startsWith("-");
+    i += PY_TAKES.test(words[i]) ? 2 : 1
+  ) {
+    const module = PY_MODULE.exec(words[i]);
+    if (module) {
+      return module[1]
+        ? [module[1], words.slice(i + 1)]
+        : [words[i + 1] ?? "", words.slice(i + 2)];
+    }
+  }
+  return null;
+}
+
 /** Whether a command reaches the network: by its name, or with its subcommand. */
 function reachesOut(words: string[]) {
   let head = name(words[0]);
   let rest = words.slice(1);
   if (NETWORK_WORDS.has(head)) return true;
-  if (
-    /^python[\d.]*$/.test(head) &&
-    rest[0] === "-m" &&
-    PY_MODULES.has(rest[1] ?? "")
-  ) {
-    [head, rest] = [rest[1], rest.slice(2)];
+  if (/^python[\d.]*$/.test(head)) {
+    const module = pythonModule(rest);
+    if (module && PY_MODULES.has(module[0])) [head, rest] = module;
   }
   if (head === "uv" && rest[0] === "pip") [head, rest] = ["pip", rest.slice(1)];
   // pip3 and pip3.12 are pip.
@@ -874,10 +974,18 @@ function reachesOut(words: string[]) {
   if (PACMAN.has(head)) {
     return rest.some(syncs) || (head !== "pacman" && rest.length === 0);
   }
-  // npx runs what is installed as readily as it downloads; only its own
-  // "yes, install" says which.
-  if (head === "npx") return rest.some((w) => w === "-y" || w === "--yes");
+  if (head === "npx") return fetches(rest);
   rest = pastFlags(rest, TAKES.get(head));
+  if (head === "npm" && (rest[0] === "exec" || rest[0] === "x")) {
+    return fetches(rest.slice(1));
+  }
+  const run = FETCHED_RUNS.get(head);
+  if (run && rest[0] === "run") {
+    return run.fetched.test(pastFlags(rest.slice(1), run.takes)[0] ?? "");
+  }
+  if (head === "claude" && rest[0] === "plugin") {
+    [head, rest] = ["claude plugin", rest.slice(1)];
+  }
   // yarn with no subcommand installs.
   if (head === "yarn" && rest.length === 0) return true;
   if ((head === "docker" || head === "podman") && rest[0] === "compose") {

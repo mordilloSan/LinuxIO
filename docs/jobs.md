@@ -592,6 +592,31 @@ PackageKit gives it (`0.56.0` from a DEB, `0.56.0-1` from an RPM), with
 `Open Updates`, a link to the Updates page. Both read the one cached answer,
 fresh for 5 minutes; `packages.update` and `updates.refresh_cache` invalidate
 it. Closing the banner hides that version until the page is loaded again.
+PackageKit lists only what the host's package lists hold, so while the answer
+names no update the banner runs Refresh Sources (`updates.refresh_cache`) in
+the background, with no toast, on a host that has PackageKit, and the
+refreshed lists bring a release published since the host's last refresh. A
+browser does that at most once an hour (`localStorage`), since a refresh of
+every source takes seconds and leaves a job in the history; PackageKit has no
+refresh of one repository. The hour starts when the refresh does, so one that
+fails waits for the next hour. Before it starts one the banner reads the
+active tasks, and while a package update runs (`packages.update`) it starts
+none and leaves the hour unspent, since a refresh queued behind the update
+would wait for it and time out; the next load of the page asks again.
+
+Nobody asked for that refresh, so the banner sends it with `background`, and
+one that fails (a host that is offline, a source that cannot be read) is not
+a failed job, which would raise an alert at every such sign-in
+([Alerts](./alerts.md)): the job completes with the reason in its result
+(`refresh_error`), and the bridge logs it as a warning. Refresh Sources
+pressed on the Updates page sends no `background` and fails as its job. The
+page learns of the banner's refresh from the mutation key the two share: its
+Refresh Sources and Update All wait while either refresh runs, and
+`updates.refresh_cache` invalidates the update list as well as
+`control.version`, so the page shows what the refresh brought. Its notice
+that LinuxIO's own repository could not be read
+([Packages](./packaging.md), "LinuxIO's own update") is the answer of the
+last refresh under that key, the banner's or its own.
 The administrator installs the update there like any package
 (`packages.update`, a job in the root job host). The bridge restarts nothing
 after it: what installs the new build restarts `linuxio.target`, and a
@@ -1021,7 +1046,7 @@ The record itself is the quickest evidence: as root,
 | Test VM | same | `frontend/src/test/vm/btrfs-rebuild.spec.ts` | A disk of the mounted test pool pulled off the bus and put back under a new name: the pool page shows it dropped out, back, rebuilding and resyncing, then healthy, with the `scheduled.btrfs_rebuild` run *Rebuilt* and the resync *Resynced* from the units the installer put there; after a reboot the pool is whole and the other disk is rebuilt the same way |
 | Test VM | same | `frontend/src/test/vm/jobs-phase4.spec.ts` | Scheduled runs: records, bell rows, saved output, stop, a broken hook, the snapshot, Docker and system update units, a power cut and an orderly reboot |
 | Test VM | same | `frontend/src/test/vm/jobs-phase5a.spec.ts`, `frontend/src/test/vm/jobs-needrestart.spec.ts` | History, past runs, the output viewer, a user without sudo, the update banner after an update from the VM's signed repository; needrestart deferring a job host |
-| Test VM | same | `frontend/src/test/vm/package-repository.spec.ts` | An update from the VM's signed repository in a shell: with a scrub running, `linuxio.target` restarted and the job host and its scrub left running; a stopped LinuxIO left stopped; a changed index (`Packages`, `repomd.xml`) and a changed package refused, LinuxIO left as it was |
+| Test VM | same | `frontend/src/test/vm/package-repository.spec.ts` | An update from the VM's signed repository in a shell and by the distribution's unattended upgrade: with a scrub running, `linuxio.target` restarted and the job host and its scrub left running, and on APT the unattended run's *Automatic updates installed 1 package* alert; a stopped LinuxIO left stopped; a changed index (`Packages`, `repomd.xml`) and a changed package refused, LinuxIO left as it was |
 | Test VM | same | `frontend/src/test/vm/jobs-phase5b.spec.ts` | Notification settings, the grid at delivery and in the bell, a schedule's choice, an interruption as a warning, the notice at sign-in |
 | Test VM | `make test-vm-browser` runs it last, on a VM reverted to clean | `frontend/src/test/vm/jobs-update.spec.ts` | Package A installed from the VM's signed repository, B published and installed from the Updates page while two root jobs and a plain user's job run: the banner naming B, the update job across the package's restart of `linuxio.target`, the wait banner and `tasks.host`, `tasks.watch`, `tasks.cancel` and `tasks.output` during the wait, uploads, the update proceeding after the last job, the older host's records and the update job read by the new one; on Fedora B's SELinux module, `linuxio-auth`'s type and no denial, after the update and after a reboot |
 

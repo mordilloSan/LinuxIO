@@ -12,7 +12,7 @@ set -e
 
 # The units enabled on a first install: linuxio.target pulls in the sockets
 # and timers. The root job host and the btrfs units are enabled apart, below.
-enabled_units="linuxio.target linuxio-indexer-index.timer linuxio-monitoring.service"
+enabled_units="linuxio.target linuxio-indexer-index.timer linuxio-check.timer linuxio-monitoring.service"
 
 # The units started now and restarted at an upgrade: the target restarts
 # what is PartOf it, and monitoring is restarted too. The login banner

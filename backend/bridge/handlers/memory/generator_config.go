@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
+	"github.com/mordilloSan/LinuxIO/backend/common/swapinfo"
 )
 
 // zramGeneratorDirs are the folders zram-generator reads its configuration
@@ -176,7 +177,7 @@ func parseZramGeneratorDevices(file, text string) []apischema.ZramGeneratorDevic
 		case line[0] == '[':
 			current = nil
 			name, ok := sectionName(line)
-			if !ok || !isZramName(name) {
+			if !ok || !swapinfo.IsZramName(name) {
 				continue
 			}
 			i := slices.IndexFunc(sections, func(s *generatorSection) bool { return s.device.Device == name })

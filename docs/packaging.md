@@ -119,6 +119,7 @@ The DEB's `postinst` and the RPM's `%post`, on a first install:
    `dh_installtmpfiles` part of the DEB's script, `%tmpfiles_create` in the
    RPM).
 3. Enable `linuxio.target`, `linuxio-indexer-index.timer`,
+   `linuxio-check.timer` ([Watched conditions](./watched-conditions.md)),
    `linuxio-monitoring.service` and `linuxio-jobs@0.service`, the root job
    host, which starts at boot to mark, alert and resume what a reboot
    interrupted. Where a btrfs filesystem exists (`lsblk` lists one), also
@@ -170,6 +171,13 @@ unattended upgrade and the Updates page end the same way, and no
 
 An upgrade does not restart libvirt's daemon
 ([The libvirt hook](#the-libvirt-hook)).
+
+A unit a release adds to the enabled ones is enabled at the upgrade that
+brings it, once. The DEB's `deb-systemd-helper enable` does that by itself
+for a unit it has no record of. The RPM enables units only at a first
+install, so the release has a trigger for it: `%triggerun -- linuxio <
+0.61.0` enables `linuxio-check.timer` when an older LinuxIO is replaced, and
+the restart of `linuxio.target` that ends the upgrade starts it.
 
 A command line a unit runs is in a package unit, so it moves with the
 package. Two kinds of file LinuxIO writes on save still name a LinuxIO
@@ -424,7 +432,10 @@ package is installed.
 
 The bridge's `control.version` reports the version PackageKit gives for a
 pending update of the package `linuxio`, and a sudo session sees a one-line
-banner that names it and opens the Updates page. The administrator installs
+banner that names it and opens the Updates page. While none is listed, the
+page refreshes the update sources in the background, at most once an hour per
+browser, so a new release shows at sign-in without waiting for the
+distribution's own refresh ([Jobs](./jobs.md#updates)). The administrator installs
 it there like any other package (`packages.update`, a job in the root job
 host); PackageKit runs apt or dnf, which check the repository's and the
 package's signatures, and the package restarts LinuxIO as above. The bridge
@@ -454,8 +465,10 @@ dnf --repo=linuxio --setopt=linuxio.skip_if_unavailable=False --refresh --assume
 When dnf fails, its last line is the route's `own_repository_error`, and
 where dnf has not ended within a minute, that it did not answer is (it waits
 two minutes on a server that accepts no connection). The page shows the
-reason in a warning while it stays open and until the next refresh starts,
-and the refresh's toast warns where it would report success. A dnf that
+reason in a warning until the next refresh starts or the page is loaded
+again, whether Refresh Sources or the banner's background refresh
+([Jobs](./jobs.md)) found it, and the toast of Refresh Sources warns where
+it would report success. A dnf that
 cannot be started or is killed is logged and says nothing of the repository.
 `--assumeyes` accepts the repository's key, the one `linuxio.repo` names,
 where dnf has not held it yet: PackageKit keeps its own, so on a host whose
@@ -621,7 +634,9 @@ sets the notices name).
 with a job running both from a shell and through the distribution's own
 unattended service (`apt-daily-upgrade.service` running unattended-upgrades
 allowed the LinuxIO origin, or `dnf5-automatic.service` with
-`apply_updates`). The whole file passed on Debian 13 and Fedora 44, and its
+`apply_updates`); on APT the unattended run also has the notify hook with
+"When something changed" and must raise *Automatic updates installed 1
+package* for that run ([Alerts](./alerts.md#automatic-updates-notification-policy)). The whole file passed on Debian 13 and Fedora 44, and its
 unattended test on Ubuntu 26.04 and Fedora 45 too (2026-11-24, test VMs);
 the DEB's removal, purge and install again and the RPM's erase and install
 again were checked by hand on Debian 13 and Fedora 44.

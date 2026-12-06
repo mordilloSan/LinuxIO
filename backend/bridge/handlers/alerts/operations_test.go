@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -294,6 +295,8 @@ func TestSaveRefusesAnInvalidRequestAsInvalidArguments(t *testing.T) {
 		"unknown kind":           {Report: map[string]string{"file_indexer": store.ReportFailures}},
 		"unknown level":          {Levels: map[string]apischema.NotificationChannels{"critical": {Browser: true}}},
 		"webhook not http":       {WebhookURL: "ftp://x"},
+		"unknown check":          {Checks: map[string]apischema.NotificationCheck{"weather": {Off: true}}},
+		"ignore on another":      {Checks: map[string]apischema.NotificationCheck{store.CheckSwap: {Ignore: []string{"foo.service"}}}},
 	} {
 		if _, err := saveNotifications(t.Context(), r); !errors.Is(err, bridgeipc.ErrInvalidArgs) {
 			t.Errorf("%s: err = %v, want ErrInvalidArgs", name, err)
@@ -686,5 +689,38 @@ func TestMarkSeenWithIDsLeavesHiddenAlertsUnseen(t *testing.T) {
 		if a.Seen != (a.ID == "s/alert") {
 			t.Errorf("%s seen = %v", a.ID, a.Seen)
 		}
+	}
+}
+
+// Sent checks decide alone and the view names every check; a request without
+// them, as an older page sends, keeps what is stored.
+func TestSaveChecks(t *testing.T) {
+	useTempStore(t)
+	saved, err := saveNotifications(t.Context(), apischema.NotificationSettings{Checks: map[string]apischema.NotificationCheck{
+		store.CheckSwap:  {Off: true},
+		store.CheckUnits: {Ignore: []string{"foo.service"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := notificationsView(saved)
+	if len(view.Checks) != len(store.CheckIDs) {
+		t.Fatalf("view names %d checks, want %d", len(view.Checks), len(store.CheckIDs))
+	}
+	if !view.Checks[store.CheckSwap].Off || view.Checks[store.CheckMD].Off || !reflect.DeepEqual(view.Checks[store.CheckUnits].Ignore, []string{"foo.service"}) {
+		t.Fatalf("view checks = %+v", view.Checks)
+	}
+
+	if _, err := saveNotifications(t.Context(), apischema.NotificationSettings{WebhookURL: "https://hooks.example.com/x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(t).Checks; !got[store.CheckSwap].Off || len(got[store.CheckUnits].Ignore) != 1 {
+		t.Fatalf("a save without checks changed them: %+v", got)
+	}
+	if _, err := saveNotifications(t.Context(), apischema.NotificationSettings{Checks: map[string]apischema.NotificationCheck{}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(t).Checks; len(got) != 0 {
+		t.Fatalf("a save with every check on left %+v", got)
 	}
 }

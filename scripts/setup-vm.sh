@@ -3,12 +3,14 @@
 # (docs/development/development.md, "Test VM"): QEMU with KVM, libvirt and its
 # client, then what packaging/vm/linuxio-vm.sh counts on and a fresh libvirt
 # does not always have: its daemon running, this user in the libvirt group,
-# and the default NAT network and the default storage pool, both active now
-# and at boot. Everything that needs root runs through SUDO.
+# the default NAT network and the default storage pool, and the pool of the
+# VMs' data disks on a tmpfs of its own, all active now and at boot.
+# Everything that needs root runs through SUDO.
 #
-# It only adds: a network or a pool named default that exists is started and
-# set to start at boot, never redefined, and no domain or volume is touched.
-# A second run changes nothing and ends with the same report.
+# It only adds: a network or a pool that exists is started and set to start
+# at boot, never redefined, an /etc/fstab line of the tmpfs is left as it is,
+# and no domain or volume is touched. A second run changes nothing and ends
+# with the same report.
 #
 # Usage: SUDO=sudo setup-vm.sh
 set -euo pipefail
@@ -98,6 +100,24 @@ if ! defined pool default; then
 fi
 run virsh -c qemu:///system pool-autostart default
 active pool default || run virsh -c qemu:///system pool-start default
+
+# The data disks of the test VMs are in memory: a RAID sync or a balance
+# writes every member in full, which wears the host's disk and can fill it.
+# The size is the most they hold together, and what is not filled yet counts
+# as spent memory when a VM starts (packaging/vm/linuxio-vm.sh); change it in
+# /etc/fstab.
+ram_pool=linuxio-e2e-ram ram_dir=/var/lib/libvirt/linuxio-e2e-ram
+if ! grep -Eq "^[^#]*[[:space:]]${ram_dir}[[:space:]]" /etc/fstab; then
+	run mkdir -p "$ram_dir"
+	# A line of its own even where the file's last one has no newline.
+	run sh -c "printf '\\ntmpfs %s tmpfs size=25%%,mode=0711 0 0\\n' '${ram_dir}' >>/etc/fstab"
+	# systemd makes its mount units from the file as it was at boot.
+	run systemctl daemon-reload
+fi
+mountpoint -q "$ram_dir" || run mount "$ram_dir"
+defined pool "$ram_pool" || run virsh -c qemu:///system pool-define-as "$ram_pool" dir --target "$ram_dir"
+run virsh -c qemu:///system pool-autostart "$ram_pool"
+active pool "$ram_pool" || run virsh -c qemu:///system pool-start "$ram_pool"
 
 getent group libvirt >/dev/null || fail "the libvirt packages made no libvirt group"
 if [[ -z $user ]]; then

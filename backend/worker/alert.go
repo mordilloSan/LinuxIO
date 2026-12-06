@@ -10,29 +10,69 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/alerts"
 	"github.com/mordilloSan/LinuxIO/backend/common/hostcmd"
+	"github.com/mordilloSan/LinuxIO/backend/common/jobs"
 	"github.com/mordilloSan/LinuxIO/backend/common/scheduledrun"
+	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
 
 const (
 	alertUsage = "Usage: linuxio-worker alert raise|resolve|auto-update|pending-updates [flags]"
 
 	aptLogTailBytes = 256 << 10
+	// The service the APT notify drop-in is on; apt.systemd.daily runs
+	// unattended-upgrades from it.
+	aptUpgradeUnit = "apt-daily-upgrade.service"
+	// unattended-upgrades' log time, Python logging's local asctime.
+	aptLogTimeLayout = "2006-01-02 15:04:05,000"
+	// The local time of a Start-Date line of APT's history log.
+	aptHistoryTimeLayout = "2006-01-02  15:04:05"
 )
 
 var (
 	aptUnattendedLogPath = "/var/log/unattended-upgrades/unattended-upgrades.log"
+	aptHistoryLogPath    = "/var/log/apt/history.log"
 	rebootRequiredPath   = "/run/reboot-required"
 	lookupEnv            = os.Getenv
 	pendingExecCommand   = exec.CommandContext
+	unitStartedAt        = systemd.GetInactiveExitTimestamp
+	recordStartedAt      = runRecordStartedAt
 )
+
+// runRecordStartedAt returns the start in the record the run-record hook
+// wrote when this run of the update service began, or the zero time.
+func runRecordStartedAt(ctx context.Context, invocationID string) time.Time {
+	id, err := jobs.UnitRunID(invocationID)
+	if err != nil {
+		return time.Time{}
+	}
+	record, err := jobs.NewScheduledStore().Get(ctx, id)
+	if err != nil {
+		slog.Debug("update run record not read", "job_id", id, "error", err)
+		return time.Time{}
+	}
+	return recordStart(record)
+}
+
+// recordStart returns the start of a run from its record, or the zero time
+// for a record that does not hold it: the run-record hook's end, which runs
+// before this hook (its drop-in sorts first), writes the record of a run
+// whose beginning it never saw, and starts it at the run's end.
+func recordStart(record jobs.Record) time.Time {
+	if !record.FinishedAt.IsZero() && !record.StartedAt.Before(record.FinishedAt) {
+		return time.Time{}
+	}
+	return record.StartedAt
+}
 
 func runAlert(ctx context.Context, args []string) int {
 	if len(args) == 0 {
@@ -115,9 +155,9 @@ func alertResolve(ctx context.Context, args []string) error {
 }
 
 type autoUpdateRun struct {
-	// Listed says the provider told what the run installed. Only
-	// unattended-upgrades does, through its log; for the others a run that
-	// succeeded ran, rather than found nothing to install.
+	// Listed says what the run installed is known. Only APT tells, through
+	// its history log; for the others a run that succeeded ran, rather than
+	// installed nothing.
 	Listed   bool
 	Upgraded []string
 	Errors   []string
@@ -141,7 +181,18 @@ func alertAutoUpdate(ctx context.Context, args []string) error {
 	var run autoUpdateRun
 	switch provider {
 	case "apt":
-		run = readAptUnattendedRun()
+		// A run whose stamp was fresh skips unattended-upgrades and writes
+		// nothing, so only what was logged during this run is this run's.
+		since, err := unitStartedAt(ctx, aptUpgradeUnit)
+		if since.IsZero() {
+			// unattended-upgrades' errors are the only sign of its failure,
+			// so a start systemd did not give is taken from the run's record.
+			since = recordStartedAt(ctx, lookupEnv("INVOCATION_ID"))
+		}
+		if since.IsZero() && err != nil {
+			slog.Warn("update run start unknown, not reading what the run installed", "unit", aptUpgradeUnit, "error", err)
+		}
+		run = readAptUnattendedRun(since)
 	case "dnf", "mint":
 		// Only the service result is known for these providers in this slice.
 	default:
@@ -159,38 +210,105 @@ func alertAutoUpdate(ctx context.Context, args []string) error {
 	return alerts.Raise(ctx, obs)
 }
 
-func readAptUnattendedRun() autoUpdateRun {
-	f, err := os.Open(aptUnattendedLogPath)
-	if err != nil {
-		return autoUpdateRun{}
+// readAptUnattendedRun reads what the run of the update service that began
+// at since did: the packages from APT's history log and the errors from
+// unattended-upgrades' log. Neither is told by the wording of a message,
+// which unattended-upgrades translates. With no start, nothing is this
+// run's.
+func readAptUnattendedRun(since time.Time) autoUpdateRun {
+	var run autoUpdateRun
+	if since.IsZero() {
+		return run
 	}
-	defer f.Close()
+	if f, err := openLogTail(aptHistoryLogPath); err == nil {
+		run.Upgraded, run.Listed = parseAptHistory(f, since), true
+		f.Close()
+	}
+	if f, err := openLogTail(aptUnattendedLogPath); err == nil {
+		run.Errors = parseAptUnattendedErrors(f, since)
+		f.Close()
+	}
+	return run
+}
+
+// openLogTail opens a log at its last aptLogTailBytes; a line or block the
+// cut began in is not read as this run's.
+func openLogTail(path string) (*os.File, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
 	if info, err := f.Stat(); err == nil && info.Size() > aptLogTailBytes {
 		_, _ = f.Seek(info.Size()-aptLogTailBytes, io.SeekStart)
 	}
-	return parseAptUnattendedLog(f)
+	return f, nil
 }
 
-// parseAptUnattendedLog keeps only the block after the last
-// "Starting unattended upgrades script" line.
-func parseAptUnattendedLog(r io.Reader) autoUpdateRun {
-	run := autoUpdateRun{Listed: true}
+// parseAptHistory returns the packages unattended-upgrades installed,
+// upgraded or downgraded since: those of the history log's transactions that
+// began at or after it, that unattended-upgrade ran (it commits one for each
+// set of packages) and that ended without an Error line. The log's keys are
+// not translated.
+// shortcut: in the hour a DST change repeats, a time can read an hour early.
+func parseAptHistory(r io.Reader, since time.Time) []string {
+	since = since.Truncate(time.Second)
+	var installed, block []string
+	thisRun, unattended := false, false
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	for scanner.Scan() {
+		key, value, _ := strings.Cut(scanner.Text(), ": ")
+		switch key {
+		case "Start-Date":
+			at, err := time.ParseInLocation(aptHistoryTimeLayout, value, time.Local)
+			thisRun, unattended, block = err == nil && !at.Before(since), false, nil
+		case "Commandline":
+			command, _, _ := strings.Cut(value, " ")
+			unattended = filepath.Base(command) == "unattended-upgrade"
+		case "Install", "Upgrade", "Downgrade":
+			// "name:arch (old, new), name:arch (old, new)"
+			for entry := range strings.SplitSeq(value, "), ") {
+				name, _, _ := strings.Cut(entry, " ")
+				if name, _, _ = strings.Cut(name, ":"); name != "" {
+					block = append(block, name)
+				}
+			}
+		case "Error":
+			thisRun = false
+		case "End-Date":
+			if thisRun && unattended {
+				installed = append(installed, block...)
+			}
+			thisRun = false
+		}
+	}
+	slices.Sort(installed)
+	return slices.Compact(installed)
+}
+
+// parseAptUnattendedErrors returns the messages of the lines
+// unattended-upgrades logged at the ERROR level at or after since. The
+// level's name is not translated; a line with no time of its own (the rest
+// of a message of several lines) is left out.
+func parseAptUnattendedErrors(r io.Reader, since time.Time) []string {
+	since = since.Truncate(time.Millisecond)
+	var errs []string
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	for scanner.Scan() {
 		line := scanner.Text()
-		switch {
-		case strings.Contains(line, "Starting unattended upgrades script"):
-			run = autoUpdateRun{Listed: true}
-		case strings.Contains(line, "Packages that were upgraded:"):
-			_, list, _ := strings.Cut(line, "Packages that were upgraded:")
-			run.Upgraded = append(run.Upgraded, strings.Fields(list)...)
-		case strings.Contains(line, " ERROR "):
-			_, msg, _ := strings.Cut(line, " ERROR ")
-			run.Errors = append(run.Errors, strings.TrimSpace(msg))
+		if len(line) < len(aptLogTimeLayout) {
+			continue
+		}
+		at, err := time.ParseInLocation(aptLogTimeLayout, line[:len(aptLogTimeLayout)], time.Local)
+		if err != nil || at.Before(since) {
+			continue
+		}
+		if msg, found := strings.CutPrefix(line[len(aptLogTimeLayout):], " ERROR "); found {
+			errs = append(errs, strings.TrimSpace(msg))
 		}
 	}
-	return run
+	return errs
 }
 
 // autoUpdateAlert decides whether a run deserves an alert under policy and
@@ -215,10 +333,14 @@ func autoUpdateAlert(policy, serviceResult string, run autoUpdateRun, rebootRequ
 		}
 		parts = append(parts, run.Errors...)
 	case changed:
-		obs.Title = fmt.Sprintf("Automatic updates installed %d packages", len(run.Upgraded))
+		noun := "packages"
+		if len(run.Upgraded) == 1 {
+			noun = "package"
+		}
+		obs.Title = fmt.Sprintf("Automatic updates installed %d %s", len(run.Upgraded), noun)
 		parts = append(parts, strings.Join(run.Upgraded, " "))
 	case run.Listed:
-		obs.Title = "Automatic updates found nothing to install"
+		obs.Title = "Automatic updates installed nothing"
 	default:
 		obs.Title = "Automatic updates ran"
 	}

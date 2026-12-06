@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	godbus "github.com/godbus/dbus/v5"
 
@@ -323,6 +324,39 @@ func TestGetInvocationID(t *testing.T) {
 		}
 		if got != want {
 			t.Fatalf("GetInvocationID(%s) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestGetInactiveExitTimestamp(t *testing.T) {
+	bus := testdbus.Start(t)
+	bus.SetSystemBus(t)
+	conn := bus.OwnName(t, dbusclient.SystemdBusName)
+	manager := invocationManager{paths: map[string]godbus.ObjectPath{
+		"started.service": "/org/freedesktop/systemd1/unit/started_2eservice",
+		"never.service":   "/org/freedesktop/systemd1/unit/never_2eservice",
+	}}
+	if err := conn.Export(manager, godbus.ObjectPath(dbusclient.SystemdPath), dbusclient.SystemdManagerIface); err != nil {
+		t.Fatalf("export manager: %v", err)
+	}
+	for name, usec := range map[string]uint64{"started.service": 1_764_806_772_497_000, "never.service": 0} {
+		props := unitProperties{dbusclient.SystemdUnitIface + ".InactiveExitTimestamp": godbus.MakeVariant(usec)}
+		if err := conn.Export(props, manager.paths[name], dbusclient.PropertiesIface); err != nil {
+			t.Fatalf("export unit %s: %v", name, err)
+		}
+	}
+
+	for name, want := range map[string]time.Time{
+		"started.service": time.UnixMicro(1_764_806_772_497_000),
+		"never.service":   {},
+		"missing.service": {},
+	} {
+		got, err := GetInactiveExitTimestamp(context.Background(), name)
+		if err != nil {
+			t.Fatalf("GetInactiveExitTimestamp(%s): %v", name, err)
+		}
+		if !got.Equal(want) {
+			t.Fatalf("GetInactiveExitTimestamp(%s) = %v, want %v", name, got, want)
 		}
 	}
 }
