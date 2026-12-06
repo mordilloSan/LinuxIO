@@ -47,11 +47,16 @@ const cleanUp = () =>
     `sudo umount ${MOUNT} 2>/dev/null; sudo rm -rf ${IMAGE} ${MOUNT}; sudo systemctl reset-failed ${UNIT} 2>/dev/null; true`,
   );
 
-/** Switches a watched condition on the Notifications tab and saves. */
+/**
+ * Switches a watched condition on the Notifications tab and saves. One that
+ * is already as wanted is left: Save is held while nothing changed.
+ */
 async function setWatched(page: Page, name: string, on: boolean) {
   await page.goto("/settings?tab=notifications");
   const card = page.getByRole("region", { name: "Watched conditions" });
-  await card.getByRole("checkbox", { name }).setChecked(on, { force: true });
+  const condition = card.getByRole("checkbox", { name });
+  if ((await condition.isChecked()) === on) return;
+  await condition.setChecked(on, { force: true });
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Notification settings saved")).toBeVisible();
 }
