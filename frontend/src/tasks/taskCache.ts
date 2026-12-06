@@ -93,7 +93,7 @@ export function createBackgroundTaskCache(
 
         for (const item of next) {
           if (previousById.get(item.id) === item) continue;
-          queryClient.setQueryData(
+          queryClient.setQueryData<BackgroundTaskItem>(
             backgroundTaskKeys.task(userId, item.taskId ?? item.id),
             item,
           );
