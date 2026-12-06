@@ -59,6 +59,20 @@ connected the open chat wins over the address: an older history entry naming
 another chat is rewritten, not loaded. There is no bridge-side session
 registry, so a lost websocket ends the agent process.
 
+One chat is open per page. The adapter keeps every session it has opened, and
+Claude Code's keeps a `claude` process for each, until `session/close` or the
+end of the connection. So when the page leaves a chat, for another one from
+the Chats card or for a new one, it sends `session/close` for the chat it
+leaves, when the agent advertises it, without waiting for the answer
+(`closeLeft` in `assistant-store.ts`). New chat shows the page as starting
+until `session/new` answers, which is also what refuses a second New chat in
+that time: each one would start a session and a process of its own. The
+message field stays enabled while a chat opens, so it keeps the keyboard and
+what is typed; nothing is sent until the chat is there.
+
+Known limit: a subagent a chat left running in the background stops when the
+page leaves that chat.
+
 Known limit: every tab starts an agent of its own, so a chat's address opened
 in a second tab gives two agent processes on one session, and LinuxIO does
 not stop both from sending to it.

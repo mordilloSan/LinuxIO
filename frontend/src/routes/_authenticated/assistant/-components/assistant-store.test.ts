@@ -1127,6 +1127,93 @@ describe("assistantStore", () => {
     });
   });
 
+  it("starts one chat when New chat is asked again before the first is there", async () => {
+    let finishNew!: () => void;
+    const { conn, connector } = fakeConnection({
+      newSession: vi.fn(
+        () =>
+          new Promise<SessionOpenResult>((resolve) => {
+            finishNew = () =>
+              resolve({ sessionId: "s-new", modes: null, configOptions: [] });
+          }),
+      ),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    const first = assistantStore.newSession();
+    expect(assistantStore.getState()).toMatchObject({
+      status: "connecting",
+      sessionId: null,
+      blocks: [],
+    });
+    await assistantStore.newSession();
+    await assistantStore.selectSession("s-old");
+    expect(conn.newSession).toHaveBeenCalledTimes(1);
+    expect(conn.loadSession).toHaveBeenCalledTimes(1);
+    finishNew();
+    await first;
+    expect(assistantStore.getState()).toMatchObject({
+      status: "ready",
+      sessionId: "s-new",
+    });
+  });
+
+  it("closes the chat it leaves, for another chat and for a new one", async () => {
+    const { conn, connector } = fakeConnection({
+      canClose: true,
+      listSessions: vi.fn(async () => [
+        { sessionId: "a", cwd: "/home/alice" },
+        { sessionId: "b", cwd: "/home/alice" },
+      ]),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    expect(conn.closeSession).not.toHaveBeenCalled();
+    await assistantStore.selectSession("b");
+    expect(conn.closeSession).toHaveBeenLastCalledWith("a");
+    await assistantStore.newSession();
+    expect(conn.closeSession).toHaveBeenLastCalledWith("b");
+    expect(conn.closeSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the open chat open when it is selected again, and a refused close out of the way", async () => {
+    const { conn, connector } = fakeConnection({
+      canClose: true,
+      listSessions: vi.fn(async () => [
+        { sessionId: "a", cwd: "/home/alice" },
+        { sessionId: "b", cwd: "/home/alice" },
+      ]),
+      closeSession: vi.fn(async () => {
+        throw new Error("no such session");
+      }),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    await assistantStore.selectSession("a");
+    expect(conn.closeSession).not.toHaveBeenCalled();
+    await assistantStore.selectSession("b");
+    expect(conn.closeSession).toHaveBeenCalledWith("a");
+    expect(assistantStore.getState()).toMatchObject({
+      status: "ready",
+      sessionId: "b",
+      error: null,
+    });
+  });
+
+  it("closes no chat when the agent cannot", async () => {
+    const { conn, connector } = fakeConnection({
+      listSessions: vi.fn(async () => [
+        { sessionId: "a", cwd: "/home/alice" },
+        { sessionId: "b", cwd: "/home/alice" },
+      ]),
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    await assistantStore.selectSession("b");
+    await assistantStore.newSession();
+    expect(conn.closeSession).not.toHaveBeenCalled();
+  });
+
   it("drops a late load for another chat but keeps updates for the new one", async () => {
     let finishLoad!: () => void;
     let finishNew!: () => void;
@@ -1727,7 +1814,12 @@ describe("assistantStore", () => {
       expect(assistantStore.getState().side).toBeNull();
       await assistantStore.openSide();
       assistantStore.disconnect();
-      expect(conn.closeSession).toHaveBeenCalledTimes(2);
+      // Once per side; the third close is the chat the switch left.
+      expect(vi.mocked(conn.closeSession).mock.calls).toEqual([
+        ["s-side"],
+        ["a"],
+        ["s-side"],
+      ]);
       expect(assistantStore.getState().side).toBeNull();
     });
 

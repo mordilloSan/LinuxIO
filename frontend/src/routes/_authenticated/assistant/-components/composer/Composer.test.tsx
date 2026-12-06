@@ -353,6 +353,20 @@ describe("Composer", () => {
     expect(screen.getByLabelText("Message")).toBeDisabled();
   });
 
+  it("keeps the field and the keyboard while a chat opens, and sends nothing", async () => {
+    const { onSend, rerender } = setup();
+    const input = screen.getByLabelText("Message");
+    await userEvent.click(input);
+    rerender({ disabled: true, connecting: true });
+    expect(input).toBeEnabled();
+    expect(input).toHaveFocus();
+    await userEvent.keyboard("hello{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    rerender({});
+    await userEvent.keyboard("{Enter}");
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
   it("steers instead of sending while a steerable turn runs", async () => {
     const { onSend, onSteer } = setup({
       running: true,
