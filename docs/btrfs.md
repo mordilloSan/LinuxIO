@@ -1505,7 +1505,9 @@ than one; selecting it opens a panel with its date, its subvolume, why it is
 kept, its size when quotas give one, and **Browse files** (the file browser
 at `/run/linuxio/btrfs/<uuid>/linuxio-snapshots/...`), **Roll back…** and
 **Delete…**. **Restore files** is a copy in the file browser; there is no
-separate restore operation.
+separate restore operation. The index leaves `linuxio-snapshots` out
+([Indexer](./indexer.md#fixed-policy-and-configuration)), so a snapshot's
+folders show no size there and a search inside one finds nothing.
 
 **Why it is kept** (`KeptBy` in `retention.go`, set by the list route with
 `ExplainKept`) mirrors the snapshot pass: taken by hand and never pruned; no

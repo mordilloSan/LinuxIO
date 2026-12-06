@@ -44,6 +44,17 @@ after a change that issues ioctls).
 
 ## Visible bugs
 
+- **checked**: a filesystem reached through two mounts is indexed twice.
+  On a host whose root is a btrfs subvolume (`@`, Fedora's `root`), the top
+  level LinuxIO mounts at `/run/linuxio/btrfs/<uuid>` for snapshots shows
+  the root subvolume again, so every file counts and is found twice; a bind
+  mount of a folder does the same. Only files with several links are told
+  apart by device and inode (`handleFile` in
+  `backend/indexer/internal/indexing/scan.go`). Leaving out
+  `/run/linuxio/btrfs` takes sizes and search from everything browsed
+  there, which is the owner's call
+  ([Indexer](../indexer.md#fixed-policy-and-configuration)).
+
 ## Tests that are missing
 
 ## Needs the owner

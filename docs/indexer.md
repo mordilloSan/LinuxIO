@@ -139,6 +139,18 @@ Other overlays are part of the host and are indexed: a system extension over
 is one. Docker overlay `merged` trees are skipped by path as well. Directory
 symlinks are recorded as entries but are not traversed.
 
+The `linuxio-snapshots` folder at the top level of a btrfs pool
+([btrfs](./btrfs.md#snapshots)) is always skipped too, wherever that top
+level is mounted, `/run/linuxio/btrfs/<uuid>` included: every snapshot shows
+its subvolume's files again, and each file's blocks count in full although
+the snapshots share them, so 20 snapshots of a 120 GB folder made a 476 GB
+disk index as 2.6 TB, with every file found once per snapshot by a search.
+The top level is told from a subvolume or a folder of the pool mounted
+somewhere by the root of the mount in `/proc/self/mountinfo`
+(`readMountPoints` in `backend/indexer/internal/indexing/mounts.go`), and a
+folder of that name anywhere else is indexed. The name is LinuxIO's at a
+top level whoever made the folder, and no setting brings it back.
+
 | Setting | Fixed value |
 |---------|-------------|
 | Index root | `/` |
@@ -969,6 +981,19 @@ exits without changing the host.
   `partial` at every search, and the page shows its note each time.
 - A folder found on disk that the index holds no row for has no size until
   it is opened or scanned; the page shows its size as unavailable.
+- A pool's `linuxio-snapshots` is not indexed, so the folders of a snapshot
+  browsed in the file browser show no size, and a search inside one finds
+  nothing: the read of the disk leaves out what the index leaves out.
+- Data that btrfs shares between files counts once per file, as `du` counts
+  it. LinuxIO's own snapshots are left out; a reflink copy, a snapshot
+  mounted somewhere on its own, and the snapshots another tool keeps
+  (`.snapshots`, `timeshift-btrfs`) still add their full size to the folders
+  above them and to the indexed total, which can then pass the size of the
+  disk. An excluded path takes them out.
+- A full index decides which mounts and snapshot folders to leave out from
+  the mounts it read as it started. One that appears while it runs, such as
+  the top level LinuxIO mounts at the first snapshot after a boot, is walked
+  that once and left out by the next full index.
 - A complete read drops an index result below a path the index leaves out
   without looking at it, taking the path for a folder; a file that sits
   exactly at an excluded path or mount point, which a scan does index, is
