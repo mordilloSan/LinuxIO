@@ -529,10 +529,18 @@ advertises the matching capability.
     the words that only set something (`export`, `shopt`, `umask`,
     `pushd`…) say nothing either way. A command reaches out by its name
     (`curl`, `ssh`, `gh`, `kubectl`, `aws`…) or with its subcommand:
-    `git push`, `npm install`, `pip install`, `docker pull` and
-    `podman pull`, and the package managers' installs, updates and
-    refreshes (`apt`, `dnf`, `yum`, `zypper`, `pacman -S`, `apk`, `snap`,
-    `flatpak`). The command that counts is the one run behind `sudo`,
+    `git push`, `npm install`, `pip install` (also as
+    `python3 -u -m pip` or `-mpip`), `docker pull` and `podman pull`,
+    `claude install` and `update`, `claude plugin install` and `plugin update`,
+    `plugin marketplace add` and `update`, and the package managers' installs,
+    updates and refreshes (`apt`, `dnf`, `yum`, `zypper`, `pacman -S`,
+    `apk`, `snap`, `flatpak`). A package run by its name reaches out too,
+    since it is fetched when it is not there and the line does not say
+    whether it is: `npx`, `npm exec`, `bunx`, `bun x`, `uvx`,
+    `uv tool run`, `go run` of a version (`x.org/tool@latest`) and
+    `deno run` of an address (`https:`, `jsr:`, `npm:`), so `npx tsc`
+    lights Network with `tsc` installed; `npx --no-install` and
+    `go run ./cmd` do not. The command that counts is the one run behind `sudo`,
     `env`, `timeout`, `nice`, `xargs`, `chroot`, `runuser` and the like
     (past their flags, a long one that takes a word as its short one:
     `timeout --signal KILL 5 curl x` is `curl`),
@@ -540,7 +548,9 @@ advertises the matching capability.
     it (`2>/dev/null ls` is `ls`, and the text of `<<<"…"` is never a
     name), inside `$(…)`, backticks (also backticks written inside
     backticks) or a function's body, in the line handed to
-    `bash -c`, `su -c`, `eval` or `watch`, and by `find -exec`. A `;` or
+    `bash -c` (with `c` anywhere among the flags, `bash -ce`,
+    `bash -c -e`, `sh -c --`), `su -c`, `env -S`, `eval` or `watch`, and
+    by `find -exec`. A `;` or
     `|` in quotes splits nothing, a comment is not read, a `case` pattern
     on any branch (`a|b)`, `(a|b)`) runs nothing but the commands after
     its `)` do, the list of an array (`a=(…)`, `a+=(…)`, also after
@@ -566,8 +576,8 @@ advertises the matching capability.
     later (`cmd=(curl …); "${cmd[@]}"`) lands on Shell, where lot-map shows
     Network, a here-document whose bare mark starts with anything but a
     letter or `_` (`<<1`, `<<$X`, `<<!`) is taken for a shift, which it
-    far more often is, so its text is read as commands, the line handed
-    to `env -S` is not read, an array element whose index holds a space (`m[a b]=1`)
+    far more often is, so its text is read as commands, an array element
+    whose index holds a space (`m[a b]=1`)
     is read as a command, and so are the patterns of a `case` whose `in`
     stands on a line of its own, while a `case` inside `$(…)` ends the
     `$(…)` at the `)` of its first pattern unless that opens with `(`. A call
