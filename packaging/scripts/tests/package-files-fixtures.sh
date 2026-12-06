@@ -163,6 +163,10 @@ grep -Fqx 'OOMPolicy=continue' "$JOBS_HOST" || fail "an OOM kill must not stop a
 if grep -Eq '^(TasksMax|MemoryMax)=' "${UNITS}/linuxio-auth@.service"; then
 	fail "the auth worker must not declare a task or memory cap for the login"
 fi
+# A session whose bridge was killed must not leave a failed unit behind: a
+# user without sudo could pile them up.
+grep -Fqx 'CollectMode=inactive-or-failed' "${UNITS}/linuxio-auth@.service" ||
+	fail "a failed sign-in unit must be unloaded"
 # The root host starts at boot to mark, alert and resume what a reboot interrupted.
 grep -Fqx 'WantedBy=multi-user.target' "$JOBS_HOST" || fail "the root job host must be enableable at boot"
 pass "job units stay outside linuxio.target"

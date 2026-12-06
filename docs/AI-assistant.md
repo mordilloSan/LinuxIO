@@ -1177,8 +1177,7 @@ as a report.
 - Terminal panes for commands the agent runs; the agent keeps its own
   terminal tools.
 - Persisted "allow always" permission choices.
-- Chats that survive websocket loss: planned as a per-user agent host in
-  [Assistant agent host](./TODO/assistant-agent-host.md).
+- Chats that survive websocket loss, which would take a per-user agent host.
 - Proactive alerts.
 - Automatic agent updates: a newer agent arrives with a LinuxIO release and
   is installed when the user presses Install.

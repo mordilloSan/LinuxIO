@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/alerts"
+	"github.com/mordilloSan/LinuxIO/backend/common/btrfs"
 	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
 
@@ -96,8 +98,9 @@ const (
 // was asked.
 func useUsage(t *testing.T, table map[string]usage) (asked *[]string) {
 	t.Helper()
-	old := readUsage
-	t.Cleanup(func() { readUsage = old })
+	old, oldPools := readUsage, listPoolMounts
+	t.Cleanup(func() { readUsage, listPoolMounts = old, oldPools })
+	listPoolMounts = func(context.Context) ([]btrfs.Mount, error) { return nil, nil }
 	asked = &[]string{}
 	readUsage = func(m mount) (usage, bool, error) {
 		*asked = append(*asked, m.mountPoint)
@@ -117,6 +120,41 @@ func TestFilesystemReadsBlockDeviceFilesystemsOnly(t *testing.T) {
 	}
 	if fmt.Sprint(*asked) != "[/ /home]" {
 		t.Fatalf("read %v, want / and /home", *asked)
+	}
+}
+
+// A btrfs pool is one alert under its UUID however often it is mounted,
+// named by where it is mounted and linked to its page.
+func TestFilesystemPools(t *testing.T) {
+	advance := useTempStores(t)
+	const tank, backup = "0b7c9a1e-5d2f-4c3b-9a8e-1f2e3d4c5b6a", "11111111-2222-4333-8444-555555555555"
+	asked := useUsage(t, map[string]usage{"/srv/tank": {space: 91}, "/run/linuxio/btrfs/" + backup: {space: 96}, "/": {space: 10}})
+	listPoolMounts = func(context.Context) ([]btrfs.Mount, error) {
+		return []btrfs.Mount{
+			{Mountpoint: btrfs.TopLevelDir + "/" + tank, Device: "/dev/sdb", UUID: tank, Options: []string{"rw"}},
+			{Mountpoint: "/srv/tank", Device: "/dev/sdb", UUID: tank, Options: []string{"rw", "subvol=/@"}},
+			{Mountpoint: "/srv/tank/www", Device: "/dev/sdb", UUID: tank, Options: []string{"rw"}},
+			{Mountpoint: "/mnt/readonly", Device: "/dev/sdd", UUID: "99999999-2222-4333-8444-555555555555", Options: []string{"ro"}},
+			{Mountpoint: "/mnt/unknown", Device: "/dev/sde", Options: []string{"rw"}},
+			{Mountpoint: btrfs.TopLevelDir + "/" + backup, Device: "/dev/sdc", UUID: backup, Options: []string{"rw"}},
+		}, nil
+	}
+	root := fixture(t, map[string]string{"proc/self/mountinfo": mountRoot})
+	got := again(t, advance, root, Filesystem)
+	if want := []string{"/", "/srv/tank", "/run/linuxio/btrfs/" + backup}; !slices.Equal(*asked, want) {
+		t.Fatalf("read %v, want %v", *asked, want)
+	}
+	if a := got["filesystem."+tank]; len(got) != 2 || a.Title != "/srv/tank is 90% full" || a.Severity != alerts.SeverityWarning ||
+		a.Link != "/storage?pool="+tank || a.Message != "The filesystem on /dev/sdb has less than 10% of its space left." {
+		t.Fatalf("raised: %+v", got)
+	}
+	if a := got["filesystem."+backup]; a.Severity != alerts.SeverityError {
+		t.Fatalf("a pool with only LinuxIO's own mount: %+v", got)
+	}
+	listPoolMounts = func(context.Context) ([]btrfs.Mount, error) { return nil, errors.New("no mount table") }
+	advance(Filesystem.Interval)
+	if err := Run(t.Context(), root, []Check{Filesystem}); err == nil || len(raisedAlerts(t)) != 2 {
+		t.Fatalf("pools that could not be listed: err = %v, raised %+v; want a failed check and the alerts kept", err, raisedAlerts(t))
 	}
 }
 
@@ -201,6 +239,10 @@ func TestStatUsage(t *testing.T) {
 	}
 	if _, ok, err := statUsage(mount{device: "8:1", mountPoint: dir + "/gone"}); ok || err != nil {
 		t.Fatalf("a mount point that is gone: ok = %v, err = %v", ok, err)
+	}
+	// A pool is known by its UUID: this folder is on no btrfs, or on another.
+	if _, ok, err := statUsage(mount{mountPoint: dir, key: "00000000-0000-0000-0000-000000000000"}); ok || err != nil {
+		t.Fatalf("a folder that is not on the pool: ok = %v, err = %v", ok, err)
 	}
 }
 

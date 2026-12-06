@@ -8,7 +8,6 @@ were proposed and turned down, each with its reason, are in
 Plans for things that are not built yet each have their own document:
 
 - [Frontend test coverage](./e2e-testing.md)
-- [Assistant agent host: chats that outlive the page](./assistant-agent-host.md)
 
 ## Dependency maintenance
 

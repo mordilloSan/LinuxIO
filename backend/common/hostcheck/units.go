@@ -23,9 +23,9 @@ var listUnits = systemd.ListUnitsWithPrefix
 // name, and those whose failed run LinuxIO already reports: the scheduled
 // scripts and the units of the run-record hook (docs/watched-conditions.md).
 //
-// The failed instances of one template (sshd@, LinuxIO's own sign-in) are one
-// alert: a socket that starts a unit per connection would otherwise let
-// whoever connects, with no sudo, raise an alert and an email each time.
+// The failed instances of one template (sshd@, wg-quick@) are one alert: a
+// socket that starts a unit per connection would otherwise let whoever
+// connects, with no sudo, raise an alert and an email each time.
 var Units = Check{ID: alerts.CheckUnits, Interval: 5 * time.Minute, Run: runUnits}
 
 // templateOf is the template of an instance unit, "sshd@.service" for

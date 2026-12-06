@@ -37,6 +37,19 @@ const (
 	MaxLinkLen       = 200
 	maxOccurrenceLen = 128
 	lockWait         = 10 * time.Second
+
+	// An occurrence is delivered at most deliveriesAnHour times within
+	// redeliverAfter, and the last of them says so (lastDeliveryNote): an
+	// alert that clears and comes back shows in the list and, past that,
+	// sends nothing. A resolve deletes the record, so without this whoever
+	// can bring a condition and take it away has an email sent each time. It
+	// is not once, since what comes back may be a disk that dropped out
+	// again after the message that said the pool was whole.
+	redeliverAfter   = time.Hour
+	deliveriesAnHour = 2
+	lastDeliveryNote = " This is the last time within the hour that this is sent: if it comes back again, it is in the alert list."
+	// maxDelivered bounds the memory of what was delivered.
+	maxDelivered = 500
 )
 
 var (
@@ -79,6 +92,43 @@ type Observation struct {
 type Document struct {
 	Version int     `json:"version"`
 	Alerts  []Alert `json:"alerts"`
+	// Delivered is the occurrences delivered in the last redeliverAfter,
+	// oldest first. It outlives the record of an alert that was resolved.
+	Delivered []delivered `json:"delivered,omitempty"`
+}
+
+// delivered is one occurrence of an alert that was handed to the channels.
+type delivered struct {
+	ID           string    `json:"id"`
+	OccurrenceID string    `json:"occurrence_id"`
+	At           time.Time `json:"at"`
+}
+
+// noteDelivery reports whether the occurrence of id is to be delivered at t,
+// and whether that is its last delivery of the hour, and remembers it. An
+// alert with no occurrence ID is a new occurrence every time, by its
+// source's choice, and is always delivered.
+func (doc *Document) noteDelivery(id, occurrence string, t time.Time) (deliver, last bool) {
+	doc.Delivered = slices.DeleteFunc(doc.Delivered, func(d delivered) bool {
+		return t.Sub(d.At) >= redeliverAfter || d.At.After(t) // also one from before the clock was set back
+	})
+	if occurrence == "" {
+		return true, false
+	}
+	sent := 0
+	for _, d := range doc.Delivered {
+		if d.ID == id && d.OccurrenceID == occurrence {
+			sent++
+		}
+	}
+	if sent >= deliveriesAnHour {
+		return false, false
+	}
+	doc.Delivered = append(doc.Delivered, delivered{ID: id, OccurrenceID: occurrence, At: t})
+	if over := len(doc.Delivered) - maxDelivered; over > 0 {
+		doc.Delivered = slices.Delete(doc.Delivered, 0, over)
+	}
+	return true, sent+1 == deliveriesAnHour
 }
 
 func ID(source, key string) string { return source + "/" + key }
@@ -199,8 +249,9 @@ func write(doc Document) error {
 
 // Raise records an observation. The same occurrence id only refreshes
 // last_observed_at and the link; a new one is a material change, which is also delivered
-// to the configured notification channels after the store is written. The key,
-// title and message are normalised here (see Observation.normalize).
+// to the configured notification channels after the store is written, unless
+// that occurrence was delivered deliveriesAnHour times within redeliverAfter. The key, title and
+// message are normalised here (see Observation.normalize).
 func Raise(ctx context.Context, obs Observation) error {
 	obs = obs.normalize()
 	if err := obs.validate(); err != nil {
@@ -209,46 +260,61 @@ func Raise(ctx context.Context, obs Observation) error {
 	var changed *Alert
 	err := update(ctx, func(doc *Document) error {
 		t := now()
-		id := ID(obs.Source, obs.Key)
-		for i := range doc.Alerts {
-			a := &doc.Alerts[i]
-			if a.ID != id {
-				continue
-			}
-			if obs.OccurrenceID != "" && a.OccurrenceID == obs.OccurrenceID {
-				// The link follows the latest observation of the occurrence;
-				// one without a link keeps the stored link.
-				a.LastObservedAt = t
-				if obs.Link != "" {
-					a.Link = obs.Link
-				}
-				return nil
-			}
-			a.Severity, a.Title, a.Message, a.Link = obs.Severity, obs.Title, obs.Message, obs.Link
-			a.OccurrenceID = obs.OccurrenceID
-			a.OccurrenceCount++
-			a.LastOccurrence, a.LastObservedAt = t, t
-			a.DismissedAt = nil
-			changed = new(*a)
+		changed = doc.record(obs, t)
+		if changed == nil {
 			return nil
 		}
-		if len(doc.Alerts) >= maxAlerts {
-			i := evictIndex(doc.Alerts)
-			doc.Alerts = slices.Delete(doc.Alerts, i, i+1)
+		deliver, last := doc.noteDelivery(changed.ID, changed.OccurrenceID, t)
+		switch {
+		case !deliver:
+			changed = nil
+		case last:
+			changed.Message += lastDeliveryNote // on the copy that is sent, not the record
 		}
-		doc.Alerts = append(doc.Alerts, Alert{
-			ID: id, Source: obs.Source, Key: obs.Key,
-			Severity: obs.Severity, Title: obs.Title, Message: obs.Message, Link: obs.Link,
-			OccurrenceID: obs.OccurrenceID, OccurrenceCount: 1,
-			FirstOccurrence: t, LastOccurrence: t, LastObservedAt: t,
-		})
-		changed = new(doc.Alerts[len(doc.Alerts)-1])
 		return nil
 	})
 	if err == nil && changed != nil {
 		notify(ctx, *changed)
 	}
 	return err
+}
+
+// record stores obs at t and returns the alert when it is new or a new
+// occurrence, nil when the occurrence was only seen again.
+func (doc *Document) record(obs Observation, t time.Time) *Alert {
+	id := ID(obs.Source, obs.Key)
+	for i := range doc.Alerts {
+		a := &doc.Alerts[i]
+		if a.ID != id {
+			continue
+		}
+		if obs.OccurrenceID != "" && a.OccurrenceID == obs.OccurrenceID {
+			// The link follows the latest observation of the occurrence;
+			// one without a link keeps the stored link.
+			a.LastObservedAt = t
+			if obs.Link != "" {
+				a.Link = obs.Link
+			}
+			return nil
+		}
+		a.Severity, a.Title, a.Message, a.Link = obs.Severity, obs.Title, obs.Message, obs.Link
+		a.OccurrenceID = obs.OccurrenceID
+		a.OccurrenceCount++
+		a.LastOccurrence, a.LastObservedAt = t, t
+		a.DismissedAt = nil
+		return new(*a)
+	}
+	if len(doc.Alerts) >= maxAlerts {
+		i := evictIndex(doc.Alerts)
+		doc.Alerts = slices.Delete(doc.Alerts, i, i+1)
+	}
+	doc.Alerts = append(doc.Alerts, Alert{
+		ID: id, Source: obs.Source, Key: obs.Key,
+		Severity: obs.Severity, Title: obs.Title, Message: obs.Message, Link: obs.Link,
+		OccurrenceID: obs.OccurrenceID, OccurrenceCount: 1,
+		FirstOccurrence: t, LastOccurrence: t, LastObservedAt: t,
+	})
+	return new(doc.Alerts[len(doc.Alerts)-1])
 }
 
 // evictIndex picks the oldest dismissed alert, else the oldest alert of the

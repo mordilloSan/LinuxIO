@@ -57,7 +57,8 @@ watches. The runner does the rest, so every check behaves the same:
   `<check>` or `<check>.<thing>` (`host/md.md0`,
   `host/units.nginx.service`), so two full filesystems are two alerts and each
   clears by itself. The thing is a name a reboot keeps: a filesystem's mount
-  point and a disk's serial number, not a device number or a device name. A name the alert store's key alphabet would change
+  point, a pool's UUID and a disk's serial number, not a device number or a
+  device name. A name the alert store's key alphabet would change
   (capitals, other characters, more than 64 characters) gets a hash of the
   whole name appended, so two things never share an alert.
 - **Raised while it holds, resolved when it is gone.** An alert of the check
@@ -67,7 +68,8 @@ watches. The runner does the rest, so every check behaves the same:
   clears only under a lower one; between the two the alert stays as it is.
   The level an alert is at is its occurrence in the alert store, so a change
   of level is a new occurrence and is delivered again, and the same level seen
-  again is not.
+  again is not. A level it comes back to is sent at most twice an hour
+  ([Alerts](./alerts.md#delivery)).
 - **A check that cannot read its data changes nothing.** It neither raises nor
   resolves, as [Alerts](./alerts.md) asks of every source, and it is run again
   at the next run instead of after its interval, as is one whose alert could
@@ -116,7 +118,7 @@ Levels are LinuxIO's three: notice (`info`), warning, alert (`error`).
 | Check (ID) | Raised | Cleared | Level | Reads | Every |
 |---|---|---|---|---|---|
 | Overflow nearly full (`swap`) | All swap together is 80% used or more; or one zram device is, while other swap stands behind it | Below 70% | warning | `/proc/swaps` | 5 min |
-| Filesystem nearly full (`filesystem`) | Space or inodes of a mounted filesystem at 85%, 90% or 95%; space and inodes are two alerts | One point under the level it is at lowers it; under 84% clears it; also when the filesystem is unmounted | notice at 85%, warning at 90%, alert at 95% | `/proc/self/mountinfo`, and `fstatfs` on the mount point | 5 min |
+| Filesystem nearly full (`filesystem`) | Space or inodes of a mounted filesystem, a btrfs pool included, at 85%, 90% or 95%; space and inodes are two alerts | One point under the level it is at lowers it; under 84% clears it; also when the filesystem is unmounted | notice at 85%, warning at 90%, alert at 95% | `/proc/self/mountinfo`, the btrfs mounts with their pool's UUID (`btrfs.ListMounts`), and `fstatfs` on the mount point | 5 min |
 | RAID array degraded (`md`) | An md array runs without one or more of its disks | The array is whole again, or gone | alert; warning while it rebuilds | `/sys/block/md*/md/degraded`, `sync_action` and `array_state` | 5 min |
 | Service failed (`units`) | A system unit is in the `failed` state and not on the ignore list; the instances of one template are one alert | The unit is neither failed nor starting again, or gone | warning; alert for a unit whose name starts with `linuxio` | systemd over D-Bus (`backend/common/systemd`) | 5 min |
 | Disk failing (`smart`) | The drive's overall health is failed, an NVMe critical warning other than temperature is set, the last self-test failed, or a count of bad sectors grew since the last check | Health passed, no warning, the last self-test passed, and no count grew for 24 hours | alert for failed health and the NVMe warning; warning for the rest | The SMART data `linuxio-monitoring` collected, over its `api.sock` | 30 min |
@@ -134,26 +136,38 @@ Notes on single checks:
   that is when "what no longer fits goes to the slower swap" is true. The
   reader of `/proc/swaps` is `backend/common/swapinfo`, shared with the
   [Memory overflow](./memory.md) dialog.
-- **Filesystem.** Only filesystems on a block device, mounted read-write,
-  each once however often it is mounted, under its first mount point. Not btrfs, whose pools have their
-  own alerts, and not tmpfs, overlays or network filesystems. The percentage
-  is `df`'s: used of what an ordinary user can use. The check opens the mount
+- **Filesystem.** Filesystems on a block device and btrfs pools, mounted
+  read-write, each once however often it is mounted, under its first mount
+  point; not tmpfs, overlays or network filesystems. The percentage is
+  `df`'s: used of what an ordinary user can use. The check opens the mount
   point with `O_PATH` and compares the handle's device number with the mount
   table's before it reads, so a path that changed in between is not measured
   as the filesystem. A mount point that is gone resolves the alert; one that
   cannot be opened for another reason leaves it as it is.
+- **Btrfs pools** are one alert a pool, under its UUID, whatever is mounted
+  of it, and the alert links to the pool's page. It names the pool's own
+  mount point, and LinuxIO's mount of the top level only when the pool has no
+  other. The figure is what the pool stores, of that and the room the kernel
+  counts for more data in the pool's profile (`statfs`), which is close to
+  the bar on the pool's page; a subvolume has no device number the mount
+  table knows, so the opened handle is asked which pool it is on instead
+  (`btrfs.UUIDOf`), and a path that leads to another filesystem by now is
+  skipped. A pool counts no
+  inodes. Its metadata running out with nothing left to grow into is the
+  btrfs health check's `btrfs/space` ([Btrfs](./btrfs.md#filesystem-health)).
 - **Service failed.** Units whose failed run LinuxIO already reports are
   left out, so nothing is reported twice: `linuxio-schedule-*` and the units
   of the run-record hook (Docker update, snapshots, replication, recycle
   bins, resync, rebuild, the distribution's automatic update;
   `scheduledrun.KindOf`). The alert links to the unit on the Services page.
-  The failed instances of one template (`sshd@.service`, `wg-quick@.service`,
-  LinuxIO's own `linuxio-auth@.service`) share one alert: it names the
-  instance while it is one, and says *Several `<template>` units failed* when
-  there are more, delivered once however many follow. A socket that starts a
-  unit per connection would otherwise give whoever connects, a session
-  without sudo that kills its own bridge among them, an alert and an email
-  each time. A unit that is starting again after it failed (`activating`)
+  The failed instances of one template (`sshd@.service`, `wg-quick@.service`)
+  share one alert: it names the instance while it is one, and says *Several
+  `<template>` units failed* when there are more, delivered once however many
+  follow. A socket that starts a unit per connection would otherwise give
+  whoever connects an alert and an email each time. LinuxIO's own sign-in
+  units never get there: `linuxio-auth@.service` is unloaded when its session
+  ends, also when its bridge was killed
+  ([Process and systemd architecture](./process-systemd-architecture.md)). A unit that is starting again after it failed (`activating`)
   still counts as failed until that start ends, so a oneshot unit that fails
   at every run of its timer is one alert, not one a run; the check remembers
   which units had failed for that. A user's own session units (`user@`,
@@ -235,7 +249,8 @@ limit and `env.State` for what it must remember. The package imports only
   certificate. `make test-go` covers them.
 - `backend/common/alerts/settings_test.go` and
   `backend/bridge/handlers/alerts/operations_test.go`: storing and validating
-  `checks`.
+  `checks`. `backend/common/alerts/deliver_test.go`: an alert that clears and
+  comes back is sent twice an hour, the second time saying it is the last.
 - `backend/webserver/tlsserver/certificate_test.go`: the certificate the
   check reads is the one the web server manages.
 - `NotificationSettingsSection.test.tsx`: the card, a check switched off and
@@ -244,9 +259,10 @@ limit and `env.State` for what it must remember. The package imports only
   enabled by the packages.
 - `frontend/src/test/vm/watched-conditions.spec.ts`, in the test VM: the
   timer is enabled and active as the package installs it; a run by the unit
-  raises an alert for a filesystem filled past 95% and for a failed unit,
+  raises an alert for a filesystem and a btrfs pool filled past 95% and for a failed unit,
   drops the filesystem's when its check is switched off on the settings page,
-  and resolves both when their cause is gone. Run it with
+  and resolves both when their cause is gone; and a session whose bridge is
+  killed leaves no `linuxio-auth@` unit behind, failed or not, and no alert. Run it with
   `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=watched-conditions.spec.ts`.
 
 ## Known limits
@@ -270,13 +286,20 @@ limit and `env.State` for what it must remember. The package imports only
   *Several … units failed* stays until then.
 - A service that is not a oneshot and fails at every run of its timer is
   `active` while it runs, so its alert clears then and each failure is
-  delivered.
-- An alert that clears and comes back is delivered each time. Someone who can
-  bring a condition and take it away without sudo, as by plugging in a full
-  disk the desktop mounts, gets a delivery each time
-  ([backlog](./TODO/backlog.md)).
-- Data space of a btrfs pool is not watched: `btrfs/space` warns about
-  metadata only ([backlog](./TODO/backlog.md)).
+  delivered, at most twice an hour.
+- An alert that clears and comes back is in the bell each time, and is sent
+  by email or webhook at most twice an hour for one occurrence
+  ([Alerts](./alerts.md#delivery)); a third within the hour, also a real
+  one, is only in the bell. The limit is per alert and level: someone who
+  can bring a condition and take it away without sudo, as by plugging in a
+  full disk the desktop mounts, has two sent an hour for each level, and as
+  many again for each new name: a filesystem's alert is named by its mount
+  point or its pool's UUID, which whoever made the filesystem chose.
+- A pool whose first writable mount has another filesystem mounted over it
+  is not read through its other mounts, and is not watched until that one is
+  gone.
+- A crashed bridge raises no alert: its sign-in unit is unloaded with the
+  session, and its end is in the journal.
 - *Disk failing* and *Too hot* read nothing while `linuxio-monitoring` is not
   running, and a disk's SMART data is as old as the daemon's last poll.
 - A sensor with no critical limit and a disk that reports no temperature

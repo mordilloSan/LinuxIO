@@ -12,10 +12,15 @@ const MOUNT = "/mnt/e2e-check";
 const UNIT = "e2e-check-fail.service";
 const STATE = "/var/lib/linuxio/checks.json";
 const FULL = `${MOUNT} is 95% full`;
+// A btrfs pool is watched as one filesystem under its UUID.
+const POOL_IMAGE = "/var/tmp/e2e-check-pool.img";
+const POOL_MOUNT = "/mnt/e2e-check-pool";
+const POOL_FULL = `${POOL_MOUNT} is 95% full`;
 const FAILED = `${UNIT} failed`;
 
 interface Alert {
   id: string;
+  link?: string;
   severity: string;
   title: string;
 }
@@ -44,7 +49,7 @@ async function hostAlerts(page: Page): Promise<Map<string, Alert>> {
 
 const cleanUp = () =>
   vmSsh(
-    `sudo umount ${MOUNT} 2>/dev/null; sudo rm -rf ${IMAGE} ${MOUNT}; sudo systemctl reset-failed ${UNIT} 2>/dev/null; true`,
+    `sudo umount ${MOUNT} ${POOL_MOUNT} 2>/dev/null; sudo rm -rf ${IMAGE} ${MOUNT} ${POOL_IMAGE} ${POOL_MOUNT}; sudo systemctl reset-failed ${UNIT} 2>/dev/null; true`,
   );
 
 /**
@@ -88,9 +93,12 @@ test("a full filesystem and a failed unit are raised, switched off and cleared",
   await vmSsh(
     `sudo truncate -s 64M ${IMAGE} && sudo mkfs.ext4 -q -F ${IMAGE} && sudo mkdir -p ${MOUNT} && sudo mount -o loop ${IMAGE} ${MOUNT}`,
   );
+  await vmSsh(
+    `sudo truncate -s 300M ${POOL_IMAGE} && sudo mkfs.btrfs -q -f ${POOL_IMAGE} && sudo mkdir -p ${POOL_MOUNT} && sudo mount -o loop ${POOL_IMAGE} ${POOL_MOUNT}`,
+  );
   // dd ends with "No space left on device", which is the point.
   await vmSsh(
-    `sudo dd if=/dev/zero of=${MOUNT}/fill bs=1M status=none 2>/dev/null; sudo systemd-run --quiet --unit=${UNIT} /bin/false; true`,
+    `sudo dd if=/dev/zero of=${MOUNT}/fill bs=1M status=none 2>/dev/null; sudo dd if=/dev/zero of=${POOL_MOUNT}/fill bs=1M status=none 2>/dev/null; sync; sudo systemd-run --quiet --unit=${UNIT} /bin/false; true`,
   );
   await signIn(page);
 
@@ -102,6 +110,11 @@ test("a full filesystem and a failed unit are raised, switched off and cleared",
     });
     expect(alerts.get(FAILED), [...alerts.keys()].join(", ")).toMatchObject({
       severity: "warning",
+    });
+    expect(alerts.get(POOL_FULL), [...alerts.keys()].join(", ")).toMatchObject({
+      severity: "error",
+      id: expect.stringMatching(/^host\/filesystem\.[0-9a-f-]{36}$/),
+      link: expect.stringMatching(/^\/storage\?pool=[0-9a-f-]{36}$/),
     });
 
     // Switched off, the check is not run and its alert goes; the other stays.
@@ -119,8 +132,41 @@ test("a full filesystem and a failed unit are raised, switched off and cleared",
     await runChecks();
     alerts = await hostAlerts(page);
     expect(alerts.has(FULL), "after the filesystem was unmounted").toBe(false);
+    expect(alerts.has(POOL_FULL), "after the pool was unmounted").toBe(false);
     expect(alerts.has(FAILED), "after the unit was reset").toBe(false);
   } finally {
     await setWatched(page, "Filesystem nearly full", true);
   }
+});
+
+test("a session whose bridge was killed leaves no failed unit and no alert", async ({
+  page,
+}) => {
+  await signIn(page);
+  const sessions = () =>
+    vmSsh(
+      "systemctl list-units --all --plain --no-legend 'linuxio-auth@*' | wc -l",
+    );
+  expect(Number(await sessions())).toBeGreaterThan(0);
+  const since = (await vmSsh("date +%s")).trim();
+  // The bridge is the child of its sign-in unit's main process; killed, the
+  // unit ends with its status, which systemd counts as a failure. A unit
+  // with no main process answers 0.
+  await vmSsh(
+    "for pid in $(systemctl show -p MainPID --value 'linuxio-auth@*'); do [ $pid -gt 0 ] && sudo pkill -KILL -P $pid; done; true",
+  );
+  await expect.poll(sessions).toBe("0\n");
+  expect(
+    Number(
+      await vmSsh(
+        `sudo journalctl --since @${since} --no-pager -u 'linuxio-auth@*' | grep -c 'Failed with result' || true`,
+      ),
+    ),
+    "the unit of the killed bridge failed",
+  ).toBeGreaterThan(0);
+
+  await runChecks();
+  await signIn(page);
+  const titles = [...(await hostAlerts(page)).keys()];
+  expect(titles.filter((title) => title.includes("linuxio-auth@"))).toEqual([]);
 });

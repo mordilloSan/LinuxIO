@@ -95,7 +95,7 @@ filesystems, covering pools created after install.
 |---|---|---|---|
 | `btrfs/health-<uuid>` | error | a device reports errors or is missing; "running without n of m disks" when degraded, naming a disk that dropped out of the mounted pool and saying the pool takes it back only when mounted again; once the [automatic rebuild](#missing-disks) of a member failed, a new occurrence that says LinuxIO does not rebuild onto that disk again by itself and to follow the rebuild's alert, never that reconnecting the disk rebuilds the pool | the counters are zero and no device is missing |
 | `btrfs/scrub-<uuid>` | error | the last scrub found uncorrectable errors | a later scrub finishes clean |
-| `btrfs/space-<uuid>` | warning | metadata is over 90% full with less than 1 GiB unallocated | space is reclaimed |
+| `btrfs/space-<uuid>` | warning | metadata is over 90% full with less than 1 GiB unallocated. A pool filling with data is the *Filesystem nearly full* [watched condition](./watched-conditions.md#the-checks), `host/filesystem.<uuid>`, at 85%, 90% and 95% | space is reclaimed |
 | `btrfs/offline-<uuid>` | error or warning | a pool is found on disk but not mounted (error when disks are missing or the boot check refused to mount it, and then says why) | the pool is mounted |
 | `btrfs/bound-<uuid>` | warning | by the health run only: systemd still stops a mount of the pool with the disk it names, though its `/etc/fstab` line says `x-systemd.device-bound=false`: LinuxIO recorded the mount under its source and systemd keeps the dependency, or the record could not be written (see [Pools](#pools)) | no mount of the pool stops with a device, or the pool is no longer mounted; left as it was when systemd could not be asked |
 | `btrfs/resync-<uuid>` | warning, error after three failed resyncs | a pool that ran with a disk missing has all its disks again and is being resynced | the resync finished |
@@ -109,7 +109,8 @@ longer exist are dropped by the timer, the run alerts of the resync and
 rebuild units (`jobs/run-btrfs-resync-<uuid>`, `jobs/run-btrfs-rebuild-<uuid>`)
 among them. A condition that lasts is one
 occurrence however many health checks see it, so it is delivered once, and
-again only after it cleared and came back. Scrub start/cancel is on the banner;
+again only after it cleared and came back, at most twice an hour
+([Alerts](./alerts.md#delivery)). Scrub start/cancel is on the banner;
 see [Devices](#devices-and-profiles).
 
 ## Missing disks

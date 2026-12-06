@@ -4,6 +4,11 @@ Documentation=https://github.com/mordilloSan/LinuxIO
 PartOf=linuxio.target
 Requires=linuxio-auth.socket
 After=linuxio-auth.socket
+# A session's unit is unloaded when it ends, also when it failed. A bridge
+# that is killed, by its own user or for memory, fails its unit, and each one
+# would stay loaded until systemctl reset-failed: as many as a user without
+# sudo cares to make. How a session ended is in the journal.
+CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=/usr/libexec/linuxio/linuxio-auth
