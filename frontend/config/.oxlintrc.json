@@ -49,7 +49,9 @@
     "typescript/no-unnecessary-template-expression": "warn",
     "typescript/no-redundant-type-constituents": "warn",
     "typescript/no-base-to-string": "warn",
-    "typescript/no-meaningless-void-operator": "warn",
+    // oxlint-tsgolint 7.0.2009 flags `void` on non-void values and --fix strips
+    // it, leaving bare expressions that eslint/no-unused-expressions rejects.
+    "typescript/no-meaningless-void-operator": "off",
 
     // --- react ---
     "react/rules-of-hooks": "error",
