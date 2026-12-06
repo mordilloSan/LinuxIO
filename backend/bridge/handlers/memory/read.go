@@ -15,77 +15,22 @@ import (
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
 	"github.com/mordilloSan/LinuxIO/backend/common/octalescape"
+	"github.com/mordilloSan/LinuxIO/backend/common/swapinfo"
 )
 
-// readSwaps parses /proc/swaps: a header line, then one line per active
-// device with its path, type, size and used in KiB, and priority.
+// readSwaps reads the active swap devices from /proc/swaps.
 func (h hostRoot) readSwaps() ([]apischema.SwapDevice, error) {
-	data, err := os.ReadFile(h.path(procSwaps))
+	read, err := swapinfo.Read(h.root)
 	if err != nil {
-		return nil, fmt.Errorf("read swap devices: %w", err)
+		return nil, err
 	}
 	var devices []apischema.SwapDevice
-	lines := strings.Split(string(data), "\n")
-	for i, line := range lines[1:] {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		device, err := parseSwapLine(line)
-		if err != nil {
-			return nil, fmt.Errorf("parse %s line %d: %w", procSwaps, i+2, err)
-		}
-		devices = append(devices, device)
+	for _, d := range read {
+		devices = append(devices, apischema.SwapDevice{
+			Path: d.Path, Kind: apischema.SwapDeviceKind(d.Kind), Priority: d.Priority, Size: d.Size, Used: d.Used,
+		})
 	}
 	return devices, nil
-}
-
-func parseSwapLine(line string) (apischema.SwapDevice, error) {
-	fields := strings.Fields(line)
-	if len(fields) != 5 {
-		return apischema.SwapDevice{}, fmt.Errorf("want 5 fields, got %d", len(fields))
-	}
-	device := apischema.SwapDevice{Path: octalescape.Unescape(fields[0])}
-	switch fields[1] {
-	case "file":
-		device.Kind = apischema.SwapDeviceFile
-	case "partition":
-		device.Kind = apischema.SwapDevicePartition
-		if isZramDevice(device.Path) {
-			device.Kind = apischema.SwapDeviceZram
-		}
-	default:
-		return apischema.SwapDevice{}, fmt.Errorf("unknown swap type %q", fields[1])
-	}
-	size, err := strconv.ParseUint(fields[2], 10, 64)
-	if err != nil {
-		return apischema.SwapDevice{}, fmt.Errorf("size: %w", err)
-	}
-	used, err := strconv.ParseUint(fields[3], 10, 64)
-	if err != nil {
-		return apischema.SwapDevice{}, fmt.Errorf("used: %w", err)
-	}
-	device.Priority, err = strconv.Atoi(fields[4])
-	if err != nil {
-		return apischema.SwapDevice{}, fmt.Errorf("priority: %w", err)
-	}
-	device.Size, device.Used = size*1024, used*1024
-	return device, nil
-}
-
-// isZramDevice reports whether path names a zram block device, /dev/zram<N>.
-func isZramDevice(path string) bool {
-	name, ok := strings.CutPrefix(path, "/dev/")
-	return ok && isZramName(name)
-}
-
-// isZramName reports whether name is a zram block device name, zram<N>.
-func isZramName(name string) bool {
-	n, ok := strings.CutPrefix(name, "zram")
-	if !ok || n == "" {
-		return false
-	}
-	_, err := strconv.ParseUint(n, 10, 32)
-	return err == nil
 }
 
 // memInfo is what the status takes from /proc/meminfo, in bytes.
@@ -187,7 +132,7 @@ func (h hostRoot) readZramDevices() ([]apischema.ZramDevice, error) {
 	}
 	var devices []apischema.ZramDevice
 	for _, entry := range entries {
-		if !isZramName(entry.Name()) {
+		if !swapinfo.IsZramName(entry.Name()) {
 			continue
 		}
 		device, err := h.readZramDevice(entry.Name())

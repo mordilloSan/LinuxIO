@@ -2576,7 +2576,13 @@ export interface NotificationChannels {
   webhook: boolean;
 }
 
+export interface NotificationCheck {
+  ignore?: string[];
+  off: boolean;
+}
+
 export interface NotificationSettings {
+  checks?: Record<string, NotificationCheck>;
   dockerUpdates: DockerUpdateNotify;
   dockerUpdatesAvailable: boolean;
   emailFrom: string;
@@ -2592,6 +2598,7 @@ export interface NotificationSettings {
 }
 
 export interface NotificationSettingsView {
+  checks: Record<string, NotificationCheck>;
   dockerUpdates: DockerUpdateNotify;
   dockerUpdatesAvailable: boolean;
   emailFrom: string;

@@ -19,7 +19,7 @@
 %global selinuxtype targeted
 %global selinux_module %{_datadir}/selinux/packages/%{selinuxtype}/linuxio.cil
 # The units enabled on a first install, and started.
-%global enabled_units linuxio.target linuxio-indexer-index.timer linuxio-monitoring.service linuxio-jobs@0.service
+%global enabled_units linuxio.target linuxio-indexer-index.timer linuxio-check.timer linuxio-monitoring.service linuxio-jobs@0.service
 %global btrfs_units linuxio-btrfs-health.timer linuxio-btrfs-degraded.service
 %global started_units linuxio.target linuxio-monitoring.service linuxio-issue.service
 # The units LinuxIO writes to /etc/systemd/system when a setting is saved.
@@ -161,7 +161,7 @@ fi
 if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
 	hosts=$(systemctl list-units --all --plain --no-legend --full 'linuxio-jobs@*' 2>/dev/null | grep -o 'linuxio-jobs@[^ ]*' || :)
 	systemctl stop linuxio.target linuxio-webserver.socket linuxio-auth.socket linuxio-indexer.socket \
-		linuxio-indexer-index.timer linuxio-btrfs-health.timer linuxio-issue.service $hosts || :
+		linuxio-indexer-index.timer linuxio-check.timer linuxio-btrfs-health.timer linuxio-issue.service $hosts || :
 fi
 # The units LinuxIO wrote: left running, a timer would start a service this
 # removal takes away, and an enabled unit would leave its link behind (the
@@ -178,6 +178,16 @@ if [ "$1" -eq 0 ]; then
 	done
 fi
 %systemd_preun %{enabled_units} %{btrfs_units}
+
+# An upgrade from a release that had no watched conditions enables their
+# timer, once: %%post enables units on a first install only, and a later
+# upgrade leaves the timer as the administrator has it. The old package's
+# %%postun, which runs after this, restarts linuxio.target, which starts it.
+# The DEB needs nothing: deb-systemd-helper enables a unit it has not seen.
+%triggerun -- linuxio < 0.61.0
+if [ "$1" -gt 0 ] && [ "$2" -gt 0 ]; then
+	systemctl --no-reload enable linuxio-check.timer >/dev/null 2>&1 || :
+fi
 
 %postun
 # An upgrade restarts LinuxIO only if it runs, once the transaction is done;

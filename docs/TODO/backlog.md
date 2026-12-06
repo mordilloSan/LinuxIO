@@ -48,6 +48,27 @@ after a change that issues ioctls).
 
 ## Needs the owner
 
+- Data space of a btrfs pool raises no alert: `btrfs/space` warns about
+  metadata with nothing left to grow into, and the `filesystem` watched
+  condition leaves btrfs out ([Watched conditions](../watched-conditions.md)).
+  A pool that fills with files says nothing until writes fail. To decide: at
+  which figure (`statfs` on btrfs is an estimate that moves with the
+  profile), and under which key, since a subvolume mount has no device number
+  that survives a reboot (the pool's UUID would).
+- An alert that is resolved and raised again is delivered again, at once and
+  without limit, since a resolve deletes the record. A user without sudo who
+  can bring a watched condition and take it away (a full disk mounted and
+  unmounted through udisks) can have an email sent every few minutes. To
+  decide: a limit in the alert store on how often one key is delivered, which
+  would hold for every source.
+- A session whose bridge is killed (`kill -9` by its own user, the OOM
+  killer) leaves `linuxio-auth@<n>.service` failed until `systemctl
+  reset-failed`, one unit per time. The *Service failed* watched condition
+  reports them as one alert, which then stays. `CollectMode=inactive-or-failed`
+  on `linuxio-auth@.service` would drop them and with them the trace of a
+  bridge that crashed; it is a change to the sign-in unit, to verify in the VM
+  as installed and after a reboot.
+
 ## Needs a real machine or a measurement
 
 - The Gemini CLI and Codex profiles (`GEMINI_CLI_HOME`, `CODEX_HOME`,

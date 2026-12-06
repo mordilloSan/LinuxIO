@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
-	pkgkit "github.com/mordilloSan/LinuxIO/backend/bridge/handlers/packages/internal/packagekit"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/bridgeipc"
 	"github.com/mordilloSan/LinuxIO/backend/common/dbusclient"
+	pkgkit "github.com/mordilloSan/LinuxIO/backend/common/packagekit"
 )
 
 func packageUpdateBindings() apischema.BindingSet {

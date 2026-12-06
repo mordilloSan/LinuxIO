@@ -119,6 +119,7 @@ The DEB's `postinst` and the RPM's `%post`, on a first install:
    `dh_installtmpfiles` part of the DEB's script, `%tmpfiles_create` in the
    RPM).
 3. Enable `linuxio.target`, `linuxio-indexer-index.timer`,
+   `linuxio-check.timer` ([Watched conditions](./watched-conditions.md)),
    `linuxio-monitoring.service` and `linuxio-jobs@0.service`, the root job
    host, which starts at boot to mark, alert and resume what a reboot
    interrupted. Where a btrfs filesystem exists (`lsblk` lists one), also
@@ -170,6 +171,13 @@ unattended upgrade and the Updates page end the same way, and no
 
 An upgrade does not restart libvirt's daemon
 ([The libvirt hook](#the-libvirt-hook)).
+
+A unit a release adds to the enabled ones is enabled at the upgrade that
+brings it, once. The DEB's `deb-systemd-helper enable` does that by itself
+for a unit it has no record of. The RPM enables units only at a first
+install, so the release has a trigger for it: `%triggerun -- linuxio <
+0.61.0` enables `linuxio-check.timer` when an older LinuxIO is replaced, and
+the restart of `linuxio.target` that ends the upgrade starts it.
 
 A command line a unit runs is in a package unit, so it moves with the
 package. Two kinds of file LinuxIO writes on save still name a LinuxIO

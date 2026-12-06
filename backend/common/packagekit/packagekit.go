@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	godbus "github.com/godbus/dbus/v5"
@@ -370,4 +371,87 @@ func LogClose(ctx context.Context, trans *Transaction) {
 	if err := trans.Close(ctx); err != nil {
 		slog.Debug("failed to close PackageKit transaction subscription", "component", "dbus", "subsystem", "packagekit", "error", err)
 	}
+}
+
+// UnsuccessfulExit reads the exit of a Finished signal and whether it is a
+// failure. PackageKit ends some transactions with no ErrorCode: one cancelled
+// for a higher-priority transaction (a refresh), one skipped. Exit 0,
+// unknown, counts as success, as an update's does.
+func UnsuccessfulExit(sig *dbusclient.Signal) (uint32, bool) {
+	if len(sig.Body) == 0 {
+		return 0, false
+	}
+	exit, _ := sig.Body[0].(uint32)
+	return exit, exit > ExitSuccess
+}
+
+// FindUpdateByName returns the version of the update PackageKit lists for the
+// package called name, as PackageKit gives it, or "" when it lists none. It
+// reads PackageKit's cache (GetUpdates) and refreshes nothing. A listing that
+// PackageKit ends with an error, or with any exit but success, is an error,
+// so that "" always means a list that was read; an error wrapping
+// dbusclient.ErrPackageKitUnavailable means the host has no PackageKit.
+func FindUpdateByName(ctx context.Context, name string) (string, error) {
+	var version string
+	err := Run(ctx, OperationOptions{}, func(session ClientSession) error {
+		trans, err := session.CreateTransaction(20)
+		if err != nil {
+			return err
+		}
+		defer LogClose(session.Context(), trans)
+		if err = trans.Call("GetUpdates", uint64(0)); err != nil {
+			return err
+		}
+		waitCtx, cancel := context.WithTimeout(session.Context(), 15*time.Second)
+		defer cancel()
+		version, err = listedVersion(waitCtx, trans.Signals(), name)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return version, nil
+}
+
+// listedVersion reads a GetUpdates transaction to its end and returns the
+// version it listed for the package called name, or "".
+func listedVersion(ctx context.Context, signals <-chan *dbusclient.Signal, name string) (string, error) {
+	var version string
+	for {
+		select {
+		case sig, ok := <-signals:
+			if !ok {
+				return "", ErrSignalsClosed
+			}
+			switch sig.Name {
+			case TransactionIface + ".ErrorCode":
+				return "", ErrorFromSignal(sig, "GetUpdates")
+			case TransactionIface + ".Finished":
+				if exit, failed := UnsuccessfulExit(sig); failed {
+					return "", fmt.Errorf("GetUpdates ended with PackageKit exit %d", exit)
+				}
+				return version, nil
+			case TransactionIface + ".Package":
+				if v, listed := packageVersion(sig, name); listed {
+					version = v
+				}
+			}
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+}
+
+// packageVersion is the version in a Package signal's ID
+// ("name;version;arch;data") when the package is the one called name.
+func packageVersion(sig *dbusclient.Signal, name string) (string, bool) {
+	if len(sig.Body) < 2 {
+		return "", false
+	}
+	id, _ := sig.Body[1].(string)
+	fields := strings.Split(id, ";")
+	if len(fields) < 2 || fields[0] != name {
+		return "", false
+	}
+	return fields[1], true
 }

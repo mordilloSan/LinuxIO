@@ -50,7 +50,21 @@ vi.mock("@/api", async (importOriginal) => {
   };
 });
 
+const watching = {
+  swap: { off: false },
+  filesystem: { off: false },
+  md: { off: false },
+  units: { off: false },
+  smart: { off: false },
+  temperature: { off: false },
+  ntp: { off: false },
+  certificate: { off: false },
+  "ssh-logins": { off: false },
+  release: { off: false },
+};
+
 const saved: NotificationSettingsView = {
+  checks: watching,
   dockerUpdates: "on_failure",
   dockerUpdatesAvailable: false,
   minSeverity: "error",
@@ -199,6 +213,64 @@ describe("NotificationSettingsSection", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("lists the watched conditions and saves one switched off and the ignored units", async () => {
+    const user = userEvent.setup();
+    mocks.get.mockResolvedValue({
+      ...saved,
+      checks: { ...watching, md: { off: true } },
+    });
+    render(<NotificationSettingsSection />);
+
+    const card = await screen.findByRole("region", {
+      name: "Watched conditions",
+    });
+    const switches = within(card).getAllByRole("checkbox");
+    expect(switches).toHaveLength(10);
+    expect(
+      within(card).getByRole("checkbox", { name: "RAID array degraded" }),
+    ).not.toBeChecked();
+    const swap = within(card).getByRole("checkbox", {
+      name: "Overflow nearly full",
+    });
+    expect(swap).toBeChecked();
+    expect(swap).toHaveAccessibleDescription(
+      "Swap is 80% used, or a compressed memory device is with other swap behind it.",
+    );
+
+    await user.click(swap);
+    await user.type(
+      within(card).getByLabelText("Ignored units"),
+      "foo.service, srv-data.mount",
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(mocks.mutations["alerts.set_notifications"]).toHaveBeenCalledWith(
+      request({
+        checks: {
+          ...watching,
+          md: { off: true },
+          swap: { off: true },
+          units: { ignore: ["foo.service", "srv-data.mount"], off: false },
+        },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("holds the ignored units while Service failed is switched off", async () => {
+    const user = userEvent.setup();
+    mocks.get.mockResolvedValue({
+      ...saved,
+      checks: { ...watching, units: { ignore: ["foo.service"], off: false } },
+    });
+    render(<NotificationSettingsSection />);
+
+    const ignored = await screen.findByLabelText("Ignored units");
+    expect(ignored).toHaveValue("foo.service");
+    await user.click(screen.getByRole("checkbox", { name: "Service failed" }));
+    expect(ignored).toBeDisabled();
   });
 
   it("has no Send alerts select any more", async () => {

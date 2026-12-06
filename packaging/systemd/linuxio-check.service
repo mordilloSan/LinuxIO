@@ -1,0 +1,11 @@
+[Unit]
+Description=LinuxIO watched conditions check
+Documentation=https://github.com/mordilloSan/LinuxIO
+PartOf=linuxio.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/linuxio/linuxio-worker check
+# A check that hangs, as on a filesystem that stopped answering, ends here
+# and the next run starts anew.
+TimeoutStartSec=3min

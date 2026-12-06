@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mordilloSan/LinuxIO/backend/common/hostcheck"
 )
 
 func TestGenerateSelfSignedCertUsesECDSAP256(t *testing.T) {
@@ -190,5 +192,12 @@ func assertFileMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := info.Mode().Perm(); got != want {
 		t.Fatalf("mode %q = %04o, want %04o", path, got, want)
+	}
+}
+
+// The certificate check of the worker reads the file this package writes.
+func TestWatchedCertificateIsTheManagedOne(t *testing.T) {
+	if got := filepath.Base(hostcheck.CertificatePath); got != managedCertificateFilename {
+		t.Fatalf("hostcheck watches %s, the web server writes %s", got, managedCertificateFilename)
 	}
 }

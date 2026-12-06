@@ -18,9 +18,9 @@ import (
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/handlers/packages/internal/autoupdate"
-	pkgkit "github.com/mordilloSan/LinuxIO/backend/bridge/handlers/packages/internal/packagekit"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/bridgeipc"
 	"github.com/mordilloSan/LinuxIO/backend/common/dbusclient"
+	pkgkit "github.com/mordilloSan/LinuxIO/backend/common/packagekit"
 )
 
 type UpdateDetail struct {
@@ -205,7 +205,7 @@ func collectUpdatePackages(ctx context.Context, sigCh <-chan *dbusclient.Signal)
 			case pkgkit.TransactionIface + ".ErrorCode":
 				return nil, nil, pkgkit.ErrorFromSignal(sig, "GetUpdates")
 			case pkgkit.TransactionIface + ".Finished":
-				if exit, failed := unsuccessfulExit(sig); failed {
+				if exit, failed := pkgkit.UnsuccessfulExit(sig); failed {
 					return nil, nil, fmt.Errorf("GetUpdates ended with PackageKit exit %d", exit)
 				}
 				return pkgIDs, metaByPkg, nil
@@ -222,18 +222,6 @@ func collectUpdatePackages(ctx context.Context, sigCh <-chan *dbusclient.Signal)
 			return nil, nil, ctx.Err()
 		}
 	}
-}
-
-// unsuccessfulExit reads the exit of a Finished signal and whether it is a
-// failure. PackageKit ends some transactions with no ErrorCode: one cancelled
-// for a higher-priority transaction (a refresh), one skipped. Exit 0,
-// unknown, counts as success, as an update's does.
-func unsuccessfulExit(sig *dbusclient.Signal) (uint32, bool) {
-	if len(sig.Body) == 0 {
-		return 0, false
-	}
-	exit, _ := sig.Body[0].(uint32)
-	return exit, exit > pkgkit.ExitSuccess
 }
 
 func buildBasicUpdates(pkgIDs []string, metaByPkg map[string]packageUpdateMeta) []UpdateDetail {
@@ -369,16 +357,7 @@ func GetUpdatesBasic(ctx context.Context) ([]UpdateDetail, error) {
 // and refreshes nothing; an error wrapping dbusclient.ErrPackageKitUnavailable
 // means the host has no PackageKit.
 func FindUpdateByName(ctx context.Context, name string) (string, error) {
-	updates, err := getUpdatesBasic(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, update := range updates {
-		if pkgName, _, _ := strings.Cut(update.PackageID, ";"); pkgName == name {
-			return update.Version, nil
-		}
-	}
-	return "", nil
+	return pkgkit.FindUpdateByName(ctx, name)
 }
 
 // RefreshUpdateCache refreshes configured package repositories, matching the

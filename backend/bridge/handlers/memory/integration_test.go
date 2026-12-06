@@ -17,6 +17,7 @@ import (
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/bridgeipc"
 	"github.com/mordilloSan/LinuxIO/backend/common/hostcmd"
+	"github.com/mordilloSan/LinuxIO/backend/common/swapinfo"
 	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
 
@@ -901,7 +902,7 @@ func zramDeviceNames(t *testing.T) []string {
 	}
 	var names []string
 	for _, entry := range entries {
-		if isZramName(entry.Name()) {
+		if swapinfo.IsZramName(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}
@@ -961,7 +962,7 @@ func loadedZramUnits(t *testing.T, prefix, suffix string) []string {
 		device, ok := strings.CutSuffix(strings.TrimPrefix(u.Name, prefix), suffix)
 		// systemd keeps listing a unit that failed, as zram0's setup service
 		// after a stop whose reset failed, though no file defines it now.
-		if ok && isZramName(device) && u.LoadState == "loaded" && u.ActiveState != "failed" {
+		if ok && swapinfo.IsZramName(device) && u.LoadState == "loaded" && u.ActiveState != "failed" {
 			devices = append(devices, device)
 		}
 	}

@@ -34,7 +34,7 @@ const (
 	maxAlerts        = 200
 	maxTitleLen      = 200
 	maxKeyLen        = 64
-	maxLinkLen       = 200
+	MaxLinkLen       = 200
 	maxOccurrenceLen = 128
 	lockWait         = 10 * time.Second
 )
@@ -142,7 +142,7 @@ func (o Observation) validate() error {
 		return fmt.Errorf("alert message exceeds %d characters", MaxMessageLen)
 	case len(o.OccurrenceID) > maxOccurrenceLen:
 		return fmt.Errorf("alert occurrence id exceeds %d characters", maxOccurrenceLen)
-	case o.Link != "" && (!strings.HasPrefix(o.Link, "/") || strings.HasPrefix(o.Link, "//") || len(o.Link) > maxLinkLen):
+	case o.Link != "" && (!strings.HasPrefix(o.Link, "/") || strings.HasPrefix(o.Link, "//") || len(o.Link) > MaxLinkLen):
 		return fmt.Errorf("alert link must be an in-app path: %q", o.Link)
 	}
 	return nil

@@ -1,0 +1,12 @@
+[Unit]
+Description=Schedule LinuxIO watched conditions checks
+Documentation=https://github.com/mordilloSan/LinuxIO
+PartOf=linuxio.target
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Unit=linuxio-check.service
+
+[Install]
+WantedBy=linuxio.target

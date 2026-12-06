@@ -502,3 +502,46 @@ func TestNotificationsMayName(t *testing.T) {
 		t.Error("an unparsable file may name only what it contains")
 	}
 }
+
+// A check is saved off, or with the units its failed-service check skips; one
+// with nothing set is not stored, and neither is an unknown one in the file.
+func TestChecksAreStoredOnlyWhenSet(t *testing.T) {
+	useTempStore(t)
+	saved, err := saveNotifications(t.Context(), NotificationSettings{Checks: map[string]CheckSetting{
+		CheckSwap:  {Off: true},
+		CheckMD:    {},
+		CheckUnits: {Ignore: []string{"foo.service", "srv-data.mount"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]CheckSetting{CheckSwap: {Off: true}, CheckUnits: {Ignore: []string{"foo.service", "srv-data.mount"}}}
+	if !reflect.DeepEqual(saved.Checks, want) {
+		t.Errorf("saved checks = %+v, want %+v", saved.Checks, want)
+	}
+	if got := loadNotifications(t).Checks; !reflect.DeepEqual(got, want) {
+		t.Errorf("loaded checks = %+v, want %+v", got, want)
+	}
+
+	writeNotificationsFile(t, `{"checks": {"swap": {"off": true}, "weather": {"off": true}}}`)
+	if got := loadNotifications(t).Checks; !reflect.DeepEqual(got, map[string]CheckSetting{CheckSwap: {Off: true}}) {
+		t.Errorf("checks from a file naming an unknown one = %+v", got)
+	}
+}
+
+func TestValidateRejectsBadChecks(t *testing.T) {
+	useTempStore(t)
+	for name, checks := range map[string]map[string]CheckSetting{
+		"unknown check":            {"weather": {Off: true}},
+		"ignore on another check":  {CheckSwap: {Ignore: []string{"foo.service"}}},
+		"empty unit name":          {CheckUnits: {Ignore: []string{""}}},
+		"unit name with a space":   {CheckUnits: {Ignore: []string{"foo bar.service"}}},
+		"unit name with a newline": {CheckUnits: {Ignore: []string{"foo\n.service"}}},
+		"unit name too long":       {CheckUnits: {Ignore: []string{strings.Repeat("a", 256)}}},
+		"too many units":           {CheckUnits: {Ignore: make([]string, maxIgnoredUnits+1)}},
+	} {
+		if _, err := saveNotifications(t.Context(), NotificationSettings{Checks: checks}); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("%s: err = %v, want ErrInvalidSettings", name, err)
+		}
+	}
+}

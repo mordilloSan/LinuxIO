@@ -18,6 +18,7 @@ import AppButton from "@/components/ui/AppButton";
 import AppCheckbox from "@/components/ui/AppCheckbox";
 import AppFormControlLabel from "@/components/ui/AppFormControlLabel";
 import AppSelect from "@/components/ui/AppSelect";
+import AppSwitch from "@/components/ui/AppSwitch";
 import AppTextField from "@/components/ui/AppTextField";
 import AppTypography from "@/components/ui/AppTypography";
 
@@ -31,13 +32,83 @@ type Kind =
   | "browser_jobs";
 
 /**
- * The form's view: recipients edited as one comma-separated line, and every
- * level and kind named, so a save always sends the whole levels and report.
+ * The watched conditions of the host (linuxio-worker check), in the order
+ * the backend runs them, each with what raises it.
  */
-type Draft = Omit<NotificationSettings, "emailTo" | "levels" | "report"> & {
+const watchedConditions = [
+  {
+    id: "swap",
+    label: "Overflow nearly full",
+    raisedWhen:
+      "Swap is 80% used, or a compressed memory device is with other swap behind it.",
+  },
+  {
+    id: "filesystem",
+    label: "Filesystem nearly full",
+    raisedWhen:
+      "The space or the inodes of a mounted filesystem are 85%, 90% or 95% used.",
+  },
+  {
+    id: "md",
+    label: "RAID array degraded",
+    raisedWhen: "An md array runs without one of its disks.",
+  },
+  {
+    id: "units",
+    label: "Service failed",
+    raisedWhen: "A system unit is in the failed state.",
+  },
+  {
+    id: "smart",
+    label: "Disk failing",
+    raisedWhen:
+      "A disk fails its health check or its last self-test, or its count of bad sectors grows.",
+  },
+  {
+    id: "temperature",
+    label: "Too hot",
+    raisedWhen:
+      "A sensor is at its critical limit, or a disk at the limit its drive reports.",
+  },
+  {
+    id: "ntp",
+    label: "Clock not synchronized",
+    raisedWhen:
+      "Time synchronization is on and the clock has not synchronized for an hour.",
+  },
+  {
+    id: "certificate",
+    label: "Certificate expiring",
+    raisedWhen: "LinuxIO's HTTPS certificate ends within 14 days.",
+  },
+  {
+    id: "ssh-logins",
+    label: "SSH logins failing",
+    raisedWhen: "The SSH server refuses 50 or more logins in 24 hours.",
+  },
+  {
+    id: "release",
+    label: "LinuxIO release available",
+    raisedWhen: "The package lists hold a newer LinuxIO.",
+  },
+] as const;
+
+type WatchedCondition = (typeof watchedConditions)[number]["id"];
+
+/**
+ * The form's view: recipients and ignored units edited as one line each, and
+ * every level, kind and watched condition named, so a save always sends the
+ * whole levels, report and checks.
+ */
+type Draft = Omit<
+  NotificationSettings,
+  "checks" | "emailTo" | "levels" | "report"
+> & {
   emailTo: string;
+  ignoredUnits: string;
   levels: Record<Level, NotificationChannels>;
   report: Record<Kind, string>;
+  watched: Record<WatchedCondition, boolean>;
 };
 
 const channelsOf = ({
@@ -54,6 +125,7 @@ const toDraft = (settings: NotificationSettingsView): Draft => ({
   dockerUpdatesAvailable: settings.dockerUpdatesAvailable,
   emailFrom: settings.emailFrom,
   emailTo: settings.emailTo.join(", "),
+  ignoredUnits: (settings.checks.units?.ignore ?? []).join(", "),
   levels: {
     info: channelsOf(settings.levels.info),
     warning: channelsOf(settings.levels.warning),
@@ -72,11 +144,29 @@ const toDraft = (settings: NotificationSettingsView): Draft => ({
   smtpPassword: "",
   smtpPort: settings.smtpPort,
   smtpUsername: settings.smtpUsername,
+  watched: Object.fromEntries(
+    watchedConditions.map(({ id }) => [id, !settings.checks[id]?.off]),
+  ) as Record<WatchedCondition, boolean>,
   webhookUrl: settings.webhookUrl,
 });
 
-const fromDraft = (draft: Draft): NotificationSettings => ({
+const fromDraft = ({
+  ignoredUnits,
+  watched,
+  ...draft
+}: Draft): NotificationSettings => ({
   ...draft,
+  checks: Object.fromEntries(
+    watchedConditions.map(({ id }) => [
+      id,
+      id === "units" && ignoredUnits.trim()
+        ? {
+            ignore: ignoredUnits.split(/[\s,]+/).filter(Boolean),
+            off: !watched[id],
+          }
+        : { off: !watched[id] },
+    ]),
+  ),
   emailTo: draft.emailTo
     .split(",")
     .map((address) => address.trim())
@@ -281,6 +371,92 @@ const ReportCard = ({ edit, value }: DraftProps) => {
         )}
         {caption(
           "Docker needs its update schedule switched on; Check only mode is enough.",
+        )}
+      </div>
+    </FrostedCard>
+  );
+};
+
+const watchedRowStyle = {
+  alignItems: "center",
+  display: "flex",
+  gap: "var(--app-space-6)",
+  justifyContent: "space-between",
+} as const;
+
+/**
+ * The conditions LinuxIO checks every few minutes, each with its switch. One
+ * that is switched off is not checked and its alerts are cleared.
+ */
+const WatchedConditionsCard = ({ edit, value }: DraftProps) => {
+  const idPrefix = useId();
+  return (
+    <FrostedCard
+      aria-label="Watched conditions"
+      role="region"
+      style={{ padding: "var(--app-space-6)" }}
+    >
+      <CardIconHeader
+        align="flex-start"
+        headingVariant="section"
+        icon={<Icon height={22} icon="mdi:radar" width={22} />}
+        iconTint
+        subtitle="LinuxIO checks these every few minutes, whether or not anyone is signed in, and raises an alert that clears when the condition is gone."
+        title="Watched conditions"
+      />
+      <ul
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: "var(--app-space-5)",
+          listStyle: "none",
+          margin: 0,
+          padding: 0,
+        }}
+      >
+        {watchedConditions.map(({ id, label, raisedWhen }) => (
+          <li key={id}>
+            <div style={watchedRowStyle}>
+              <div>
+                <AppTypography
+                  component="span"
+                  fontWeight={500}
+                  id={`${idPrefix}-${id}-label`}
+                  variant="body2"
+                >
+                  {label}
+                </AppTypography>
+                {caption(raisedWhen, `${idPrefix}-${id}-help`)}
+              </div>
+              <AppSwitch
+                aria-describedby={`${idPrefix}-${id}-help`}
+                aria-labelledby={`${idPrefix}-${id}-label`}
+                checked={value.watched[id]}
+                onChange={(_, on) =>
+                  edit({ watched: { ...value.watched, [id]: on } })
+                }
+              />
+            </div>
+            {id === "units" ? (
+              <AppTextField
+                disabled={!value.watched.units}
+                fullWidth
+                helperText="Units to leave out, separated by commas, such as foo.service, or sshd@.service for all its instances."
+                label="Ignored units"
+                onChange={(event) => edit({ ignoredUnits: event.target.value })}
+                style={{ marginTop: "var(--app-space-4)" }}
+                value={value.ignoredUnits}
+              />
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div style={notesStyle}>
+        {caption(
+          "A condition that is switched off clears its alerts at the next check, within five minutes.",
+        )}
+        {caption(
+          "The limits are fixed. Scheduled tasks and the units LinuxIO runs on a timer report their own failures and are not repeated under Service failed.",
         )}
       </div>
     </FrostedCard>
@@ -564,6 +740,7 @@ const NotificationSettingsSection = () => {
         </AppAlert>
       ) : null}
       <ReportCard edit={edit} value={value} />
+      <WatchedConditionsCard edit={edit} value={value} />
       <LevelsCard edit={edit} value={value} />
       <DeliveryCard
         edit={edit}

@@ -54,6 +54,8 @@ func journalTermsForMode(mode string) []string {
 		"_SYSTEMD_UNIT=linuxio-btrfs-degraded.service",
 		"_SYSTEMD_UNIT=linuxio-btrfs-health.service",
 		"_SYSTEMD_UNIT=linuxio-btrfs-health.timer",
+		"_SYSTEMD_UNIT=linuxio-check.service",
+		"_SYSTEMD_UNIT=linuxio-check.timer",
 		"_SYSTEMD_UNIT=linuxio-btrfs-resync@.service",
 		"_SYSTEMD_UNIT=linuxio-btrfs-rebuild@.service",
 		"_SYSTEMD_UNIT=linuxio-btrfs-snapshot.service",

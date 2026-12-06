@@ -99,6 +99,7 @@ channels.
 report    kind -> what it reports besides failures
 levels    level (info | warning | error) -> { browser, email, webhook }
 scripts   schedule ID -> failures | every_run, overriding report.scheduled_scripts
+checks    check ID -> { off, ignore }: the watched conditions switched off
 minSeverity, dockerUpdates      the older members, still written (below)
 dockerUpdatesAvailable          also report each container with a newer image
 webhookUrl, smtpHost, smtpPort, smtpUsername, smtpPassword, emailFrom, emailTo
@@ -224,12 +225,14 @@ which setting governs it. Every raise is then delivered as the
 | Btrfs replication | `linuxio-worker replicate` (`linuxio-btrfs-replicate.service`, which each snapshot pass starts) and Run now | `btrfs/replication-<job id>` (alert): a failed replication run. `btrfs/replication-run` (notice), one record, each run of the unit a new occurrence: *Replication: N sent* or, under `every_run`, *Replication: nothing to do*, link `/storage/subvolumes?view=replication`; not a job's Run now, not a stopped run, and not a run that failed and sent nothing | Failures always. The notice under `report.snapshots`, as for the snapshot pass: `changes` for a run that sent a snapshot, `every_run` for every run | Failure: the next successful run of that job. Notice: dismissed by the user |
 | Docker update check | Docker updater (`linuxio-docker-update`), after the check every scheduled pass makes | `docker-update-check/<name>` (warning), *Docker update check failed: `<name>`*, "The image `<image>` could not be checked for updates. The containers page shows the reason.", for a container whose check failed, such as one whose registry could not be reached or throttled the request. A check that keeps failing is one occurrence, so it is delivered once. The source is its own, so a container's name is the whole key | None: a failed check is always raised | The next scheduled check that does not find that container failing (its check succeeded, or it is gone or no longer checked), or the update that replaces it |
 | Timer runs that fail as a whole | The end hook of `linuxio-docker-update.service`, `linuxio-btrfs-snapshot.service`, `linuxio-btrfs-replicate.service`, `linuxio-btrfs-resync@<uuid>.service` and `linuxio-btrfs-rebuild@<uuid>.service` (`linuxio-worker scheduled-run end`, run as root by `ExecStopPost=`); the root job host for a run it finds ended without that hook. Not the distribution's automatic update, which the same hook only records: the *Automatic updates* row reports its failure | `jobs/run-docker-update`, `jobs/run-btrfs-snapshot`, `jobs/run-btrfs-replicate`, `jobs/run-btrfs-resync-<uuid>`, `jobs/run-btrfs-rebuild-<uuid>` (alert): *Container updates failed*, *Snapshots failed*, *Replication failed*, *Pool resync failed* or *Pool rebuild failed*, with how the run ended and where its output is: "Exited with status 1. The run's output is in the history." (or "Killed by signal …", "Timed out", "Killed for using too much memory"), or "The run ended without reporting its result." from the root job host. A worker that raised an alert for every failure it met (a container, a rule, a replication job, a pool) completes and gets no run alert; a failed run gets it: a worker that could not read its configuration, a Docker daemon that does not answer, a scheduled container that is gone, a Docker pass that could not read the free space its settings ask for ([Docker Updates](./docker-updates.md#the-scheduled-pass)), an outcome that could not be recorded, failed items whose count could not be stored in the run's summary, a worker that was killed. One record per unit, whose occurrence is how the run failed: a unit that keeps failing the same way is delivered once and its link follows the latest such run, and one that fails in another way, or again after a run cleared the alert, is delivered again. Link `/history?job=<run id>`. A run the system stopped or that was cancelled, and one that did no work (a Docker pass that found a manual update holding the lock, a replication run whose every job another run held; it completes with a summary that says it was skipped), raises none and clears none | None: a failure is always raised | The next run of that unit that completes without having been skipped, or, for a resync or a rebuild, the health check that finds its pool gone |
+| Watched conditions | `linuxio-worker check` every five minutes (`linuxio-check.timer`), each check on its own interval | `host/<check>` or `host/<check>.<thing>`: swap nearly full, a filesystem nearly full (notice at 85%, warning at 90%, alert at 95%), an md array without a disk (alert; warning while it rebuilds), a failed unit (warning; alert for LinuxIO's own; the instances of one template are one alert), a failing disk, a sensor or disk too hot, a clock that does not synchronize, LinuxIO's certificate about to end, many failed SSH logins, and a LinuxIO release that can be installed (notice). The level is the occurrence, so a change of level is delivered again. See [Watched conditions](./watched-conditions.md#the-checks) | `checks.<check>.off` (the card *Watched conditions*); every check is on by default | The next run of the check that finds the condition gone, or the next run after the check was switched off. A check that cannot read changes nothing |
 
 Later sources follow the same shape: a root process that already knows the
 outcome calls `alerts.Raise` or `alerts.Resolve`, or a unit drop-in runs
-`linuxio-worker alert raise`. Checks of a condition nothing reports by itself
-(swap, a full filesystem, SMART, a failed service) are planned as one word of
-`linuxio-worker` on a timer: [Watched conditions](./TODO/watched-conditions.md).
+`linuxio-worker alert raise`. A condition nothing reports by itself (swap, a
+full filesystem, SMART, a failed service) is a check of `linuxio-worker
+check`, which one timer runs: [Watched conditions](./watched-conditions.md)
+has the checks, their limits and how one is added.
 
 ### Limits
 
@@ -542,6 +545,4 @@ says once what happened while the user was away:
   a line for the file indexer.
 - Matchers, digests, push services other than webhooks.
 - `alerts.restore`, `alerts.mark_unseen`, resolved history.
-- Storage, unit-failure, and release-check sources: planned in
-  [Watched conditions](./TODO/watched-conditions.md).
 - Alerts raised by unprivileged sessions or a user's job host.

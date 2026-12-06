@@ -180,3 +180,20 @@ See [Docker Updates](../docker-updates.md#rebuilding-a-built-service).
   access back whatever the table says, and the contents can belong to a
   program that checks its own permissions
   ([Shared Folders](../shared-folders.md#change-stop-sharing)).
+
+## Watched conditions
+
+See [Watched conditions](../watched-conditions.md).
+
+- Editable limits, or a level of its own per check, as TrueNAS has: the
+  levels grid already decides where each level goes, a check with three
+  levels has no single one to change, and every number field needs validating
+  and explaining.
+- Moving btrfs health into the runner: it works, runs on its own timer, and
+  its alerts are described with the filesystem.
+- Checks for a network link that went down and for an unhealthy container:
+  both raise often on a healthy host. Either can be added as a check if it is
+  wanted.
+- Raising the alerts from the bridge or from `linuxio-monitoring`: the bridge
+  exists only while someone is signed in, and the daemon would become a
+  writer of the alert store.
