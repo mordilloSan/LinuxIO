@@ -163,6 +163,15 @@ const components = {
     </ExternalLink>
   ),
   pre: CodeBlock,
+  // A wide table scrolls by itself: a transcript row clips what overflows it.
+  table: ({
+    node: _node,
+    ...props
+  }: ComponentProps<"table"> & { node?: unknown }) => (
+    <div className="assistant-markdown__table">
+      <table {...props} />
+    </div>
+  ),
 };
 
 /** Agent text as GitHub-flavoured Markdown; raw HTML is not rendered. */

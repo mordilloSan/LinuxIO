@@ -19,7 +19,10 @@ describe("MarkdownBlock", () => {
         text={"| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n\n~~gone~~"}
       />,
     );
-    expect(container.querySelector("table")).not.toBeNull();
+    // In a box of its own that scrolls, since the transcript row clips.
+    expect(
+      container.querySelector(".assistant-markdown__table > table"),
+    ).not.toBeNull();
     expect(screen.getByRole("cell", { name: "2" })).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(container.querySelector("del")).not.toBeNull();

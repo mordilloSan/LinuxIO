@@ -118,6 +118,29 @@
   width: 100%;
 }
 
+/* A row of the transcript. Nested in a message (a subagent's work) it adds no
+   box, so the layout there is the message's own. */
+.assistant__row {
+  display: contents;
+}
+
+/* At the top of the column the browser lays out and paints a row only near
+   the screen, so a long chat costs what is in view; off screen a row keeps the
+   height it last had (an estimate until it was first drawn). It stays in the
+   page for find-in-page, screen readers and copying. The containment clips at
+   the padding box, so the padding, given back by the margin, leaves room for
+   the focus ring (2px at a 2px offset) of a control at the row's edge. As a
+   flex column the row gives its child the column's own layout. */
+.assistant__transcript-column > .assistant__row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--app-space-4);
+  margin: calc(-1 * var(--app-space-4));
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 120px;
+}
+
 /* Answers and tool calls take the column; only the prompt is a bubble. */
 .assistant-block {
   overflow-wrap: anywhere;
@@ -351,6 +374,10 @@
 .assistant-markdown .tok-meta,
 .assistant-markdown .tok-macroName {
   color: var(--app-code-meta);
+}
+
+.assistant-markdown__table {
+  overflow-x: auto;
 }
 
 .assistant-markdown table {

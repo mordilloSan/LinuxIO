@@ -593,25 +593,29 @@ function Rows({
   sent: ReadonlySet<string>;
   scope: Scope;
 }) {
-  return groupRows(blocks, scope.pendingToolCallId, sent).map((row) =>
-    "tools" in row ? (
-      row.acting ? (
-        <ChangeCard key={row.key} tools={row.tools} />
-      ) : (
-        <CheckLog key={row.key} tools={row.tools} />
-      )
-    ) : "turn" in row ? (
-      <TurnFooter key={row.key} turn={row.turn} />
-    ) : "message" in row ? (
-      <MessageRow
-        key={row.key}
-        message={row.message}
-        scope={scope}
-        sent={sent}
-      />
-    ) : (
-      <TranscriptRow key={row.key} block={row.block} />
-    ),
+  // A fragment, since the React Compiler skips a function that returns a bare
+  // array. Each row has a box of its own so the browser can skip drawing it
+  // while it is off screen (`.assistant__row` in assistant.css).
+  return (
+    <>
+      {groupRows(blocks, scope.pendingToolCallId, sent).map((row) => (
+        <div className="assistant__row" key={row.key}>
+          {"tools" in row ? (
+            row.acting ? (
+              <ChangeCard tools={row.tools} />
+            ) : (
+              <CheckLog tools={row.tools} />
+            )
+          ) : "turn" in row ? (
+            <TurnFooter turn={row.turn} />
+          ) : "message" in row ? (
+            <MessageRow message={row.message} scope={scope} sent={sent} />
+          ) : (
+            <TranscriptRow block={row.block} />
+          )}
+        </div>
+      ))}
+    </>
   );
 }
 

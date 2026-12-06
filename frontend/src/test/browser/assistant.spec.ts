@@ -1171,6 +1171,16 @@ test("opens a long saved chat at its newest message", async ({ page }) => {
   if (!size) throw new Error("no viewport");
   await page.setViewportSize({ width: size.width, height: size.height - 200 });
   await expect.poll(belowView).toBeLessThanOrEqual(1);
+
+  // The rows far above the screen are not drawn until scrolled to, and are
+  // still in the page.
+  const first = page.getByText("Question 0", { exact: true });
+  const drawn = () =>
+    first.evaluate((el) => el.checkVisibility({ contentVisibilityAuto: true }));
+  await expect.poll(drawn).toBe(false);
+  await transcript.evaluate((el) => el.scrollTo({ top: 0 }));
+  await expect.poll(drawn).toBe(true);
+  await expect(first).toBeInViewport();
 });
 
 test("keeps the open chat in the address, so a reload comes back to it", async ({

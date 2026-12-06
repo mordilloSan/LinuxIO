@@ -821,6 +821,17 @@ advertises the matching capability.
   after the first paint, code being coloured, the window shrinking. Only a
   move up pauses it, since the scroll event of its own jump can arrive after
   more content landed and read as "not at the bottom".
+- **Long chats.** The browser lays out and paints a row of the transcript
+  only near the screen (`content-visibility: auto` on `.assistant__row`), so
+  a long chat costs what is in view. A row off screen keeps the height it
+  last had, and an estimate until it is first drawn, so the scrollbar of a
+  long chat is approximate until it has been scrolled through; it stays in
+  the page, so find-in-page, screen readers and copying reach it. A row clips
+  what is wider than the column, so a Markdown table scrolls sideways in a
+  box of its own. React still renders
+  every row: the whole history once when a chat opens, and after that each
+  row component caches its output, so a new block parses only its own
+  Markdown.
 - **Shortcuts.** Enter sends, Shift+Enter inserts a newline, Escape stops a
   running turn, Shift+Tab cycles the mode, Ctrl/Cmd+Shift+O starts a new chat.
   The header tooltips show them.
@@ -1140,6 +1151,12 @@ The chosen agent starts only when its own capability is available, and
 real npm into a temporary home and starts each far enough to answer
 `initialize`. It needs Node.js, network access and `claude` on the PATH. Its
 output is also kept in `.cache/test-logs/test-assistant-agent-integration.log`.
+
+The browser test "opens a long saved chat at its newest message"
+(`test/browser/assistant.spec.ts`, `make test-frontend-browser`) holds the
+[auto-scroll](#features) landing and the long-chat drawing: it replays 40
+turns, swaps the fonts in and shrinks the window, checks the newest answer
+stays in view, and that the first question is not drawn until scrolled to.
 
 ### Recording a subagent chat
 
