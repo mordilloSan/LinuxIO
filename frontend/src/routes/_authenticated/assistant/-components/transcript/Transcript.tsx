@@ -1,6 +1,6 @@
 import type * as acp from "@agentclientprotocol/sdk/unstable";
 import { Icon } from "@iconify/react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import AppButton from "@/components/ui/AppButton";
 import AppCircularProgress from "@/components/ui/AppCircularProgress";
@@ -389,10 +389,47 @@ function UserBlock({
   );
 }
 
-function AgentBlock({ text }: { text: string }) {
+/**
+ * Agent Markdown that a lazy row draws only once it comes within a screen of
+ * the view, and keeps drawn after that. Until then it shows its source as
+ * text, which costs little, is found by find-in-page and has about the height
+ * it will have. The transcript is a live region, so a lazy block's box stays
+ * through the swap and is kept out of it: what was there is not read out again.
+ */
+function LazyMarkdown({
+  text,
+  lazy,
+  className,
+}: {
+  text: string;
+  lazy: boolean;
+  className: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(
+    () => !lazy || typeof IntersectionObserver === "undefined",
+  );
+  useEffect(() => {
+    const el = ref.current;
+    if (seen || !el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+      },
+      { root: el.closest(".assistant__transcript"), rootMargin: "100% 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [seen]);
   return (
-    <div className="assistant-block">
-      <MarkdownBlock text={text} />
+    <div aria-live={lazy ? "off" : undefined} className={className} ref={ref}>
+      {seen ? (
+        <MarkdownBlock text={text} />
+      ) : (
+        <div className="assistant-markdown assistant-markdown--source">
+          {text}
+        </div>
+      )}
     </div>
   );
 }
@@ -467,12 +504,24 @@ function PlanBlock({ entries }: { entries: acp.PlanEntry[] }) {
  * each row on its props. Rendering the whole conversation per token is what
  * made streaming stutter.
  */
-function TranscriptRow({ block }: { block: TranscriptBlock }) {
+function TranscriptRow({
+  block,
+  lazy,
+}: {
+  block: TranscriptBlock;
+  lazy: boolean;
+}) {
   switch (block.kind) {
     case "user":
       return <UserBlock attachments={block.attachments} text={block.text} />;
     case "agent":
-      return <AgentBlock text={block.text} />;
+      return (
+        <LazyMarkdown
+          className="assistant-block"
+          lazy={lazy}
+          text={block.text}
+        />
+      );
     case "thought":
       return <ThoughtBlock text={block.text} />;
     case "plan":
@@ -499,11 +548,13 @@ function MessageRow({
   message,
   sent,
   scope,
+  lazy,
 }: {
   message: MessageBlock;
   /** The ids of the messages the session sent. */
   sent: ReadonlySet<string>;
   scope: Scope;
+  lazy: boolean;
 }) {
   const { subagents, onAgent } = scope;
   const other = message.outgoing
@@ -531,9 +582,11 @@ function MessageRow({
           <span>reported</span>
         </div>
         {message.text ? (
-          <div className="assistant-block assistant-message__report">
-            <MarkdownBlock text={message.text} />
-          </div>
+          <LazyMarkdown
+            className="assistant-block assistant-message__report"
+            lazy={lazy}
+            text={message.text}
+          />
         ) : null}
       </div>
     );
@@ -584,6 +637,13 @@ function MessageRow({
   );
 }
 
+/**
+ * The rows a chat draws in full when it opens, counted from its newest. They
+ * fill more than a screen even when most are one-line tool rows, so what the
+ * chat opens on is never shown as source first.
+ */
+const EAGER_ROWS = 50;
+
 function Rows({
   blocks,
   sent,
@@ -593,28 +653,40 @@ function Rows({
   sent: ReadonlySet<string>;
   scope: Scope;
 }) {
+  const rows = groupRows(blocks, scope.pendingToolCallId, sent);
+  // A row before the newest ones draws its Markdown once it is first near the
+  // view (LazyMarkdown). The flag counts only when the row first appears: a
+  // row added later, as a turn runs, is among the newest and drawn at once.
   // A fragment, since the React Compiler skips a function that returns a bare
   // array. Each row has a box of its own so the browser can skip drawing it
   // while it is off screen (`.assistant__row` in assistant.css).
   return (
     <>
-      {groupRows(blocks, scope.pendingToolCallId, sent).map((row) => (
-        <div className="assistant__row" key={row.key}>
-          {"tools" in row ? (
-            row.acting ? (
-              <ChangeCard tools={row.tools} />
+      {rows.map((row, index) => {
+        const rowLazy = index < rows.length - EAGER_ROWS;
+        return (
+          <div className="assistant__row" key={row.key}>
+            {"tools" in row ? (
+              row.acting ? (
+                <ChangeCard tools={row.tools} />
+              ) : (
+                <CheckLog tools={row.tools} />
+              )
+            ) : "turn" in row ? (
+              <TurnFooter turn={row.turn} />
+            ) : "message" in row ? (
+              <MessageRow
+                lazy={rowLazy}
+                message={row.message}
+                scope={scope}
+                sent={sent}
+              />
             ) : (
-              <CheckLog tools={row.tools} />
-            )
-          ) : "turn" in row ? (
-            <TurnFooter turn={row.turn} />
-          ) : "message" in row ? (
-            <MessageRow message={row.message} scope={scope} sent={sent} />
-          ) : (
-            <TranscriptRow block={row.block} />
-          )}
-        </div>
-      ))}
+              <TranscriptRow block={row.block} lazy={rowLazy} />
+            )}
+          </div>
+        );
+      })}
     </>
   );
 }

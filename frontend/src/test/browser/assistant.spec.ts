@@ -1135,30 +1135,84 @@ test("opens a long saved chat at its newest message", async ({ page }) => {
           result: { sessions: [{ sessionId: "s1", cwd: "/home/alice" }] },
         });
         break;
-      case "session/load":
-        for (let index = 0; index < 40; index++) {
-          notify("s1", {
-            sessionUpdate: "user_message_chunk",
-            content: { type: "text", text: `Question ${index}` },
-          });
-          notify("s1", {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: turn(index) },
-          });
-        }
-        send({ jsonrpc: "2.0", id: request.id, result: {} });
+      case "session/load": {
+        // As from the real adapter, the history comes over several frames
+        // while the agent starts, and the answer after it.
+        const replay = (from: number) => {
+          for (let index = from; index < from + 5; index++) {
+            notify("s1", {
+              sessionUpdate: "user_message_chunk",
+              content: { type: "text", text: `Question ${index}` },
+            });
+            notify("s1", {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: turn(index) },
+            });
+          }
+          if (from + 5 < 40) setTimeout(() => replay(from + 5), 40);
+          else send({ jsonrpc: "2.0", id: request.id, result: {} });
+        };
+        replay(0);
         break;
+      }
     }
+  });
+  // For each frame: how many rows the transcript showed, and how far from its
+  // newest message.
+  await page.addInitScript(() => {
+    const frames: [number, number][] = [];
+    Object.assign(window, { transcriptFrames: frames });
+    const sample = () => {
+      const log = document
+        .querySelector(".assistant__row")
+        ?.closest(".assistant__transcript");
+      if (log) {
+        frames.push([
+          log.querySelectorAll(".assistant__row").length,
+          log.scrollHeight - log.scrollTop - log.clientHeight,
+        ]);
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
   });
 
   await page.goto("/assistant");
   await expect(page.getByLabel("Message")).toBeEnabled();
+  // The message box is enabled before the load answers; the newest answer
+  // shows once the history is drawn.
+  await expect(page.getByText("That is all for 39.")).toBeInViewport();
   const transcript = page.getByRole("log").first();
   const belowView = () =>
     transcript.evaluate(
       (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
     );
   await expect.poll(belowView).toBeLessThanOrEqual(1);
+  // The chat was drawn at once, at its newest message: no frame showed part
+  // of the history, or the chat away from its end.
+  const frames = await page.evaluate(
+    () =>
+      (window as unknown as { transcriptFrames: [number, number][] })
+        .transcriptFrames,
+  );
+  expect(frames.length).toBeGreaterThan(0);
+  expect(new Set(frames.map(([rows]) => rows))).toEqual(new Set([80]));
+  expect(Math.max(...frames.map(([, below]) => below))).toBeLessThanOrEqual(1);
+  // Only the newest answers are drawn as Markdown; an old one is its text
+  // until it comes near the view.
+  await expect(
+    page.locator("pre", { hasText: "systemctl status unit-39" }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".assistant-markdown--source", { hasText: "Answer 0." }),
+  ).toHaveCount(1);
+  // The log does not read an old answer out again when it turns into Markdown.
+  await expect(
+    page.locator('[aria-live="off"]', { hasText: "Answer 0." }),
+  ).toHaveCount(1);
+  await expect(
+    page.locator('[aria-live="off"]', { hasText: "Answer 39." }),
+  ).toHaveCount(0);
 
   expect(fonts.length).toBeGreaterThan(0);
   await Promise.all(fonts.map((route) => route.continue()));
@@ -1181,6 +1235,9 @@ test("opens a long saved chat at its newest message", async ({ page }) => {
   await transcript.evaluate((el) => el.scrollTo({ top: 0 }));
   await expect.poll(drawn).toBe(true);
   await expect(first).toBeInViewport();
+  await expect(
+    page.locator("pre", { hasText: "systemctl status unit-0" }),
+  ).toBeVisible();
 });
 
 test("keeps the open chat in the address, so a reload comes back to it", async ({

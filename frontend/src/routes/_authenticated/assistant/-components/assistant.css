@@ -380,6 +380,11 @@
   overflow-x: auto;
 }
 
+/* An answer not yet near the screen: its Markdown source as text. */
+.assistant-markdown--source {
+  white-space: pre-wrap;
+}
+
 .assistant-markdown table {
   border-collapse: collapse;
 }
