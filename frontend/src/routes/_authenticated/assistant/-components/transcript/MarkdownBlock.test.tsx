@@ -260,6 +260,9 @@ describe("MarkdownBlock open in terminal", () => {
     await user.pointer({ keys: "[MouseMiddle]", target: button });
     expect(open).toHaveBeenLastCalledWith("sudo virsh list --all", true);
     expect(open).toHaveBeenCalledTimes(1);
+    // Neither autoscroll nor Linux's paste of the selection into the composer.
+    expect(fireEvent.mouseDown(button, { button: 1 })).toBe(false);
+    expect(fireEvent.mouseUp(button, { button: 1 })).toBe(false);
 
     await user.keyboard("{Control>}");
     await user.click(button);

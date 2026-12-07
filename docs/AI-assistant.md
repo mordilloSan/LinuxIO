@@ -781,7 +781,10 @@ advertises the matching capability.
   and hands the command over once that terminal says it is up, within 30 s
   (a second click in that time replaces the command the tab will get),
   and a plain click navigates as above; so does a middle click when the
-  browser refuses the tab. The button's tooltip names the middle click. Each
+  browser refuses the tab. The button's tooltip names the middle click. The
+  button cancels the middle button's press and release, so it starts no
+  autoscroll and, on Linux, does not paste the selected text into the
+  composer, which keeps the focus. Each
   browser tab has a shell of its own, so every step of an answer lands in the
   one shell of that tab, where an earlier `cd` still holds. The channel
   carries the command for the same reason history state does: only a page of

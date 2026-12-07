@@ -120,6 +120,12 @@ function CodeBlock({ children }: { children?: ReactNode }) {
                 onMouseDown={(event) => {
                   if (event.button === 1) event.preventDefault();
                 }}
+                // On Linux, Chromium pastes the selected text where the caret
+                // is (the composer, which kept the focus) when the middle
+                // button comes up off a link; auxclick still follows.
+                onMouseUp={(event) => {
+                  if (event.button === 1) event.preventDefault();
+                }}
                 size="small"
                 startIcon={<Icon icon="mdi:console" width={14} />}
               >
