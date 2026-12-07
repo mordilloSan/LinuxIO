@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -219,12 +220,43 @@ func RunComposeProject(ctx context.Context, target ComposeTarget, emitter Compos
 	// progress update (per-layer current/total/percent) instead of the
 	// humanized, TTY-less text dump. We parse those below into structured
 	// progress and a clean humanized line.
-	baseArgs, err := composeCommandArgs(target, "json", args...)
+	if !composeJSONRefused.Load() {
+		baseArgs, err := composeCommandArgs(target, "json", args...)
+		if err != nil {
+			return err
+		}
+		// A refusal is the command's only line and fails it; the text in
+		// the output of a command that ran is not one.
+		lines, refused := 0, false
+		err = runComposeCommand(ctx, target, func(msgType, message string, progress *ComposeProgress) {
+			lines++
+			if lines == 1 && strings.Contains(message, composeJSONRefusal) {
+				refused = true
+				return
+			}
+			if emitter != nil {
+				emitter(msgType, message, progress)
+			}
+		}, baseArgs)
+		if err == nil || !refused || lines != 1 {
+			return err
+		}
+		composeJSONRefused.Store(true)
+	}
+	baseArgs, err := composeCommandArgs(target, "plain", args...)
 	if err != nil {
 		return err
 	}
 	return runComposeCommand(ctx, target, emitter, baseArgs)
 }
+
+// A Compose from before --progress=json existed (Debian 13 ships 2.26.1)
+// refuses the mode for every command, before it does anything. Once one has,
+// this process asks for plain: the lines then come as text, with no
+// per-layer progress.
+var composeJSONRefused atomic.Bool
+
+const composeJSONRefusal = `unsupported --progress value "json"`
 
 // runComposeCommand runs `docker` with args (composeCommandArgs) for target,
 // streaming each non-empty output line to emitter. env is added to the
@@ -386,7 +418,8 @@ func composeBuildService(ctx context.Context, target ComposeTarget, service stri
 // is named. Compose writes its warnings to stderr, so only stdout is read as
 // the configuration.
 func composeServiceSettingsOf(ctx context.Context, target ComposeTarget, services []string) (map[string]composeServiceSettings, error) {
-	args, err := composeCommandArgs(target, "json", append([]string{"config", "--format", "json"}, services...)...)
+	// plain, which every Compose takes (composeJSONRefused): config prints no progress.
+	args, err := composeCommandArgs(target, "plain", append([]string{"config", "--format", "json"}, services...)...)
 	if err != nil {
 		return nil, err
 	}

@@ -29,9 +29,10 @@ packages:
   - '@COMPOSE_PACKAGE@' # distribution Docker
   - docker-buildx # distribution Docker
   - btrfs-progs
-  # The specs read LinuxIO's job records with it; Ubuntu's image has it and
-  # Debian's does not.
+  # The specs read LinuxIO's job records with jq, and the btrfs suite's md
+  # tests skip without mdadm; Ubuntu's image has both and Debian's neither.
   - jq
+  - mdadm
   # What the DEB depends on besides systemd, so installing it in the VM needs
   # no download (packaging/debian/control).
   - libnss-systemd

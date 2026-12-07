@@ -775,6 +775,9 @@ dnf)
 esac
 # The package restarts LinuxIO only if it ran; a test VM is left running it.
 sudo systemctl start linuxio.target
+# Verbose, so a bridge logs every route it completes: the specs count the
+# routes they reached from the journal (frontend/src/test/vm/vm.ts).
+sudo linuxio verbose enable >/dev/null
 INSTALL
 }
 
@@ -1304,7 +1307,8 @@ suite_packagekit() {
 set -euo pipefail
 systemctl stop packagekit.service
 if [[ $1 == apt ]]; then
-	find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -delete
+	# rm, since Debian keeps a folder there (auxfiles) that -delete refuses.
+	find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -exec rm -rf {} +
 	rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin
 else
 	find /var/cache/PackageKit -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -2030,7 +2034,14 @@ repo-publish) repo_publish "${2:-}" "${3:-}" "${4:-}" ;;
 ssh)
 	connect
 	shift
-	vm_ssh "$@"
+	# Debian keeps /usr/sbin, where sysctl, swapon and smbd are, out of a
+	# user's PATH; a command of the specs finds them as on Ubuntu and Fedora.
+	if (($#)); then
+		# shellcheck disable=SC2016 # the VM's shell expands it
+		vm_ssh 'PATH=$PATH:/usr/sbin:/sbin;' "$@"
+	else
+		vm_ssh
+	fi
 	;;
 start) connect ;;
 ip)

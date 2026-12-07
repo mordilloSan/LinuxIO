@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
-
 import {
+  expect,
+  test,
   jobIds,
   jobRecord,
   type JobRecord,
@@ -172,7 +172,8 @@ const TOOLS: Record<string, ZramTool> = {
   },
 };
 
-const tool = TOOLS[vmDistro];
+// Debian has zram-tools, as Ubuntu does.
+const tool = TOOLS[vmDistro === "debian" ? "ubuntu" : vmDistro];
 if (!tool) throw new Error(`no zram tool known for distribution ${vmDistro}`);
 
 // The job IDs from before Install was clicked, for the cleanup to find the
@@ -402,8 +403,8 @@ test("a cancel while dpkg runs waits for PackageKit's transaction, and the hold 
   page,
 }) => {
   test.skip(
-    vmDistro !== "ubuntu",
-    "Ubuntu only: Fedora's dnf5 backend does nothing on a cancel and runs the whole install, and dnf has no DPkg::Pre-Invoke to hold the transaction in its install phase",
+    vmDistro === "fedora",
+    "apt only: Fedora's dnf5 backend does nothing on a cancel and runs the whole install, and dnf has no DPkg::Pre-Invoke to hold the transaction in its install phase",
   );
   test.setTimeout(INSTALL_TIMEOUT + 480_000);
   // The test before this one put zram-tools in.

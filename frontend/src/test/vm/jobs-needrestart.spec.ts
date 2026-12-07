@@ -1,9 +1,9 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, test } from "@playwright/test";
-
 import {
+  expect,
+  test,
   jobIds,
   jobRecord,
   MiB,
@@ -15,6 +15,7 @@ import {
   signOutIfSignedIn,
   startScrub,
   stopAptRuns,
+  vmDistro,
   vmSsh,
   waitForJob,
 } from "./vm";
@@ -109,6 +110,10 @@ async function needrestart(mode: "l" | "a") {
 test("needrestart leaves a job host that runs a replaced binary alone", async ({
   page,
 }) => {
+  test.skip(
+    vmDistro === "fedora",
+    "apt only: needrestart is run by apt's hook, and Fedora has neither",
+  );
   // The bounds of the waits below: an apt run 600 s, the scrub's start (with
   // the pool on a fresh VM) about 120 s, the sessions 30 s, the install about
   // 60 s, the scrub's end 300 s: some 1110 s.

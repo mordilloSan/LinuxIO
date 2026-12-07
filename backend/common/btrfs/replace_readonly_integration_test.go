@@ -94,9 +94,9 @@ func TestBtrfsReplaceReadOnlyIntegration(t *testing.T) {
 // replaceUntilReadOnly replaces member 2 onto target, paced so it still
 // copies when target goes, deletes target once the record learned the
 // replace's target, and checks that the kernel forced the pool read-only
-// with the replace held started, that the record stays, marked, and that
-// the failure says the next mount's erase and the way out. It returns the
-// record as the replace ran.
+// with the replace held started or canceled, that the record stays, marked,
+// and that the failure says the next mount's erase and the way out. It
+// returns the record as the replace ran.
 func (p *dropoutPool) replaceUntilReadOnly(target *scsiDisk) replaceRecord {
 	t := p.t
 	speed := filepath.Join(sysFSBtrfs, p.uuid, "devinfo", "2", "scrub_speed_max")
@@ -133,8 +133,11 @@ func (p *dropoutPool) replaceUntilReadOnly(target *scsiDisk) replaceRecord {
 	p.must("replace status", err)
 	t.Logf("Replace = %v; the pool read-only %v, the replace state %d", replaceErr, readOnly, state)
 	forced := errors.Is(replaceErr, ErrReplaceReadOnly) || errors.Is(replaceErr, ErrReplaceTargetGone) && errors.Is(replaceErr, unix.EROFS)
-	if !forced || !readOnly || state != replaceStateStarted {
-		t.Fatalf("Replace = %v, the pool read-only %v, the replace state %d; want the pool forced read-only with the replace held started", replaceErr, readOnly, state)
+	// 7.0 fails the replace with EROFS and holds it started; on 6.12 (Debian
+	// 13) LinuxIO's cancel goes through and the pool is read-only all the same.
+	canceled := state == replaceStateCanceled && errors.Is(replaceErr, ErrReplaceTargetGone)
+	if !readOnly || !canceled && (!forced || state != replaceStateStarted) {
+		t.Fatalf("Replace = %v, the pool read-only %v, the replace state %d; want the pool forced read-only with the replace held started or canceled", replaceErr, readOnly, state)
 	}
 	for _, said := range []string{"LinuxIO keeps a record of that disk", "the pool stays read-only until it is mounted again: unmount it, mount it from the Disks page (Storage → Advanced), then replace device 2"} {
 		if !strings.Contains(replaceErr.Error(), said) {

@@ -1,11 +1,21 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { expect, type Locator, type Page } from "@playwright/test";
+import {
+  test as base,
+  errors,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+
+// The specs take test from here, for the journal check below, and the rest
+// with it.
+export { errors, expect, type Locator, type Page };
 
 // Helpers for the specs in this directory. They reach the VM only through
 // packaging/vm/linuxio-vm.sh, which acts on the linuxio-e2e domains alone.
@@ -57,6 +67,121 @@ export async function rig(
 /** Runs a shell command in the VM as the test user, who can sudo. */
 export const vmSsh = (command: string, input?: string | Buffer) =>
   rig(["ssh", command], input);
+
+/**
+ * Where each test leaves the routes it saw complete, one file a test, kept
+ * from run to run so that narrowed runs add up; vm-reporter.ts reads them.
+ * shortcut: a renamed or deleted test's file stays, delete .cache/vm-routes to start over.
+ */
+export const routesDir = path.resolve(
+  here,
+  "../../../../.cache/vm-routes",
+  vmDistro,
+);
+
+// What no test should leave in the VM's journal: a refusal by SELinux or
+// AppArmor, a crashed program, a Go panic. It also prints the routes the
+// bridges completed, which they log only in verbose mode (the rig's install
+// turns it on). Sent on stdin, so sudo's own log line does not hold the
+// pattern it greps for. It reads up to now and no further: a spec that moved
+// the clock ahead and back leaves lines dated later, which the test running
+// when that time comes is shown. The second it runs in is the next check's,
+// so no line is read twice.
+const JOURNAL_CHECK = String.raw`
+since=$1
+now=$(date +%s)
+echo "$now"
+journalctl -q --since "@$since" --until "@$now" -o json --output-fields=LINUXIO_ROUTE -g '^route completed' 2>/dev/null |
+  jq -r '.LINUXIO_ROUTE // empty' | sort -u
+echo ---
+journalctl -q --since "@$since" --until "@$now" --no-pager -o short-iso -g 'avc:\s+denied|apparmor="DENIED"|code=dumped|dumped core|segfault at|^panic: |^fatal error: ' 2>/dev/null
+[ ! -r /var/log/audit/audit.log ] ||
+  awk -F'[(.]' -v t="$since" -v n="$now" '/^type=(USER_)?AVC / && /denied/ && $2 >= t && $2 < n' /var/log/audit/audit.log
+true
+`;
+
+// A distribution's own profile refusing its own program, with LinuxIO or
+// without. On Ubuntu 26.04: `who`, which needrestart runs after every dpkg
+// run, and systemd-detect-virt, which runs at a start of the time service.
+// On Fedora 45: kmscon, the console at boot, reading /run/issue, and the
+// rig's own SSH connection early in a boot, when /home still reads as
+// unlabeled (seen once, in jobs-update.spec.ts's reboot).
+const DISTRIBUTION_NOISE =
+  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:/;
+
+/**
+ * Fedora: the job host runs with NoNewPrivileges, under which SELinux refuses
+ * passwd its own domain; passwd then runs in the job host's and works
+ * (docs/TODO/backlog.md, Needs the owner). For the allowedJournal of a spec
+ * that sets a password through LinuxIO.
+ */
+export const PASSWD_NNP_DENIAL =
+  /avc:\s+denied\s+\{ nnp_transition \}.* tcontext=\S+:passwd_t:/;
+
+export const test = base.extend<
+  { allowedJournal: RegExp | undefined; journalCheck: void },
+  { journalMark: { since: string; before?: RegExp } }
+>({
+  /** Journal lines a spec causes on purpose: test.use({ allowedJournal: /.../ }). */
+  allowedJournal: [undefined, { option: true }],
+  // Checked from the worker's start, so a beforeAll counts for the first test.
+  journalMark: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's needs from this pattern.
+    async ({}, use) => use({ since: (await vmSsh("date +%s")).trim() }),
+    { auto: true, scope: "worker" },
+  ],
+  journalCheck: [
+    async ({ allowedJournal, journalMark }, use, testInfo) => {
+      await use();
+      const failed = testInfo.status !== testInfo.expectedStatus;
+      let out: string;
+      try {
+        out = await vmSsh(
+          `sudo bash -s -- ${journalMark.since}`,
+          JOURNAL_CHECK,
+        );
+      } catch (error) {
+        if (failed) return; // the VM a failed test left may not answer
+        throw error;
+      }
+      const [head, tail = ""] = out.split("\n---\n");
+      const [now, ...routes] = head.trim().split("\n");
+      journalMark.since = now;
+      // A file's afterAll runs after its last check, so what it logs is read
+      // by the first test of the next file, under the allowance of the one
+      // that caused it. The last file's afterAll is not read.
+      const before = journalMark.before;
+      journalMark.before = allowedJournal;
+      const folder = path.join(routesDir, path.basename(testInfo.file));
+      await mkdir(folder, { recursive: true });
+      await writeFile(
+        path.join(folder, `${testInfo.testId}.txt`),
+        routes.join("\n"),
+      );
+      const trouble = tail
+        .split("\n")
+        .filter(
+          (line) =>
+            line.trim() &&
+            !DISTRIBUTION_NOISE.test(line) &&
+            !allowedJournal?.test(line) &&
+            !before?.test(line),
+        );
+      if (trouble.length === 0) return;
+      if (failed) {
+        // Beside the failure, not in place of it.
+        const file = testInfo.outputPath("journal-trouble.txt");
+        await writeFile(file, trouble.join("\n"));
+        await testInfo.attach("journal trouble", { path: file });
+        return;
+      }
+      expect(trouble, "trouble in the VM's journal during this test").toEqual(
+        [],
+      );
+    },
+    { auto: true, timeout: 60_000 },
+  ],
+});
 
 /**
  * Stops the apt timers until the next boot and waits for an apt run in

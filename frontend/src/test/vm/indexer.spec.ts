@@ -1,6 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
-
-import { bridgeCall, signIn, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  expect,
+  test,
+  type Page,
+  bridgeCall,
+  signIn,
+  signOutIfSignedIn,
+  vmSsh,
+} from "./vm";
 
 const SCAN_UNIT = "linuxio-indexer-index.service";
 // Each run has a folder of its own: the daemon does not read again a folder

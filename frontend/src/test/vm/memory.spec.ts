@@ -1,6 +1,13 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
-
-import { signIn, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  expect,
+  type Locator,
+  type Page,
+  test,
+  signIn,
+  signOutIfSignedIn,
+  vmDistro,
+  vmSsh,
+} from "./vm";
 
 // The monitoring agent splits Docker and VM memory out of "used" by reading
 // cgroups. The VM has Docker but no libvirt, so a transient unit in
@@ -24,7 +31,9 @@ test.beforeAll(async () => {
   await cleanUp();
   // The hardware page, which holds the memory history, requires lm-sensors.
   await vmSsh(
-    "command -v sensors >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lm-sensors >/dev/null",
+    vmDistro === "fedora"
+      ? "command -v sensors >/dev/null || sudo dnf install -y -q lm_sensors >/dev/null"
+      : "command -v sensors >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lm-sensors >/dev/null",
   );
   // tmpfs pages are shared memory the container cannot drop without swap.
   await vmSsh(

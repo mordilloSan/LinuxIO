@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,11 +18,14 @@ import (
 
 var hostInfoCache hwprobe.SnapshotCache[apischema.HostInfo]
 
+// osHostname is os.Hostname, swapped in tests.
+var osHostname = os.Hostname
+
 func FetchHostInfo(ctx context.Context) (apischema.HostInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return apischema.HostInfo{}, err
 	}
-	return hostInfoCache.Get(func() (apischema.HostInfo, error) {
+	info, err := hostInfoCache.Get(func() (apischema.HostInfo, error) {
 		value, err := host.InfoWithContext(ctx)
 		if err != nil {
 			return apischema.HostInfo{}, err
@@ -35,6 +39,16 @@ func FetchHostInfo(ctx context.Context) (apischema.HostInfo, error) {
 		}
 		return result, nil
 	})
+	if err != nil {
+		return info, err
+	}
+	// The hostname is the one field that changes while a bridge runs, and
+	// hostname.set_hostname runs in the job host, which cannot reach this
+	// cache: read it at every call.
+	if name, err := osHostname(); err == nil {
+		info.Hostname = name
+	}
+	return info, nil
 }
 
 func GetCurrentServerTime(ctx context.Context) (string, error) {

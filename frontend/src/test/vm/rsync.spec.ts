@@ -1,14 +1,24 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test } from "@playwright/test";
-
-import { bridgeCall, signIn, signOutIfSignedIn, vmDistro, vmSsh } from "./vm";
+import {
+  expect,
+  test,
+  bridgeCall,
+  signIn,
+  signOutIfSignedIn,
+  vmDistro,
+  vmSsh,
+} from "./vm";
 
 // docs/rsync-backups.md: the read-only module of LinuxIO's rsync service,
 // read by a client on the VM itself, which the module lets in beside the NAS.
 // On Fedora SELinux keeps the daemon out of a folder not labelled for it
 // until the page's button turns rsync_export_all_ro on
 // (docs/shared-folders.md, "SELinux").
+
+// The denial the test is about: rsync kept out of the folder until the
+// button is pressed.
+test.use({ allowedJournal: /avc:\s+denied .* scontext=\S+:rsync_t:/ });
 
 const FOLDER = "/srv/e2e-rsync";
 const PASSWORD = "Rsync-e2e-Pass1";

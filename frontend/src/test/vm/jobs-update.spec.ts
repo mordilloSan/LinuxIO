@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  type Locator,
+  type Page,
   activeSince,
   bridgeCall,
   checkoutVersion,
@@ -524,7 +526,7 @@ test.describe
 
     // Fedora's dnf5 backend does nothing on a cancel and installs the update
     // (docs/jobs.md, Known limits), so only apt has a cancelled transaction.
-    if (vmDistro === "ubuntu") {
+    if (vmDistro !== "fedora") {
       await test.step("an update cancelled while it downloads leaves A installed and running", async () => {
         const began = Date.now();
         // apt reads the whole package to check it before it hands it to
@@ -939,17 +941,17 @@ test.describe
       expect((await jobRecord(id))?.state).toBe("completed");
     }
     // The history page shows the update finished, and the tries before it
-    // that did not go through: the failed one and, on Ubuntu, the cancelled.
+    // that did not go through: the failed one and, with apt, the cancelled.
     await page.goto("/history");
     const updateRow = page
       .getByRole("table", { name: "Job history" })
       .getByRole("row")
       .filter({ hasText: "Updating packages" });
-    await ui(updateRow).toHaveCount(vmDistro === "ubuntu" ? 3 : 2);
+    await ui(updateRow).toHaveCount(vmDistro === "fedora" ? 2 : 3);
     await ui(updateRow.filter({ hasText: "Completed" })).toHaveCount(1);
     await ui(updateRow.filter({ hasText: "Failed" })).toHaveCount(1);
     await ui(updateRow.filter({ hasText: "Cancelled" })).toHaveCount(
-      vmDistro === "ubuntu" ? 1 : 0,
+      vmDistro === "fedora" ? 0 : 1,
     );
     await signOut(page);
 

@@ -163,21 +163,28 @@ func installCapability(ctx context.Context, task *bridgeipc.Task, user session.U
 		}
 	}
 
-	if service != "" {
-		if spec.Install.EnableService {
-			reportProgress(task, stageEnableService, fmt.Sprintf("Enabling %s", service), pctEnable)
-			slog.Debug("enabling capability service", "capability", name, "unit", service)
-			if err := capabilityEnableService(ctx, service); err != nil {
-				return apischema.InstallCapabilityResult{}, fmt.Errorf("enable %s: %w", service, err)
+	// A capability may name several units, as its packages are named. Each
+	// stage goes through all of them, so the progress only moves forward.
+	units := strings.Fields(service)
+	if spec.Install.EnableService {
+		for _, unit := range units {
+			reportProgress(task, stageEnableService, fmt.Sprintf("Enabling %s", unit), pctEnable)
+			slog.Debug("enabling capability service", "capability", name, "unit", unit)
+			if err := capabilityEnableService(ctx, unit); err != nil {
+				return apischema.InstallCapabilityResult{}, fmt.Errorf("enable %s: %w", unit, err)
 			}
 		}
-		reportProgress(task, stageStartService, fmt.Sprintf("Starting %s", service), pctStart)
-		slog.Debug("starting capability service", "capability", name, "unit", service)
-		if err := capabilityStartService(ctx, service); err != nil {
-			return apischema.InstallCapabilityResult{}, fmt.Errorf("start %s: %w", service, err)
+	}
+	for _, unit := range units {
+		reportProgress(task, stageStartService, fmt.Sprintf("Starting %s", unit), pctStart)
+		slog.Debug("starting capability service", "capability", name, "unit", unit)
+		if err := capabilityStartService(ctx, unit); err != nil {
+			return apischema.InstallCapabilityResult{}, fmt.Errorf("start %s: %w", unit, err)
 		}
-		reportProgress(task, stageWaitActive, fmt.Sprintf("Waiting for %s to become active", service), pctWait)
-		if err := capabilityWaitServiceActive(ctx, service, serviceActiveTimeout); err != nil {
+	}
+	for _, unit := range units {
+		reportProgress(task, stageWaitActive, fmt.Sprintf("Waiting for %s to become active", unit), pctWait)
+		if err := capabilityWaitServiceActive(ctx, unit, serviceActiveTimeout); err != nil {
 			return apischema.InstallCapabilityResult{}, err
 		}
 	}

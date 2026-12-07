@@ -348,7 +348,7 @@ left as it is.
 | Oldest protocol | `server min protocol`: SMB2 or SMB3 | An older one set by hand (NT1) is shown, and must be replaced to save |
 | Encryption | `server smb encrypt`: off, when the client asks (Samba's default), asked of every client, required | |
 | Show this server to Macs in Finder | `multicast dns register` | Needs the `avahi` capability; a change restarts `smbd`, which announces itself when it starts |
-| Show this server to Windows in Network | the WS-Discovery service: on is shown while it runs, and a save has it run now and start at boot, or neither, changing whichever of the two is not as asked | Needs the `wsdd` capability: `wsdd-server.service` (Debian 13, Ubuntu 25.04 on) or `wsdd.service` |
+| Show this server to Windows in Network | the WS-Discovery service: on is shown while it runs, and a save has it run now and start at boot, or neither, changing whichever of the two is not as asked | Needs the `wsdd` capability: `wsdd-server.service` (Ubuntu 25.04 on) or `wsdd.service` (Fedora, and the releases before); Debian 13 has neither |
 
 The protocol and the encryption are for connections made from then on, which
 a reload gives.
@@ -477,7 +477,9 @@ work without LinuxIO and stay, as does an SELinux boolean turned on with the
   until the folder is saved again.
 - On Debian 12 and Ubuntu 24.04 the WS-Discovery service is in the package
   `wsdd`, which the capability's Install does not name; installed by hand,
-  it is detected.
+  it is detected. Debian 13 has no package for it, only `wsdd2`, which
+  LinuxIO does not drive: the setting stays off there and a save that asks
+  for it is refused ([backlog](./TODO/backlog.md)).
 - A table change does not reach what is already inside the folder for
   local and NFS use (see [Change, stop sharing](#change-stop-sharing)).
 - When Samba's user list cannot be read (`pdbedit` fails), deleting a user

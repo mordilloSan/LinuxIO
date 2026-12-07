@@ -12,6 +12,8 @@ import type {
   TestResult,
 } from "@playwright/test/reporter";
 
+import { ROUTE_MODES } from "../src/api/generated/route-metadata";
+
 // The reporter of the VM specs (make test-vm-browser, make
 // test-vm-browser-rerun), which run one Playwright worker for each VM. Every result names its VM, and what a spec
 // prints is held until its test ends and printed under it, so lines of two VMs
@@ -34,6 +36,45 @@ const logPath = path.join(
   logDirectory,
   process.env.LINUXIO_VM_LOG ?? "test-vm-browser.log",
 );
+
+// The routes the specs have seen complete on this distribution, from the
+// files their journal check leaves (routesDir in src/test/vm/vm.ts), against
+// every route there is. Narrowed runs add up, so the count is of the tests
+// run so far; it writes the routes none completed to never-completed.txt.
+// The root suites call handlers below the routes and do not count here.
+function routeCoverage(): string[] {
+  const folder = path.join(
+    repositoryRoot,
+    ".cache/vm-routes",
+    process.env.LINUXIO_VM_DISTRO || "ubuntu",
+  );
+  if (!fs.existsSync(folder)) return [];
+  const seen = new Set<string>();
+  for (const entry of fs.readdirSync(folder, { recursive: true })) {
+    const file = path.join(folder, String(entry));
+    if (path.dirname(file) === folder || !file.endsWith(".txt")) continue;
+    for (const route of fs.readFileSync(file, "utf8").split("\n"))
+      seen.add(route);
+  }
+  const never: string[] = [];
+  const counts: string[] = [];
+  for (const mode of ["mutation", "duplex", "call"]) {
+    const routes = Object.entries(ROUTE_MODES)
+      .filter(([, m]) => m === mode)
+      .map(([route]) => route);
+    const missing = routes.filter((route) => !seen.has(route));
+    counts.push(
+      `${routes.length - missing.length} of ${routes.length} ${mode} routes`,
+    );
+    never.push(...missing.map((route) => `${mode} ${route}`));
+  }
+  const list = path.join(folder, "never-completed.txt");
+  fs.writeFileSync(list, never.join("\n") + "\n");
+  return [
+    `completed by the specs run so far: ${counts.join(", ")}`,
+    `the others: ${fromRoot(list)}`,
+  ];
+}
 
 const tty = process.stdout.isTTY;
 const useColor = tty && !process.env.NO_COLOR;
@@ -285,6 +326,7 @@ export default class VmReporter implements Reporter {
       "",
       `${green(`${passed} passed`)}, ${skipped ? dim(`${skipped} skipped`) : "0 skipped"}, ${failed ? red(`${failed} failed`) : "0 failed"} in ${minutes(result.duration)}${ending}`,
       dim(`every line in full: ${fromRoot(logPath)}`),
+      ...routeCoverage().map(dim),
     );
     this.print(out);
   }

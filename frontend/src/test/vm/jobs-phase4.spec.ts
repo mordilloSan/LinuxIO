@@ -1,6 +1,7 @@
-import { expect, test, type Locator } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  type Locator,
   createSchedule,
   ensurePool,
   MiB,
@@ -20,6 +21,7 @@ import {
   trayJob,
   uniqueName,
   unitOf,
+  vmDistro,
   vmSsh,
   waitForIdle,
   waitForRun,
@@ -35,7 +37,10 @@ import {
 const SNAPSHOT = "scheduled.btrfs_snapshot";
 const DOCKER_UPDATE = "scheduled.docker_update";
 const SYSTEM_UPDATE = "scheduled.system_update";
-const SYSTEM_UPDATE_UNIT = "apt-daily-upgrade.service";
+const SYSTEM_UPDATE_UNIT =
+  vmDistro === "fedora"
+    ? "dnf5-automatic.service"
+    : "apt-daily-upgrade.service";
 const SNAPSHOT_UNIT = "linuxio-btrfs-snapshot.service";
 const REPLICATE_UNIT = "linuxio-btrfs-replicate.service";
 const DOCKER_UPDATE_UNIT = "linuxio-docker-update.service";

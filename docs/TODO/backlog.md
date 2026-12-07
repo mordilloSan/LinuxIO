@@ -55,9 +55,42 @@ after a change that issues ioctls).
   there, which is the owner's call
   ([Indexer](../indexer.md#fixed-policy-and-configuration)).
 
+- **checked**: a reload, or a first open, of the Updates page while
+  PackageKit runs a transaction leaves the whole page behind its loader,
+  with nothing on it usable (the tray, the sidebar), until PackageKit
+  answers. The route's loader waits for `updates.get_updates_basic`
+  (`routes/_authenticated/updates/index.tsx`; the dashboard's loader asks
+  for the same), and the 15 s limit of `getUpdatesBasic`
+  (`backend/bridge/handlers/packages/updates.go`) covers only the collection
+  of the answer: `CreateTransaction` and `GetUpdates` wait on D-Bus for as
+  long as PackageKit is in dpkg. Seen in `jobs-phase2.spec.ts` on Ubuntu and
+  Debian: the route completed after 21.9 s, at the transaction's end, in
+  the runs where the tray could not be opened, and failed at 15 s in the
+  others. A long update holds the page for as long as it runs.
+
 ## Tests that are missing
 
 ## Needs the owner
+
+- **checked**: on Debian 13 the Windows discovery capability cannot be
+  installed. Its Install names `wsdd-server`, and Debian 13 has neither that
+  package nor `wsdd` (`apt-cache madison` on the Debian test VM, 2026-12-07);
+  it has `wsdd2`, another program with a unit of its own, `wsdd2.service`,
+  which also answers LLMNR. The page then keeps "Show this server to Windows
+  in Network" off, and a save that asks for it is refused with 409
+  ([Shared Folders](../shared-folders.md#the-smb-service)). To decide: drive
+  `wsdd2` on Debian (a third unit name, a package per distribution in the
+  capability's Install, and a check from a Windows client), or say on the
+  page that Debian has no package for it.
+
+- **checked**: on Fedora every password LinuxIO sets logs an SELinux
+  denial, `avc: denied { nnp_transition }` from `unconfined_service_t` to
+  `passwd_t` (`accounts.spec.ts`, 2026-12-07). The job host runs with
+  `NoNewPrivileges=yes`, under which SELinux refuses the program's own
+  domain; it then runs in the job host's domain and the password is set. To
+  decide: leave the line in the audit log, or give the transition in
+  `packaging/selinux/linuxio.cil`, which adds a permission to a domain that
+  is not LinuxIO's.
 
 ## Needs a real machine or a measurement
 

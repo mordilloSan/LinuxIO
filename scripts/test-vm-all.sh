@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# make test-vm-all: Ubuntu's root suites and browser specs, then Fedora's, one
-# target after another, ending with each one's result and time and the totals
+# make test-vm-all: Ubuntu's root suites and browser specs, then Debian's, then
+# Fedora's, one target after another, ending with each one's result and time and the totals
 # of the browser runs. See test-vm-all in mk/vm.mk for what it runs and why.
 # Usage: test-vm-all.sh REPO_ROOT LOG_DIR   (MAKE from the environment)
 set -uo pipefail
@@ -9,20 +9,32 @@ repo_root="$1" log_dir="$2"
 make_cmd="${MAKE:-make}"
 shown="${log_dir#"$repo_root"/}"
 
-# A host with no libvirt would fail all four the same way, each after its build.
+# A host with no libvirt would fail all six the same way, each after its build.
 "$make_cmd" --no-print-directory check-vm-host || exit 1
 
-failed=0 stopped=0 recap=()
+failed=0 stopped=0 recap=() before=
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then ok=$'\e[32m✓\e[0m' bad=$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
 # Ctrl-C reaches the target running too; the loop ends once it has stopped.
 trap 'stopped=1' INT
-for run in "ubuntu backend root suites" "ubuntu browser browser specs" "fedora backend root suites" "fedora browser browser specs"; do
+for run in "ubuntu backend root suites" "ubuntu browser browser specs" "debian backend root suites" "debian browser browser specs" "fedora backend root suites" "fedora browser browser specs"; do
 	read -r distro kind label <<<"$run"
 	name="$(printf '%-7s %-14s' "$distro" "$label")"
 	if ((stopped)); then
 		recap+=("  – $name not run")
 		continue
 	fi
+	# A VM that is shut off keeps what its data disks hold on the tmpfs, and
+	# the VMs of three distributions together fill it: the VMs of the one
+	# before are reverted, which makes their data disks new.
+	if [[ -n $before && $before != "$distro" ]]; then
+		"$make_cmd" --no-print-directory vm-reset DISTRO="${before#ubuntu}" >/dev/null 2>&1 ||
+			echo "test-vm-all: $before's VMs were not reverted and still hold room on the data disks' tmpfs" >&2
+		if ((stopped)); then
+			recap+=("  – $name not run")
+			continue
+		fi
+	fi
+	before=$distro
 	logs="$log_dir/$distro-$kind"
 	rm -rf "$logs" && mkdir -p "$logs" || exit 1
 	begun=$EPOCHSECONDS code=0

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, type Page, test } from "@playwright/test";
-
 import {
+  expect,
+  type Page,
+  test,
   bridgeCall,
   rig,
   signIn,
@@ -11,6 +12,12 @@ import {
   vmDistro,
   vmSsh,
 } from "./vm";
+
+// Ubuntu's wg-quick profile refuses its own reads of /etc/passwd,
+// /etc/nsswitch.conf and /proc/N/cgroup at every start of the unit, and its
+// change of profile for wg under the job host's NoNewPrivileges, the one
+// wg-quick down LinuxIO still runs there (docs/wireguard.md, Known limits).
+test.use({ allowedJournal: /apparmor="DENIED".* profile="wg-quick" / });
 
 // A WireGuard interface goes up and down through wg-quick@<name>.service
 // (docs/wireguard.md). On Ubuntu wg-quick is confined by an AppArmor profile
@@ -241,8 +248,9 @@ test("an interface goes up, down and away through its unit, also after a reboot"
     "ip -o -4 route show default | awk '{ print $5; exit }'",
   );
 
-  if (vmDistro !== "fedora") {
+  if (vmDistro === "ubuntu") {
     // Without the profile the checks below would prove nothing about it.
+    // Debian and Fedora ship no profile for wg-quick.
     expect(
       await sh(
         "sudo grep -c '^wg-quick ' /sys/kernel/security/apparmor/profiles || true",
@@ -438,7 +446,7 @@ test("an interface goes up, down and away through its unit, also after a reboot"
       { name: IFACE },
       randomUUID(),
     );
-    if (vmDistro === "fedora") {
+    if (vmDistro !== "ubuntu") {
       expect(down.error ?? "", "down outside the unit").toBe("");
     } else {
       expect(down.status, "down outside the unit").toBe("error");

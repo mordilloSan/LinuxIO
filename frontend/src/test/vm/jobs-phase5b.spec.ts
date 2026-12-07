@@ -4,9 +4,6 @@ import {
   test,
   type Locator,
   type Page,
-} from "@playwright/test";
-
-import {
   bridgeCall,
   clickInScheduleRow,
   createSchedule,

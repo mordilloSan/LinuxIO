@@ -109,17 +109,9 @@ vm-destroy: ## Delete the test VM (VM=2 for another) and its volumes
 # first and the short ones fill in around them.
 vm_test_dir := $(cache_dir)/vm
 vm_suites := memory btrfs indexer docker packagekit relay userconfig filebrowser network
-# What is written for Fedora as well: the other suites and specs do things
-# with apt or were never run there. With DISTRO=fedora these are what
-# test-vm-backend and test-vm-browser run when SUITES and PLAYWRIGHT_ARGS name
-# nothing; add a suite or a spec here once it passes on Fedora. btrfs passes
-# there but for TestBtrfsRebuildProofIntegration and
-# TestBtrfsAutoRebuildIntegration, and btrfs-rebuild.spec.ts fails, all three
-# written for kernel 7.0's handling of a disk pulled off the bus
-# (docs/TODO/e2e-testing.md, "Distributions").
-vm_fedora_suites := memory indexer docker packagekit relay userconfig filebrowser network
-vm_fedora_specs := login.spec.ts capability-install.spec.ts package-repository.spec.ts indexer.spec.ts wireguard.spec.ts docker-host-ip-wait.spec.ts network-bridge-nm.spec.ts jobs-phase3.spec.ts jobs-phase4b.spec.ts jobs-journal.spec.ts shared-folders.spec.ts rsync.spec.ts
-SUITES ?= $(if $(filter fedora,$(DISTRO)),$(vm_fedora_suites),$(vm_suites))
+# Every distribution runs every suite and spec: what one cannot run skips
+# itself there, with its reason (test.skip in the spec, t.Skip in the test).
+SUITES ?= $(vm_suites)
 # The bridge-to-job-host relay tests (backend/bridge/cmd/jobs_relay_test.go).
 RELAY_ROOT_RUN := ^Test(Bridge(Forwards|Fails|Watch|Events|Reports)|PrivilegedBridgeUsesRootHost|Relay|UpdatePendingMessage)
 # The memory suite's zram tool, the profile's when empty: zram-tools on Ubuntu,
@@ -268,7 +260,7 @@ endef
 # (jobs-update.spec.ts, package A to package B from the VM's signed
 # repository) needs a VM reverted to clean, with no LinuxIO
 # (playwright.vm.config.ts).
-vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,--project=specs) $(if $(PLAYWRIGHT_ARGS),$(PLAYWRIGHT_ARGS),$(if $(filter fedora,$(DISTRO)),$(vm_fedora_specs)))
+vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,--project=specs) $(PLAYWRIGHT_ARGS)
 
 test-vm-browser-rerun: ensure-node setup-frontend check-frontend-browser ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
 	@set -e
@@ -308,18 +300,18 @@ test-vm-browser: check-frontend-browser build-nocheck vm-update-build ensure-nod
 	@$(call vm_browser_specs,$$vm_set,$(vm_specs_args))
 	@$(if $(PLAYWRIGHT_ARGS),,$(vm_release_update))
 
-# Everything the test VMs run, one target after another: Ubuntu's root suites
-# and browser specs, then Fedora's (vm_fedora_suites, vm_fedora_specs and the
-# release-update spec). A failure does not end it, since none of the four
-# needs another: each reverts its VMs, and Fedora's VMs are not Ubuntu's.
+# Everything the test VMs run, one target after another: the root suites and
+# the browser specs (with the release-update spec) on Ubuntu, then Debian,
+# then Fedora. A failure does not end it, since none of the six needs
+# another: each reverts its VMs, and each distribution has VMs of its own.
 # Each writes its logs to a folder of its own under vm_all_logs, emptied as it
-# starts, so the four keep theirs and a total read from one is that run's; a
+# starts, so the six keep theirs and a total read from one is that run's; a
 # browser run's screenshots and traces go in its results/ there too.
 # The run ends with each one's result and time and the totals of the browser
 # runs, and fails when one failed. Ctrl-C ends it once the target running
 # stops, and the rest are shown as not run. It takes no SUITES,
-# PLAYWRIGHT_ARGS or DISTRO: a narrowed run is a run of one of the four.
+# PLAYWRIGHT_ARGS or DISTRO: a narrowed run is a run of one of the six.
 vm_all_logs := $(cache_dir)/test-logs/test-vm-all
-test-vm-all: ## Run the root suites and the browser specs in the test VMs on Ubuntu, then on Fedora what is written for it, and end with the result of each
+test-vm-all: ## Run the root suites and the browser specs in the test VMs on Ubuntu, then Debian, then Fedora, and end with the result of each
 	@$(if $(filter command line environment,$(origin SUITES) $(origin PLAYWRIGHT_ARGS))$(strip $(DISTRO)),echo "❌ test-vm-all takes no SUITES or PLAYWRIGHT_ARGS or DISTRO: run test-vm-backend or test-vm-browser for a narrowed run" >&2; exit 1)
 	@MAKE="$(MAKE)" "$(scripts_dir)/test-vm-all.sh" "$(repo_root)" "$(vm_all_logs)"

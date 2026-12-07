@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, type Page, test } from "@playwright/test";
-
 import {
+  expect,
+  type Page,
+  test,
   type BridgeResult,
   bridgeCall,
   rig,

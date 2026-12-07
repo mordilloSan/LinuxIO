@@ -201,6 +201,60 @@ func TestRunCapabilityProcessCancelStopsPipeHoldingChild(t *testing.T) {
 	}
 }
 
+// The RHEL family's libvirt package starts none of its sockets; Debian's has
+// one daemon.
+func TestInstallCapabilityStartsEveryLibvirtSocketOnRHEL(t *testing.T) {
+	originalFamily := capabilityDistroFamily
+	originalPackage := capabilityInstallPackage
+	originalEnable := capabilityEnableService
+	originalStart := capabilityStartService
+	originalWait := capabilityWaitServiceActive
+	originalDetect := capabilityDetectWithRetry
+	t.Cleanup(func() {
+		capabilityDistroFamily = originalFamily
+		capabilityInstallPackage = originalPackage
+		capabilityEnableService = originalEnable
+		capabilityStartService = originalStart
+		capabilityWaitServiceActive = originalWait
+		capabilityDetectWithRetry = originalDetect
+	})
+	capabilityInstallPackage = func(context.Context, string, pkgUpdateReporter) error { return nil }
+	capabilityDetectWithRetry = func(context.Context, capabilities.CapabilitySpec, session.User, time.Duration) (bool, string) {
+		return true, ""
+	}
+	var units []string
+	capabilityEnableService = func(_ context.Context, service string) error {
+		units = append(units, "enable:"+service)
+		return nil
+	}
+	capabilityStartService = func(_ context.Context, service string) error {
+		units = append(units, "start:"+service)
+		return nil
+	}
+	capabilityWaitServiceActive = func(context.Context, string, time.Duration) error { return nil }
+
+	for family, want := range map[string][]string{
+		"debian": {"enable:libvirtd.service", "start:libvirtd.service"},
+		"rhel": {
+			"enable:virtqemud.socket", "enable:virtnetworkd.socket", "enable:virtstoraged.socket",
+			"enable:virtnodedevd.socket", "enable:virtsecretd.socket", "enable:virtinterfaced.socket",
+			"enable:virtnwfilterd.socket",
+			"start:virtqemud.socket", "start:virtnetworkd.socket", "start:virtstoraged.socket",
+			"start:virtnodedevd.socket", "start:virtsecretd.socket", "start:virtinterfaced.socket",
+			"start:virtnwfilterd.socket",
+		},
+	} {
+		units = nil
+		capabilityDistroFamily = func() string { return family }
+		if _, err := installCapability(context.Background(), nil, session.User{}, "libvirt"); err != nil {
+			t.Fatalf("%s: installCapability: %v", family, err)
+		}
+		if !slices.Equal(units, want) {
+			t.Fatalf("%s: units = %v, want %v", family, units, want)
+		}
+	}
+}
+
 func TestInstallCapabilityInstallsAvahiNSSBeforeServiceActions(t *testing.T) {
 	originalFamily := capabilityDistroFamily
 	originalPackage := capabilityInstallPackage

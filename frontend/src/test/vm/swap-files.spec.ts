@@ -1,6 +1,13 @@
-import { expect, type Page, test } from "@playwright/test";
-
-import { signIn, signOutIfSignedIn, stopAptRuns, vmDistro, vmSsh } from "./vm";
+import {
+  expect,
+  type Page,
+  test,
+  signIn,
+  signOutIfSignedIn,
+  stopAptRuns,
+  vmDistro,
+  vmSsh,
+} from "./vm";
 
 // The swap file LinuxIO creates, resizes and removes from the dashboard's
 // Memory overflow dialog (docs/memory.md, "The dialog"), driven through the
@@ -207,8 +214,8 @@ let saved: { sysctls: string; zswap: string; files: string } | undefined;
 test.describe
   .serial("LinuxIO's swap file from the Memory overflow dialog", () => {
   test.skip(
-    vmDistro !== "ubuntu",
-    "Ubuntu only: its clean image has an ext4 root and no swap",
+    vmDistro === "fedora",
+    "Ubuntu and Debian only: their clean image has an ext4 root and no swap",
   );
 
   test.beforeAll(async () => {

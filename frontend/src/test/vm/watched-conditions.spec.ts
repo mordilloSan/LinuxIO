@@ -1,6 +1,12 @@
-import { expect, type Page, test } from "@playwright/test";
-
-import { bridgeCall, signIn, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  expect,
+  type Page,
+  test,
+  bridgeCall,
+  signIn,
+  signOutIfSignedIn,
+  vmSsh,
+} from "./vm";
 
 // docs/watched-conditions.md: linuxio-worker check, run by the unit the
 // package installs, raises an alert for a filesystem that is full and for a

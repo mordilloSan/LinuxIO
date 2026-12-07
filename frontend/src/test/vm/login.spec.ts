@@ -1,6 +1,4 @@
-import { expect, test } from "@playwright/test";
-
-import { signIn, signOut } from "./vm";
+import { expect, test, signIn, signOut } from "./vm";
 
 test("signs in, sees the dashboard and signs out", async ({ page }) => {
   await signIn(page);

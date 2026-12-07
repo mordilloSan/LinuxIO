@@ -7,7 +7,7 @@ were proposed and turned down, each with its reason, are in
 
 Plans for things that are not built yet each have their own document:
 
-- [Frontend test coverage](./e2e-testing.md)
+- [End-to-end tests](./e2e-testing.md): the mutations no VM spec completes yet, and what else the VM tests lack
 
 ## Dependency maintenance
 

@@ -1896,6 +1896,70 @@ esac
 	return args
 }
 
+// Debian 13's Compose (2.26.1) refuses --progress=json for every command.
+func TestRunComposeProjectFallsBackToPlainProgress(t *testing.T) {
+	composeJSONRefused.Store(false)
+	t.Cleanup(func() { composeJSONRefused.Store(false) })
+	dir := t.TempDir()
+	args := filepath.Join(dir, "args")
+	script := "#!/bin/sh\necho \"$*\" >> " + args + "\n" +
+		"case \"$*\" in *--progress=json*) echo 'unsupported --progress value \"json\"' >&2; exit 1 ;; esac\n" +
+		"echo done\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	target := ComposeTarget{Name: "media", ConfigFiles: []string{"compose.yml"}}
+
+	var lines []string
+	emit := func(_, message string, _ *ComposeProgress) { lines = append(lines, message) }
+	for range 2 {
+		if err := RunComposeProject(t.Context(), target, emit, "up", "-d"); err != nil {
+			t.Fatalf("RunComposeProject: %v", err)
+		}
+	}
+	// The refusal is asked for once and never shown; the second run goes
+	// straight to plain.
+	want := []string{
+		"compose --progress=json --project-name media --file compose.yml up -d",
+		"compose --progress=plain --project-name media --file compose.yml up -d",
+		"compose --progress=plain --project-name media --file compose.yml up -d",
+	}
+	if got := composeCommandsRun(t, args); !slices.Equal(got, want) {
+		t.Fatalf("commands = %q, want %q", got, want)
+	}
+	if !slices.Equal(lines, []string{"done", "done"}) {
+		t.Fatalf("lines = %q, want the two runs' output without the refusal", lines)
+	}
+}
+
+// The refusal's text in the output of a command that ran and failed is not a
+// refusal: the command is not run a second time.
+func TestRunComposeProjectDoesNotRerunACommandThatRan(t *testing.T) {
+	composeJSONRefused.Store(false)
+	t.Cleanup(func() { composeJSONRefused.Store(false) })
+	dir := t.TempDir()
+	args := filepath.Join(dir, "args")
+	script := "#!/bin/sh\necho \"$*\" >> " + args + "\n" +
+		"echo 'Container web  Recreate'\necho 'hook said: unsupported --progress value \"json\"' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	target := ComposeTarget{Name: "media", ConfigFiles: []string{"compose.yml"}}
+
+	if err := RunComposeProject(t.Context(), target, nil, "up", "-d"); err == nil {
+		t.Fatal("RunComposeProject succeeded, want the command's failure")
+	}
+	want := []string{"compose --progress=json --project-name media --file compose.yml up -d"}
+	if got := composeCommandsRun(t, args); !slices.Equal(got, want) {
+		t.Fatalf("commands = %q, want %q", got, want)
+	}
+	if composeJSONRefused.Load() {
+		t.Fatal("json progress marked refused by a command that ran")
+	}
+}
+
 // composeCommandsRun is each command line the fake Compose CLI recorded.
 func composeCommandsRun(t *testing.T, args string) []string {
 	t.Helper()
@@ -1956,7 +2020,7 @@ func TestRebuildComposeContainerLeavesAContainerWhoseImageDidNotChange(t *testin
 	commands := composeCommandsRun(t, args)
 	// Reading the settings validates the project: no second `config`.
 	want := []string{
-		"compose --progress=json --project-name media --file compose.yml config --format json web",
+		"compose --progress=plain --project-name media --file compose.yml config --format json web",
 		"compose --progress=plain --project-name media --file compose.yml build --pull web",
 	}
 	if !slices.Equal(commands, want) {
