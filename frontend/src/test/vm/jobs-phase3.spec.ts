@@ -45,6 +45,13 @@ const CANCEL_CRAWL = 2 * MiB;
 
 test.afterEach(({ page }) => signOutIfSignedIn(page));
 
+// The data disks are in the host's memory, and what a test deleted from the
+// pool stays there until the pool says so: a trim after each test gives it
+// back at once (7 GiB held after the file's last test, 2 GiB with the trim).
+test.afterEach(() =>
+  vmSsh(`sudo fstrim ${POOL_MOUNT} 2>/dev/null; true`).catch(() => undefined),
+);
+
 /** The test pool's member disks, such as /dev/vdb. */
 const poolDisks = async () =>
   (
@@ -570,6 +577,8 @@ test("a replace cut by a power loss is resumed by the kernel and followed to the
       job.id,
     );
     expect(await poolDisks()).toEqual(["/dev/vdb", target].sort());
+    // The disk the pool gave up still holds its copy in the host's memory.
+    await vmSsh(`sudo blkdiscard -f ${source}`);
   } finally {
     await throttle(0, [target.slice("/dev/".length)]);
     // Cleanup only: a pool the boot check left unmounted is mounted by hand,

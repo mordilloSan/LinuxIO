@@ -448,11 +448,18 @@ every test VM hold together:
   VMs did, on a 16 GiB tmpfs): the rig then reports `Domain is already
   active` for a paused VM, and `df /var/lib/libvirt/linuxio-e2e-ram` shows
   it. `make vm-destroy` the VMs of a distribution before running another's.
-  One run comes close by itself: by its resync test `jobs-phase3.spec.ts`
-  held 11 GiB on its VM's data disks (measured on Fedora, 2026-12-07), and
-  each other VM whose spec made the `e2e` pool holds 2 GiB, which is 15 GiB
-  with three VMs. A run that ends with a VM paused wants a larger tmpfs
-  (`size=` on its `/etc/fstab` line, then a remount) or `VMS=2`.
+- What a test deletes from a pool stays on the tmpfs until the pool is
+  trimmed, and a disk a replace swapped out keeps its copy until it is
+  discarded: without either `jobs-phase3.spec.ts` peaked at 9.0 GiB on its
+  VM's data disks and left 7.0 GiB there (Ubuntu, 2026-12-07; 11 GiB on
+  Fedora). The spec trims the pool after each test (`fstrim`) and discards
+  the swapped-out disk (`blkdiscard`), which makes that a peak of 7.9 GiB,
+  in its resync test, and 2.1 GiB between tests and at the end. Every other
+  VM whose spec made the `e2e` pool holds 2.1 GiB, so a run on six VMs comes
+  to about 18.4 GiB. A run that ends with a VM paused wants a larger tmpfs
+  (`size=` on its `/etc/fstab` line, then a remount), which leaves memory for
+  fewer VMs, or fewer VMs (`VMS=`). A spec that writes gigabytes to a pool
+  does the same.
 - A host reboot empties the tmpfs. The next start of a VM makes its data
   disks again, blank, and says so; a VM that kept a pool on them (`VM_KEEP=1`,
   `make vm-install`) needs `make vm-reset`.
@@ -613,10 +620,15 @@ a `test-vm-<suite>` run, and for the others as many as the host's threads allow,
 two for each VM, less the test VMs that run or that other targets hold
 (`test-vm-backend` no more than it has suites), or `VMS`.
 
-It takes a VM only when the memory has room for it: 4 GiB for each of the run's
-VMs and 1.5 GiB kept for the host, where other test VMs count as spent (what
-the running ones have not used yet, and 4 GiB for each one another target holds
-that is off or still being created, since its target will start it).
+It takes a VM only when the memory has room for it: 4.5 GiB for each of the
+run's VMs (its 4 GiB and half a GiB of margin, since a running VM holds a
+little more than it was given and the host's memory moves between the pick and
+the starts) and 1.5 GiB kept for the host, where other test VMs count as spent
+(what the running ones have not used yet, and 4 GiB for each one another target
+holds that is off or still being created, since its target will start it), and
+so does the room left on the data disks' tmpfs. Without the margin a run that
+planned six VMs with the memory exactly there had the sixth refused at its
+start, 1.1 GiB short.
 
 A VM that runs with no target holding it was left up to look at (`VM_KEEP=1`,
 or a target killed before its trap), so it is left alone. Picking and locking
@@ -627,7 +639,7 @@ Its first line says what it took, why no more and the memory it counted, and
 the run goes on with what it got: `linuxio-vm: VM 2 for this run; in use:
 linuxio-e2e; memory: 14.4 GiB available, less 4.0 GiB for other test VMs and
 1.5 GiB kept for the host; VM=2 names it again`, or `VM 2 for this run, 1 of 3
-wanted (another VM needs 4.0 GiB and 3.5 GiB is left); ...`. With none it
+wanted (another VM needs 4.5 GiB and 3.5 GiB is left); ...`. With none it
 fails, naming the busy VMs and what the memory check found. A first line that
 takes a VM holding a build says so (`VM 1 held an installed build, which the
 revert removes`).
@@ -670,9 +682,9 @@ release-update spec boots the first one again (not with `VM_KEEP=1`).
 ### Known limits
 
 - A run counts the memory when it picks, and each start checks again: a
-  start can still be refused, failing the run, when memory went elsewhere
-  meanwhile, or at the edge of what the host has, since a running VM holds a
-  little more than its 4 GiB. A busy VM that is off, or still being
+  start can still be refused, failing the run, when more memory went
+  elsewhere meanwhile than the pick's margin of half a GiB for each VM. A
+  busy VM that is off, or still being
   created, counts as 4 GiB to come even when its target only stops or
   reverts it, so a run beside `vm-reset` may take fewer VMs than the host
   holds. Only a run that plans its own number is

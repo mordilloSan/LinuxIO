@@ -138,6 +138,11 @@ readonly VM_MEMORY_GIB=4 VM_VCPUS=4
 # What the host keeps when VMs are counted against its free memory: the
 # browsers of a run and whatever else grows while it lasts.
 readonly HOST_RESERVE_MIB=1536
+# What a run counts for a VM it takes, beyond the VM's memory: a running VM
+# holds a little more than it was given, and the host's memory moves between
+# the pick and the starts. With none, six VMs planned with the memory exactly
+# there had the sixth refused at its start, 1.1 GiB short.
+readonly VM_PLAN_MARGIN_MIB=512
 # What a run that plans its own VMs counts for each: two of the host's threads
 # (nproc: hyperthreads, not cores). The suites and the specs wait on reboots,
 # throttled disks and timers and hardly use the CPU, so a VM's 4 vCPUs, which
@@ -1701,8 +1706,9 @@ lock_vms() {
 # (untouched), and 4 GiB for one that is off or still being created, since
 # its target will start it. A VM that runs with no target holding it was left
 # up to look at (VM_KEEP=1), so it is left alone. Then, while the memory has
-# room for one more (4 GiB for each VM of the run, HOST_RESERVE_MIB for the
-# host and what the data disks may still fill), it takes the free VMs that
+# room for one more (4 GiB and VM_PLAN_MARGIN_MIB for each VM of the run,
+# HOST_RESERVE_MIB for the host and what the data disks may still fill), it
+# takes the free VMs that
 # hold no build install put there, then those that do, which their reset
 # loses, then numbers that do not exist yet, which prepare creates; each in
 # order. WANT is a number, or plan for as many
@@ -1711,12 +1717,13 @@ lock_vms() {
 # and one at least. It says on stderr what it took, why no more and the
 # threads and memory it counted, and fails when it took none.
 pick() {
-	local want=${1:-} threads others=0 room vm_kib reserve_kib avail_kib disks_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
+	local want=${1:-} threads others=0 room vm_kib plan_kib reserve_kib avail_kib disks_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
 	local -a busy=() plain=() built=() missing=() got=() new=() reverted=()
 	local -A spent=() fds=()
 	shift
 	[[ $want =~ ^([0-9]+|plan(:[0-9]+)?)$ ]] || die "usage: pick WANT|plan[:MAX] N:FD..."
 	vm_kib=$((VM_MEMORY_GIB * 1048576)) reserve_kib=$((HOST_RESERVE_MIB * 1024))
+	plan_kib=$((vm_kib + VM_PLAN_MARGIN_MIB * 1024))
 	take_guard
 	avail_kib="$(available_kib)"
 	disks_kib="$(data_disks_left_kib)"
@@ -1754,9 +1761,9 @@ pick() {
 	((want >= 1)) || want=1
 	for n in "${plain[@]}" "${built[@]}" "${missing[@]}"; do
 		((${#got[@]} < want)) || break
-		left_kib=$((avail_kib - others_kib - disks_kib - reserve_kib - ${#got[@]} * vm_kib))
-		if ((left_kib < vm_kib)); then
-			short="another VM needs $(gib "$vm_kib") and $(gib $((left_kib > 0 ? left_kib : 0))) is left"
+		left_kib=$((avail_kib - others_kib - disks_kib - reserve_kib - ${#got[@]} * plan_kib))
+		if ((left_kib < plan_kib)); then
+			short="another VM needs $(gib "$plan_kib") and $(gib $((left_kib > 0 ? left_kib : 0))) is left"
 			break
 		fi
 		got+=("$n")
