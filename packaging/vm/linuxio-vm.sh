@@ -330,6 +330,10 @@ wait_for_shut_off() {
 # running and so took no lock, it refuses to start one.
 connect() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
+	# QEMU pauses a domain whose write the host could not take, which here is
+	# a data disk on a full tmpfs; a start of it only says it is active.
+	[[ "$(domain_state)" != paused ]] ||
+		die "${DOMAIN} is $(v domstate "$DOMAIN" --reason 2>/dev/null | head -n 1): the tmpfs of the data disks ($(v pool-dumpxml "$RAM_POOL" 2>/dev/null | sed -n 's:.*<path>\(.*\)</path>.*:\1:p')) is likely full of what other test VMs hold; make vm-reset (with DISTRO= for theirs) makes those disks new"
 	if [[ "$(domain_state)" != running ]]; then
 		[[ -z ${LINUXIO_VM_NO_START:-} ]] || die "${DOMAIN} stopped, and this command holds no lock to start it; run it again"
 		say "starting ${DOMAIN}"

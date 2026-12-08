@@ -35,6 +35,13 @@
       "finished": "2026-12-08T09:04:10Z",
       "seconds": 434,
       "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+    },
+    "fedora-browser": {
+      "commit": "4e78661550f8318991bf0110020a0cd1eed75470",
+      "finished": "2026-12-08T17:40:45Z",
+      "seconds": 1429,
+      "specs": "134 passed, 2 skipped, 0 failed in 18m 11s",
+      "release-update": "6 passed, 0 skipped, 0 failed in 3m 48s"
     }
   }
 }

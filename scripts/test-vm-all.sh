@@ -41,10 +41,14 @@ for run in "ubuntu backend root suites" "ubuntu browser browser specs" "debian b
 	fi
 	# A VM that is shut off keeps what its data disks hold on the tmpfs, and
 	# the VMs of three distributions together fill it: the VMs of the one
-	# before are reverted, which makes their data disks new.
-	if [[ -n $before && $before != "$distro" ]]; then
-		"$make_cmd" --no-print-directory vm-reset DISTRO="${before#ubuntu}" >/dev/null 2>&1 ||
-			echo "test-vm-all: $before's VMs were not reverted and still hold room on the data disks' tmpfs" >&2
+	# before are reverted, which makes their data disks new. Before the first
+	# run it is the VMs of both others, which an earlier run may have left full.
+	if [[ $before != "$distro" ]]; then
+		for other in ${before:-ubuntu debian fedora}; do
+			[[ $other != "$distro" ]] || continue
+			said="$("$make_cmd" --no-print-directory vm-reset DISTRO="${other#ubuntu}" 2>&1)" || [[ $said == *"does not exist"* ]] ||
+				echo "test-vm-all: $other's VMs were not reverted and still hold room on the data disks' tmpfs" >&2
+		done
 		if ((stopped)); then
 			recap+=("  – $name not run")
 			continue

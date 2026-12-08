@@ -445,9 +445,13 @@ every test VM hold together:
   disk with no room, and its test times out; the host's disk and its other
   VMs are not touched. VMs that are shut off keep what their data disks
   hold there, so VMs of three distributions kept side by side fill it (seven
-  VMs did, on a 16 GiB tmpfs): the rig then reports `Domain is already
-  active` for a paused VM, and `df /var/lib/libvirt/linuxio-e2e-ram` shows
-  it. `make vm-destroy` the VMs of a distribution before running another's.
+  VMs did, on a 16 GiB tmpfs, and on 2026-12-08 the six Fedora VMs of one
+  run and the five Ubuntu VMs of the next on a 22 GiB one, where 42 tests
+  failed and a run hung). A rig command for a paused VM says that it is
+  paused, why (`virsh domstate --reason`) and that the tmpfs is likely full,
+  and `df /var/lib/libvirt/linuxio-e2e-ram` shows it. `make vm-reset
+  DISTRO=...` makes the data disks of a distribution's VMs new before another
+  distribution's run; `make test-vm-all` does it by itself.
 - What a test deletes from a pool stays on the tmpfs until the pool is
   trimmed, and a disk a replace swapped out keeps its copy until it is
   discarded: without either `jobs-phase3.spec.ts` peaked at 9.0 GiB on its
@@ -697,8 +701,12 @@ release-update spec boots the first one again (not with `VM_KEEP=1`).
   (`sudo mount -o remount /var/lib/libvirt/linuxio-e2e-ram`).
 - A tmpfs can be swapped: on a host short of memory the kernel may still
   write data disks to the host's swap.
-- A VM paused by a full tmpfs is not reported as such: its test fails at its
-  own timeout, and `virsh -c qemu:///system domstate --reason` says why.
+- A VM paused by a full tmpfs does not end the run: the test that filled it
+  fails at its own timeout, and each test after it on that VM fails at once
+  with the rig's line that the VM is paused.
+- A rig command a spec starts is ended after 20 minutes (`rig` in `vm.ts`),
+  so one that is stuck fails its test and does not hold the run. What held
+  the run of 2026-12-08 for four hours was not found.
 - Picking counts the VMs of its own release only: a VM of another release
   or distribution that another target holds and has not started yet is not
   counted, so one of the two can be refused at its start.
@@ -1001,9 +1009,11 @@ The runs, as they were made while the profile was built:
 `make test-vm-all` runs six in turn: the root suites and the browser specs
 on Ubuntu, then on Debian, then on Fedora. A failure does not stop it, since
 none of the six needs another (each reverts its VMs, and each distribution
-has VMs of its own). Before the first run of the next distribution it
-reverts the VMs of the one before, so their data disks no longer hold room
-on the tmpfs; the last distribution's VMs stay as their run left them.
+has VMs of its own). Before the first run it makes it reverts the VMs of
+the other two distributions, which an earlier run may have left with full
+data disks, and before the first run of the next distribution those of the
+one before, so their data disks no longer hold room on the tmpfs; the last
+distribution's VMs stay as their run left them.
 
 Each writes its logs to a folder of its own,
 `.cache/test-logs/test-vm-all/DISTRO-backend` or `DISTRO-browser`, emptied as

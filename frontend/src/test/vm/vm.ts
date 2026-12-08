@@ -59,6 +59,9 @@ export async function rig(
   const run = execFileAsync(rigPath, args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
+    // The longest command is off-for 240 with the two boots around it. A
+    // command still going after this is stuck, and would hold the run.
+    timeout: 20 * 60_000,
   });
   run.child.stdin?.end(input);
   return (await run).stdout;
