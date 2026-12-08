@@ -177,6 +177,15 @@ jobs:
             exit 1
           fi
 
+      # The pull request's vm-tests check held the merge to this; here it
+      # holds a publishing run started by hand, before anything is built
+      # (docs/development/releases.md, "The VM test record").
+      - name: Check the record of the VM tests
+        if: steps.ref.outputs.tag != '' && inputs.publish
+        env:
+          TAG: ${{ steps.ref.outputs.tag }}
+        run: scripts/vm-tested.sh check "dev/$TAG"
+
       # The notes are the body gh release-flow open-pr wrote on the release PR,
       # as it stands when this job runs: the PR from dev/<tag> whose merge
       # commit is the commit this run's tag points at. They are read once, so

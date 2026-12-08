@@ -126,6 +126,9 @@ test-packaging-scripts: ## Run host-independent fixture tests of the packaging f
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running signed repository fixture tests...$(COLOR_RESET)"
 	@bash "$(packaging_scripts_dir)/tests/repo-fixtures.sh"
+	@echo ""
+	@$(PRINTC) "$(COLOR_CYAN)🧪 Running VM test record fixture tests...$(COLOR_RESET)"
+	@bash "$(packaging_scripts_dir)/tests/vm-tested-fixtures.sh"
 
 test-indexer-systemd-integration: ## Run the opt-in disposable-host indexer smoke test
 	@"$(packaging_scripts_dir)/tests/systemd-indexer-smoke.sh"

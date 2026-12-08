@@ -628,7 +628,9 @@ every package in `PACKAGES_DIR`.
 `make test-packaging-scripts`, part of `make test`, runs the host-independent
 fixtures: `package-root-fixtures.sh`, `package-version-fixtures.sh`,
 `third-party-notices-fixtures.sh`, `changelog-entry-fixtures.sh`,
-`repo-fixtures.sh` and `package-files-fixtures.sh`, which checks the files both packages ship (how
+`repo-fixtures.sh`, `vm-tested-fixtures.sh` (the record a release carries of
+its VM tests, see [Releases](./development/releases.md#the-vm-test-record))
+and `package-files-fixtures.sh`, which checks the files both packages ship (how
 the units relate to `linuxio.target`, the run-record drop-in, the needrestart
 override, the two PAM files, the SELinux policy's file contexts, the icon
 sets the notices name).

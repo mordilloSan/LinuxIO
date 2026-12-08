@@ -1010,6 +1010,16 @@ the release-update spec). It fails when one of the six failed. Ctrl-C ends it
 once the target running stops, and the recap shows the rest as not run. It
 takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
 
+A run that passed in full on a release branch (`dev/vX.Y.Z`) with everything
+committed writes `packaging/vm/tested.json`, which a release needs
+([Releases](./releases.md#the-vm-test-record)). The run's first line says
+when it will not be recorded, and why: another branch, changes that are
+not committed, or no `jq`. Each of the six runs builds what the tree holds
+as it starts, so the same is looked at before each of them and once more at
+the end, and a commit made or a file left changed in between leaves the run
+unrecorded, with a line that says so. A change made and undone within one of
+the six is not seen.
+
 ### What skips, and why
 
 A test that a distribution cannot run skips itself there and says why, and a
@@ -1730,6 +1740,7 @@ The `Check` workflow (`.github/workflows/lint-test.yml`) runs the parts of
 | `auth-analysis` | `make analyze-auth` |
 | `repo-checks` | `make check-docs check-make-vars check-actions check-systemd test-packaging-scripts` |
 | `host-tests` | `make test-docker-update-integration` and `make test-filebrowser-root`, which need Docker and root and no test VM |
+| `vm-tests` | On a pull request from `dev/v*` into `main` only: `scripts/vm-tested.sh check`, which reads the record of a full `make test-vm-all` ([Releases](./releases.md#the-vm-test-record)) |
 
 The dead-code scan of `make test` is informational and has no job. A check
 added to `make test` gets a job here, or a place in `repo-checks`.

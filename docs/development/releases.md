@@ -105,8 +105,9 @@ on an up-to-date branch, and blocks on CodeQL alerts, so
 GitHub refuses the merge from any client; `gh release-flow merge` also
 refuses while any other check is red or running: `repo-checks` (the docs,
 workflow, Make variable, systemd unit and packaging script checks of
-`make test`) and `host-tests` (the Docker update and root file browser
-tests) are among those until they are added to the ruleset. The Codacy scan
+`make test`), `host-tests` (the Docker update and root file browser
+tests) and `vm-tests` (see "The VM test record") are among those until they
+are added to the ruleset. The Codacy scan
 is not required: its job passes whenever the scan ran, whatever it found.
 
 The release run's jobs, in order; each needs the ones before it, so a
@@ -114,7 +115,7 @@ failure anywhere, in either package format, stops everything after it:
 
 | Job | Runs in | Does | Permissions | Secrets and environment |
 | --- | --- | --- | --- | --- |
-| `prepare` | `ubuntu-latest` (reads files and the API only) | Reads `packaging/build/pins.env`; checks that a publishing run's ref is a `vX.Y.Z` tag; on a tag, reads the release notes from the merged release PR: the PR from `dev/<tag>` whose merge commit is the tagged commit, with the body `gh release-flow open-pr` wrote (see "Release notes"); a publishing run fails when there is none or its body is empty | `contents: read`, `pull-requests: read` | none |
+| `prepare` | `ubuntu-latest` (reads files and the API only) | Reads `packaging/build/pins.env`; checks that a publishing run's ref is a `vX.Y.Z` tag, and that the tag holds the VM test record of its own code (see "The VM test record"); on a tag, reads the release notes from the merged release PR: the PR from `dev/<tag>` whose merge commit is the tagged commit, with the body `gh release-flow open-pr` wrote (see "Release notes"); a publishing run fails when there is none or its body is empty | `contents: read`, `pull-requests: read` | none |
 | `compile` | `COMPILE_IMAGE` | Installs the build packages; `make ci-frontend-deps build-vite build-binaries`; `make package-deb` with the notes as `RELEASE_NOTES`; `make test-packages-quiet`; keeps the programs and the third-party notices written from them as one tar (modes and bytes intact) and the DEB | `contents: read` | none |
 | `rpm` | `RPM_IMAGE` | Unpacks the compile job's programs; `make package-rpm` with the notes as `RELEASE_NOTES`; `make test-packages-quiet`; keeps the RPM | `contents: read` | none |
 | `repositories` | `RPM_IMAGE` | Fetches the kept earlier packages; imports the signing subkey into a GnuPG home of its own; `make repo-apt repo-rpm`; checks every signature against `packaging/keys/linuxio.asc`; deletes the GnuPG home; keeps the tree as the Pages artifact and this version's packages as the release assets | `contents: read` | environment `release`, `LINUXIO_SIGNING_KEY` |
@@ -134,6 +135,34 @@ Dispatched by hand without `publish` (on any branch or tag), the workflow runs
 package tests that touches no key, no Pages and no release. With `publish` on
 an existing tag, it releases that tag again; a release already published is
 never replaced (its draft is).
+
+### The VM test record
+
+The root suites and browser specs of the test VMs
+([Development](./development.md#every-suite-and-spec-on-every-distribution))
+run on no GitHub runner, so a release carries the record of a run made on
+the owner's machine: `packaging/vm/tested.json`. `make test-vm-all` writes
+it when all six runs passed, and only when the branch is `dev/vX.Y.Z` and
+everything was committed when the run began, as each of the six started and
+when it ended. It holds the
+branch, the commit, a hash of the code, the time, and each run's length and
+totals.
+
+The hash is of every file of the commit other than the record
+(`scripts/vm-tested.sh`), so the commit that adds the record leaves it
+valid, and any other change after the run, a doc included, makes it stale:
+the record is the last commit of the release branch, and a change after it
+needs a new run, about 1 hour 45 minutes.
+
+Two places read it with `scripts/vm-tested.sh check dev/vX.Y.Z`, which
+fails unless the record is of that branch, its hash is the hash of the code
+checked out, and it holds the six runs:
+
+- `vm-tests`, a job of the Check workflow that runs on a pull request from
+  `dev/vX.Y.Z` into `main`, on the merge GitHub made of the two. A red
+  `vm-tests` stops `gh release-flow merge`; adding it to the `main`
+  ruleset's required checks makes GitHub refuse the merge from any client.
+- `prepare`, on a publishing run, on the tag, before anything is built.
 
 ### Release notes
 
@@ -358,6 +387,11 @@ since hosts save the address.
 
 ## Known limits
 
+- The VM test record is not signed: it says what `make test-vm-all` ran, and
+  whoever can push to the release branch can write one by hand. It keeps a
+  release from going out untested by oversight; the owner's approval in the
+  `release` environment is what stands between a pushed branch and a signed
+  package.
 - Pages has a soft bandwidth limit of 100 GB a month, about 3,000 downloads
   of a 30 MB package.
 - The `tag` job waits up to six hours for the release run, approval

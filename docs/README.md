@@ -31,7 +31,7 @@ marks a doc that covers none), or when a named path no longer exists.
 | Doc | Code | Use |
 |-----|------|-----|
 | [Development targets and overrides](./development/development.md) | `Makefile`, `mk`, `scripts`, `packaging/vm`, `packaging/scripts/repo-apt.sh`, `packaging/scripts/repo-rpm.sh`, `packaging/scripts/tests/repo-fixtures.sh`, `frontend/src/test/vm`, `.vscode` | Repository setup, checks, builds, the development install, the signed repository scripts, the test VM, and configurable Make inputs. |
-| [Releases](./development/releases.md) | `.github/workflows/release.yml`, `packaging/build`, `packaging/keys`, `scripts/update-build-pins.sh` | What a release is built from (the pins and the two images), the release workflow and its gates, how the repositories are assembled and trimmed, the signing keys, and the owner's one-time setup. |
+| [Releases](./development/releases.md) | `.github/workflows/release.yml`, `packaging/build`, `packaging/keys`, `scripts/update-build-pins.sh`, `scripts/vm-tested.sh`, `packaging/scripts/tests/vm-tested-fixtures.sh` | What a release is built from (the pins and the two images), the release workflow and its gates, how the repositories are assembled and trimmed, the signing keys, and the owner's one-time setup. |
 
 ## API And Bridge
 
