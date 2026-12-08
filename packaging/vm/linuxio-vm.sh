@@ -194,6 +194,9 @@ readonly SSH_OPTS=(
 	-i "${STATE}/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes
 	-o UserKnownHostsFile="${STATE}/known_hosts" -o StrictHostKeyChecking=accept-new
 	-o ConnectTimeout=5 -o ServerAliveInterval=15 -o LogLevel=ERROR
+	# Fedora's sshd offers Kerberos, which a host's ssh_config may try first
+	# and which waits on the host's name servers before the key is sent.
+	-o PreferredAuthentications=publickey
 	# The host's ssh_config may send the developer's LC_* to a VM without that locale.
 	-o SetEnv=LC_ALL=C.UTF-8
 )

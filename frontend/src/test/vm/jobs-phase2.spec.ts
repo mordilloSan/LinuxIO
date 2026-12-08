@@ -349,11 +349,12 @@ test("a reload mid file copy picks the job up and completes it", async ({
 }) => {
   test.setTimeout(180_000);
   const dir = `${HOME}/e2e-copy`;
-  // dd writes real blocks, which fallocate does not, and the job host's reads
-  // are capped at 100 MB/s, so the 2 GiB copy takes about 20 s.
+  // The job host's reads are capped at 100 MB/s, so the 2 GiB copy takes
+  // about 20 s. The data is random: Fedora's btrfs compresses, zeros take no
+  // room on the disk, and reading them back is over before the reload.
   await vmSsh(
     `sudo rm -rf ${dir} && mkdir -p ${dir}/dst && ` +
-      `dd if=/dev/zero of=${dir}/big.bin bs=1M count=2048 status=none && sync && ` +
+      `dd if=/dev/urandom of=${dir}/big.bin bs=1M count=2048 status=none && sync && ` +
       `echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null && ` +
       `sudo systemctl set-property --runtime linuxio-jobs@0.service 'IOReadBandwidthMax=/dev/vda 100M'`,
   );
@@ -576,12 +577,13 @@ test("after a power loss the root job host marks the job interrupted/reboot", as
 }) => {
   test.setTimeout(300_000);
   // A copy is not resumable, so the record stays interrupted/reboot. The job
-  // host's reads are capped at 20 MB/s, so the 2 GiB copy takes about 100 s;
-  // the cap lives in /run and goes with the power.
+  // host's reads are capped at 20 MB/s, so the 2 GiB copy of random data (see
+  // the reload test above) takes about 100 s; the cap lives in /run and goes
+  // with the power.
   const dir = `${HOME}/e2e-power`;
   await vmSsh(
     `sudo rm -rf ${dir} && mkdir -p ${dir}/dst && ` +
-      `dd if=/dev/zero of=${dir}/big.bin bs=1M count=2048 status=none && sync && ` +
+      `dd if=/dev/urandom of=${dir}/big.bin bs=1M count=2048 status=none && sync && ` +
       `echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null && ` +
       `sudo systemctl set-property --runtime linuxio-jobs@0.service 'IOReadBandwidthMax=/dev/vda 20M'`,
   );

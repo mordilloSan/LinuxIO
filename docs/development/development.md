@@ -932,6 +932,14 @@ and the packages they install. Fedora's is:
   `bin_t` where SELinux is on (`push_test`): a test that starts its own
   binary as a systemd unit, as `TestBtrfsReplicateIntegration` does, fails
   with `203/EXEC` on a file labelled `user_home_t`.
+- Fedora's `sshd` offers Kerberos, which a host's `ssh_config` may have
+  `ssh` try before the key, and that step waits on the host's name servers:
+  on 2026-12-08 two logins took 10 s each and failed a spec's 20 s wait. The
+  rig's `ssh` signs in with the key only (`PreferredAuthentications`).
+- The root filesystem compresses, so a file of zeros is read back at once
+  whatever the cap on reads, and its free room moves between two reads: a
+  spec that needs a copy to last writes random data, and one that reads a
+  largest size takes it from the page at the moment it checks it.
 
 Fedora runs every root suite and every spec, as Ubuntu and Debian do; what
 skips there, and on the others, is in

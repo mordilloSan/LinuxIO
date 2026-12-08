@@ -437,14 +437,19 @@ test.describe
     await expect(resize).toBeDisabled();
     await field.press("Enter");
 
-    await field.fill(String(max + 1));
-    await expect(
-      step.getByText(`At most ${max} MiB, the largest size the disk allows.`),
-    ).toBeVisible();
+    // The largest size follows the room on the disk, which on a btrfs root
+    // moves by itself between two reads of the status: the size typed is far
+    // above it, and the largest size taken is the one the refusal names.
+    await field.fill(String(max * 2));
+    const refusal = step.getByText(
+      /^At most \d+ MiB, the largest size the disk allows\.$/,
+    );
+    await expect(refusal).toBeVisible();
     await expect(resize).toBeDisabled();
     await field.press("Enter");
 
-    await field.fill(String(max));
+    const [, most] = (await refusal.innerText()).match(/^At most (\d+) MiB/)!;
+    await field.fill(most);
     await expect(resize).toBeEnabled();
     await step.getByRole("button", { name: "Back", exact: true }).click();
     await expect(overflowDialog(page)).toBeVisible();
