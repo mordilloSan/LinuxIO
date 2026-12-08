@@ -17,6 +17,7 @@ import {
   stopAptRuns,
   uniqueName,
   unitOf,
+  vmDistro,
   vmSsh,
   waitForIdle,
   waitForRun,
@@ -1033,8 +1034,11 @@ test("a machine with no system update notify hook reads as failures only", async
   // any policy is saved: remove it, whatever an earlier check or the image
   // left there. A failed update is then reported by the run-record hook
   // (jobs-phase4.spec.ts), so the page has nothing to warn about.
-  const dropIn =
-    "/etc/systemd/system/apt-daily-upgrade.service.d/linuxio-alert.conf";
+  const unit =
+    vmDistro === "fedora"
+      ? "dnf5-automatic.service"
+      : "apt-daily-upgrade.service";
+  const dropIn = `/etc/systemd/system/${unit}.d/linuxio-alert.conf`;
   await vmSsh(`sudo rm -f ${dropIn} && sudo systemctl daemon-reload`);
   await signIn(page);
   const read = async () => {
@@ -1063,11 +1067,14 @@ test("a machine with no system update notify hook reads as failures only", async
   );
   expect(state.options.notify).toBe("on_failure");
   expect(state.failures_unreported).toBeUndefined();
-  expect(state.support.notify_policies).toEqual([
-    "on_failure",
-    "on_change",
-    "always",
-  ]);
+  // dnf's automatic update gives its result and not what it installed, so
+  // LinuxIO offers no "when something changed" there (docs/alerts.md).
+  const resultOnly = vmDistro === "fedora";
+  expect(state.support.notify_policies).toEqual(
+    resultOnly
+      ? ["on_failure", "always"]
+      : ["on_failure", "on_change", "always"],
+  );
 
   await openNotificationSettings(page);
   const system = page.getByRole("combobox", {
@@ -1085,11 +1092,11 @@ test("a machine with no system update notify hook reads as failures only", async
   // Choosing another policy installs the provider's hook; choosing failures
   // only again keeps it, now named in the drop-in.
   await system.click();
-  await expect(page.getByRole("option")).toHaveText([
-    "Failures only",
-    "Also when something changed",
-    "Every run",
-  ]);
+  await expect(page.getByRole("option")).toHaveText(
+    resultOnly
+      ? ["Failures only", "Every run"]
+      : ["Failures only", "Also when something changed", "Every run"],
+  );
   await page.getByRole("option", { name: "Every run", exact: true }).click();
   await expect(
     page.getByText("System update notifications saved").last(),

@@ -921,8 +921,10 @@ and the packages they install. Fedora's is:
   `docker-compose` and `docker-buildx`, `btrfs-progs`, `mdadm` (in Ubuntu's
   image already; the btrfs suite's md tests skip without it), `jq` (which
   the specs read job records with; Fedora 44's image lacks it), the RPM tools
-  that assemble the package, `pam`, `polkit` and `PackageKit` (what the RPM requires), every
-  package upgraded, and
+  that assemble the package, `pam`, `polkit` and `PackageKit` (what the RPM requires),
+  `dnf5-plugin-automatic` (Fedora's automatic update, which LinuxIO's
+  scheduled system update drives; its timer stays off), every package
+  upgraded, and
   `dnf-makecache.timer` off. SELinux stays enforcing. Fedora's root
   filesystem is btrfs.
 - `dnf` where Ubuntu has `apt`, in `vm-update` and in the suites.
@@ -931,23 +933,9 @@ and the packages they install. Fedora's is:
   binary as a systemd unit, as `TestBtrfsReplicateIntegration` does, fails
   with `203/EXEC` on a file labelled `user_home_t`.
 
-Fedora runs every root suite and every spec, as Ubuntu and Debian do. A test
-that cannot run there skips itself with its reason, and the run's totals
-count it as skipped:
-
-- `swap-files.spec.ts` (its seven tests): Fedora's clean image has a btrfs
-  root and `zram0` swapping.
-- `jobs-needrestart.spec.ts`: needrestart is run by apt's hook.
-- The three package-update tests of `jobs-phase2.spec.ts`: their fixtures
-  build DEB packages and an apt source
-  ([the plan](../TODO/e2e-testing.md#fedoras-package-tests)).
-- The cancel test of `capability-install.spec.ts`: Fedora's dnf5 backend does
-  nothing on a cancel.
-- "a user who is not an admin sees only their own jobs" in
-  `jobs-phase5a.spec.ts`: Fedora's home is btrfs, where the 1 GiB copy is a
-  clone that ends within a second, and such a job leaves no record.
-- The system-update test of `jobs-phase4.spec.ts` where
-  `dnf5-automatic.service` is not installed.
+Fedora runs every root suite and every spec, as Ubuntu and Debian do; what
+skips there, and on the others, is in
+[What skips, and why](#what-skips-and-why).
 
 What the specs allow in the journal check there
 ([The journal check](#the-journal-check)): the denial of `rsync_t` and of
@@ -1021,6 +1009,39 @@ of each one that failed, and the totals line of each browser run (the specs and
 the release-update spec). It fails when one of the six failed. Ctrl-C ends it
 once the target running stops, and the recap shows the rest as not run. It
 takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
+
+### What skips, and why
+
+A test that a distribution cannot run skips itself there and says why, and a
+run's totals count it. A skip is one of three kinds, and only the last is
+work still to do. The list is what `make test-vm-all` skipped on 2026-12-07
+(Ubuntu 26.04, Debian 13, Fedora 45).
+
+The thing under test does not exist there:
+
+| Where | What skips | Why |
+|---|---|---|
+| Ubuntu, Debian | The five tests of `network-bridge-nm.spec.ts` | They are LinuxIO's bridge handoff through NetworkManager, which owns the network on Fedora. Ubuntu and Debian render theirs with Netplan, and that path is the fourth test of `docker-host-ip-wait.spec.ts` |
+| Ubuntu, Debian | The last step of `jobs-update.spec.ts` | It checks that an update loads the package's SELinux module. The DEB carries none: those two run AppArmor |
+| Fedora | `jobs-needrestart.spec.ts` | needrestart is a Debian and Ubuntu tool that apt runs after an install; Fedora has neither it nor the hook |
+| Fedora | The cancel test of `capability-install.spec.ts` | Fedora's PackageKit backend (dnf5) does nothing on a cancel and runs the install to its end, so there is no cancelled install to check ([Jobs](../jobs.md), Known limits) |
+| Ubuntu, Debian | `TestSwapFileMoveIntegration`, and the compressed-folder case of `TestSwapFileBlocksIntegration` | Both are about a swap file on btrfs, and those two have an ext4 root |
+
+The kernel does not do it:
+
+| Where | What skips | Why |
+|---|---|---|
+| Debian | "a scrub in a frozen job host goes on by itself" in `jobs-phase3.spec.ts` | Before kernel 6.19 a frozen job host does not interrupt a scrub, so there is nothing to recover from; Debian 13 has 6.12 |
+| Fedora | `TestBtrfsReplaceReadOnlyIntegration` | It needs the kernel to force a pool read-only when the new disk of a replace goes. Fedora's 7.3 marks the disk missing and keeps the pool writable, which the suite's SCSI legs cover |
+
+The test is not written for that distribution yet
+([the plan](../TODO/e2e-testing.md#fedoras-package-tests)):
+
+| Where | What skips | Why |
+|---|---|---|
+| Fedora | The three package-update tests of `jobs-phase2.spec.ts` | Their fixtures build DEB packages and an apt source; they need RPM twins |
+| Fedora | The seven tests of `swap-files.spec.ts` | They start from a machine with no swap and an ext4 root. Fedora's image has a btrfs root and swaps on `zram0`, so the page's steps need a version of their own there. The memory root suite covers the swap file's code on Fedora's btrfs |
+| Fedora | "a user who is not an admin sees only their own jobs" in `jobs-phase5a.spec.ts` | Its job is a 1 GiB copy slowed down so that it leaves a record. Fedora's home is btrfs, where the copy is a clone that ends within a second, and such a job leaves none |
 
 ### Browser specs
 

@@ -35,6 +35,10 @@ packages:
   - pam
   - polkit
   - PackageKit
+  # Fedora's automatic update, which its image does not have: without it the
+  # specs of LinuxIO's scheduled system update skip
+  # (dnf5-automatic.service). Its timer stays off, as the package leaves it.
+  - dnf5-plugin-automatic
   # What assembles LinuxIO's RPM in the VM (linuxio-vm.sh install): rpmbuild,
   # the spec's systemd and SELinux macros and what they ask rpmbuild for.
   - rpm-build
