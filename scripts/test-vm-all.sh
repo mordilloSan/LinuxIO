@@ -13,10 +13,13 @@ shown="${log_dir#"$repo_root"/}"
 "$make_cmd" --no-print-directory check-vm-host || exit 1
 
 # A run of a release branch with everything committed is recorded for the
-# release (docs/development/releases.md, "The VM test record").
+# release, and the runs the record already holds for this product are not
+# made again (docs/development/releases.md, "The VM test record").
 tested="$repo_root/scripts/vm-tested.sh" runs='{}' recording=0
 if began="$(cd "$repo_root" && "$tested" begin)"; then
 	recording=1
+	runs="$(cd "$repo_root" && "$tested" kept "$began")"
+	[[ $runs == '{}' ]] || echo "test-vm-all: the record holds $(jq -r 'keys | join(", ")' <<<"$runs") for this product; running the rest"
 else
 	echo "test-vm-all: this run is not recorded for a release: $began"
 fi
@@ -30,6 +33,10 @@ for run in "ubuntu backend root suites" "ubuntu browser browser specs" "debian b
 	name="$(printf '%-7s %-14s' "$distro" "$label")"
 	if ((stopped)); then
 		recap+=("  – $name not run")
+		continue
+	fi
+	if ((recording)) && passed="$(jq -er --arg run "$distro-$kind" '(.[$run] // empty) | "\(.finished // "earlier") at \((.commit // "an unnamed commit")[0:8])"' <<<"$runs" 2>/dev/null)"; then
+		recap+=("  $ok $name kept, passed $passed")
 		continue
 	fi
 	# A VM that is shut off keeps what its data disks hold on the tmpfs, and
@@ -57,7 +64,8 @@ for run in "ubuntu backend root suites" "ubuntu browser browser specs" "debian b
 	line="$name $(printf '%3dm %02ds' $((took / 60)) $((took % 60)))"
 	if ((code == 0)); then
 		recap+=("  $ok $line")
-		runs="$(jq -c --arg run "$distro-$kind" --argjson seconds "$took" '.[$run] = {seconds: $seconds}' <<<"$runs" 2>/dev/null)"
+		runs="$(jq -c --arg run "$distro-$kind" --arg commit "$(git -C "$repo_root" rev-parse HEAD)" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson seconds "$took" \
+			'.[$run] = {commit: $commit, finished: $finished, seconds: $seconds}' <<<"$runs" 2>/dev/null)"
 	else
 		failed=1
 		recap+=("  $bad $line  $shown/$distro-$kind/")
@@ -69,14 +77,19 @@ for run in "ubuntu backend root suites" "ubuntu browser browser specs" "debian b
 		recap+=("      $(printf '%-15s' "$part") $total")
 		runs="$(jq -c --arg run "$distro-$kind" --arg part "$part" --arg total "$total" 'if has($run) then .[$run][$part] = $total else . end' <<<"$runs" 2>/dev/null)"
 	done
+	# Written as each one passes, so a later failure or Ctrl-C keeps it.
+	if ((recording && code == 0)) && ! why="$(cd "$repo_root" && "$tested" write "$began" "$runs" 2>&1)"; then
+		recording=0
+		echo "test-vm-all: this run is not recorded for a release: $why"
+	fi
 done
 printf '%s\n' "" "test-vm-all, logs in $shown/" "${recap[@]}"
 ((stopped == 0)) || exit 130
-if ((recording && failed == 0)); then
-	if why="$(cd "$repo_root" && "$tested" write "$began" "$runs" 2>&1)"; then
-		echo "test-vm-all: recorded in packaging/vm/tested.json; commit it as it is, as the last commit of the release branch"
+if ((recording)); then
+	if why="$(cd "$repo_root" && "$tested" check "$(git -C "$repo_root" branch --show-current)" 2>&1)"; then
+		echo "test-vm-all: packaging/vm/tested.json holds the six runs; commit it as it is"
 	else
-		echo "test-vm-all: this run is not recorded for a release: $why"
+		echo "test-vm-all: $why"
 	fi
 fi
 exit "$failed"

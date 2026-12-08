@@ -1,0 +1,40 @@
+{
+  "branch": "dev/v0.62.0",
+  "code": "9f4e7345addcecf1862aaffb29645dd0ca6776618313d56adbde3d19ddeeffad",
+  "runs": {
+    "ubuntu-backend": {
+      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
+      "finished": "2026-12-08T07:59:10Z",
+      "seconds": 435,
+      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+    },
+    "ubuntu-browser": {
+      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
+      "finished": "2026-12-08T08:23:51Z",
+      "seconds": 1414,
+      "specs": "131 passed, 5 skipped, 0 failed in 19m 46s",
+      "release-update": "5 passed, 1 skipped, 0 failed in 3m 05s",
+      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+    },
+    "debian-backend": {
+      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
+      "finished": "2026-12-08T08:31:19Z",
+      "seconds": 430,
+      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+    },
+    "debian-browser": {
+      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
+      "finished": "2026-12-08T08:53:09Z",
+      "seconds": 1252,
+      "specs": "130 passed, 6 skipped, 0 failed in 17m 33s",
+      "release-update": "5 passed, 1 skipped, 0 failed in 2m 38s",
+      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+    },
+    "fedora-backend": {
+      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
+      "finished": "2026-12-08T09:04:10Z",
+      "seconds": 434,
+      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+    }
+  }
+}

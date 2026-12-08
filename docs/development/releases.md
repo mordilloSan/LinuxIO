@@ -115,7 +115,7 @@ failure anywhere, in either package format, stops everything after it:
 
 | Job | Runs in | Does | Permissions | Secrets and environment |
 | --- | --- | --- | --- | --- |
-| `prepare` | `ubuntu-latest` (reads files and the API only) | Reads `packaging/build/pins.env`; checks that a publishing run's ref is a `vX.Y.Z` tag, and that the tag holds the VM test record of its own code (see "The VM test record"); on a tag, reads the release notes from the merged release PR: the PR from `dev/<tag>` whose merge commit is the tagged commit, with the body `gh release-flow open-pr` wrote (see "Release notes"); a publishing run fails when there is none or its body is empty | `contents: read`, `pull-requests: read` | none |
+| `prepare` | `ubuntu-latest` (reads files and the API only) | Reads `packaging/build/pins.env`; checks that a publishing run's ref is a `vX.Y.Z` tag, and that the tag holds the VM test record of its own product (see "The VM test record"); on a tag, reads the release notes from the merged release PR: the PR from `dev/<tag>` whose merge commit is the tagged commit, with the body `gh release-flow open-pr` wrote (see "Release notes"); a publishing run fails when there is none or its body is empty | `contents: read`, `pull-requests: read` | none |
 | `compile` | `COMPILE_IMAGE` | Installs the build packages; `make ci-frontend-deps build-vite build-binaries`; `make package-deb` with the notes as `RELEASE_NOTES`; `make test-packages-quiet`; keeps the programs and the third-party notices written from them as one tar (modes and bytes intact) and the DEB | `contents: read` | none |
 | `rpm` | `RPM_IMAGE` | Unpacks the compile job's programs; `make package-rpm` with the notes as `RELEASE_NOTES`; `make test-packages-quiet`; keeps the RPM | `contents: read` | none |
 | `repositories` | `RPM_IMAGE` | Fetches the kept earlier packages; imports the signing subkey into a GnuPG home of its own; `make repo-apt repo-rpm`; checks every signature against `packaging/keys/linuxio.asc`; deletes the GnuPG home; keeps the tree as the Pages artifact and this version's packages as the release assets | `contents: read` | environment `release`, `LINUXIO_SIGNING_KEY` |
@@ -140,23 +140,33 @@ never replaced (its draft is).
 
 The root suites and browser specs of the test VMs
 ([Development](./development.md#every-suite-and-spec-on-every-distribution))
-run on no GitHub runner, so a release carries the record of a run made on
-the owner's machine: `packaging/vm/tested.json`. `make test-vm-all` writes
-it when all six runs passed, and only when the branch is `dev/vX.Y.Z` and
-everything was committed when the run began, as each of the six started and
-when it ended. It holds the
-branch, the commit, a hash of the code, the time, and each run's length and
-totals.
+run on no GitHub runner, so a release carries the record of runs made on
+the owner's machine: `packaging/vm/tested.json`. It holds the branch, a hash
+of the product, and each of the six runs of `make test-vm-all` that passed on
+it: the commit it ran at, when it ended, how long it took and its totals.
+`make test-vm-all` writes it as each run passes, and only when the branch is
+`dev/vX.Y.Z` and everything was committed when the run began, as each of
+the six started and when it ended.
 
-The hash is of every file of the commit other than the record
-(`scripts/vm-tested.sh`), so the commit that adds the record leaves it
-valid, and any other change after the run, a doc included, makes it stale:
-the record is the last commit of the release branch, and a change after it
-needs a new run, about 1 hour 45 minutes.
+The hash is of the product: every file of the commit other than the docs
+(`docs/THIRD_PARTY_NOTICES.md` counts, since the build reads it),
+`AGENTS.md`, the VM specs (`frontend/src/test/vm`), the rig
+(`packaging/vm`, where the record is) and the record's own scripts
+(`scripts/vm-tested.sh` has the list). So the commit that adds the record
+leaves it valid, and so does a fix to a doc, a spec or the rig. A change to
+anything else makes the record stale, and the six runs are made again.
+
+A run that passed is not made twice for one product: `make test-vm-all`
+keeps the runs the record holds for the branch and the hash, makes the
+others, and says which it kept. After a failure that a spec or the rig
+explains, the fix is committed and the next `make test-vm-all` makes only
+the run that failed, in full. The runs of one record may therefore have run
+at different commits, each with the specs of its own; the record names the
+commit of each. Deleting the record makes all six run again.
 
 Two places read it with `scripts/vm-tested.sh check dev/vX.Y.Z`, which
-fails unless the record is of that branch, its hash is the hash of the code
-checked out, and it holds the six runs:
+fails unless the record is of that branch, its hash is the hash of the
+product checked out, and it holds the six runs:
 
 - `vm-tests`, a job of the Check workflow that runs on a pull request from
   `dev/vX.Y.Z` into `main`, on the merge GitHub made of the two. A red
@@ -392,6 +402,9 @@ since hosts save the address.
   release from going out untested by oversight; the owner's approval in the
   `release` environment is what stands between a pushed branch and a signed
   package.
+- A run the record keeps is not made again after a fix to a spec or the
+  rig, so a fix that breaks a spec on another distribution shows at the
+  next release's runs, not at this one's.
 - Pages has a soft bandwidth limit of 100 GB a month, about 3,000 downloads
   of a 30 MB package.
 - The `tag` job waits up to six hours for the release run, approval
