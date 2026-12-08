@@ -648,6 +648,10 @@ scheme).
 
 ## Known limits
 
+- The libvirt install starts the seven driver sockets of the RHEL family's
+  libvirt and stops at the first one systemd does not know. They were seen
+  on Fedora 45 only: a RHEL-family release whose `libvirt` lacks one of them
+  ends the install with `enable <unit>` after the packages are in.
 - A capability whose detector did not answer within its 6 seconds stays
   unavailable in the page until the next sign-in, although its daemon may be
   back a moment later.

@@ -1013,9 +1013,18 @@ takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
 ### What skips, and why
 
 A test that a distribution cannot run skips itself there and says why, and a
-run's totals count it. A skip is one of three kinds, and only the last is
-work still to do. The list is what `make test-vm-all` skipped on 2026-12-07
-(Ubuntu 26.04, Debian 13, Fedora 45).
+run's totals count it. Every skip today is for something the distribution or
+its kernel does not have (Ubuntu 26.04, Debian 13, Fedora 45, 2026-12-08); a
+skip for a test nobody has written for a distribution yet goes in
+[the plan](../TODO/e2e-testing.md) as well.
+
+Three specs take a Fedora difference into the test so that they run there:
+`jobs-phase2.spec.ts` builds its packages as signed RPMs (Fedora's rpm
+installs nothing unsigned), `swap-files.spec.ts` first takes away Fedora's
+default zram and works on its btrfs root, and the copy of
+`jobs-phase5a.spec.ts` is of random data onto a filesystem of its own, since
+on Fedora's btrfs a copy within one filesystem is a clone and zeros compress
+to nothing, and either ends too soon to leave a record.
 
 The thing under test does not exist there:
 
@@ -1033,15 +1042,6 @@ The kernel does not do it:
 |---|---|---|
 | Debian | "a scrub in a frozen job host goes on by itself" in `jobs-phase3.spec.ts` | Before kernel 6.19 a frozen job host does not interrupt a scrub, so there is nothing to recover from; Debian 13 has 6.12 |
 | Fedora | `TestBtrfsReplaceReadOnlyIntegration` | It needs the kernel to force a pool read-only when the new disk of a replace goes. Fedora's 7.3 marks the disk missing and keeps the pool writable, which the suite's SCSI legs cover |
-
-The test is not written for that distribution yet
-([the plan](../TODO/e2e-testing.md#fedoras-package-tests)):
-
-| Where | What skips | Why |
-|---|---|---|
-| Fedora | The three package-update tests of `jobs-phase2.spec.ts` | Their fixtures build DEB packages and an apt source; they need RPM twins |
-| Fedora | The seven tests of `swap-files.spec.ts` | They start from a machine with no swap and an ext4 root. Fedora's image has a btrfs root and swaps on `zram0`, so the page's steps need a version of their own there. The memory root suite covers the swap file's code on Fedora's btrfs |
-| Fedora | "a user who is not an admin sees only their own jobs" in `jobs-phase5a.spec.ts` | Its job is a 1 GiB copy slowed down so that it leaves a record. Fedora's home is btrfs, where the copy is a clone that ends within a second, and such a job leaves none |
 
 ### Browser specs
 
@@ -1129,9 +1129,11 @@ save of its page, however long the boot.
 
 What a spec does to the VM, for the ones that leave it changed or reboot it:
 
-- `jobs-phase2.spec.ts` removes its slow package's apt source when it ends
-  (PackageKit fails every refresh while a source without a Release file is
-  there), installs Docker's Compose plugin, creates a btrfs pool on `vdb` and
+- `jobs-phase2.spec.ts` removes its slow package's source when it ends (an
+  apt source, which PackageKit fails every refresh with while it has no
+  Release file, or a dnf repository on Fedora, where the packages are signed
+  RPMs since Fedora's rpm installs nothing unsigned), installs Docker's
+  Compose plugin, creates a btrfs pool on `vdb` and
   `vdc` and reboots the VM, so run `vm-reset` and `vm-install` before reusing
   it for other checks.
 - A disk that drops out needs no rig command: `jobs-phase3.spec.ts` takes a
@@ -1225,8 +1227,10 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   and forces it off, sets autostart, edits it and deletes it with and without
   its disk. libvirt stays installed until the VM is reverted.
 - `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file from
-  the Memory overflow dialog and then switches to compressed memory; it leaves
-  the VM with no swap and no zram tool, and skips itself on Fedora.
+  the Memory overflow dialog and then switches to compressed memory. On
+  Ubuntu and Debian it leaves the VM with no swap and no zram tool; on Fedora
+  it first takes the default zram away and at the end puts it back, as the
+  clean image has it.
 - `indexer.spec.ts` presses Index filesystem and follows the scan unit
   (`linuxio-indexer-index.service`) to its result, which is the one path from
   the page through the bridge and systemd to the scanner and the daemon

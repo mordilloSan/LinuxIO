@@ -14,6 +14,7 @@ import {
   loggedJobs,
   MiB,
   openTray,
+  packageKitVersion,
   rig,
   SCRUB,
   SCRUB_LABEL,
@@ -40,20 +41,32 @@ test.afterEach(({ page }) => signOutIfSignedIn(page));
 // The first two tests' apt source fails every PackageKit refresh on the VM,
 // so it goes with this file: package-repository.spec.ts may run next.
 test.afterAll(async () => {
-  if (vmDistro === "fedora") return;
   await vmSsh(
     "sudo bash -s remove",
     await readFile(fixture("slow-package.sh")),
   );
 });
 
+// The slow package of fixtures/slow-package.sh, a DEB or an RPM.
+const rpm = vmDistro === "fedora";
+/** Its installed version. */
+const slowVersion = () =>
+  vmSsh(
+    rpm
+      ? "rpm -q --qf '%{VERSION}' linuxio-e2e-slow"
+      : "dpkg-query -W -f '${Version}' linuxio-e2e-slow",
+  );
+/** How many times it was upgraded: dpkg's log, or the lines its %post adds. */
+const slowUpgrades = () =>
+  vmSsh(
+    rpm
+      ? "cat /var/tmp/linuxio-e2e-slow.upgrades 2>/dev/null | wc -l"
+      : "grep -c ' upgrade linuxio-e2e-slow:all 1.0 2.0$' /var/log/dpkg.log || true",
+  ).then(Number);
+
 test("a reload mid package update picks the same job up and completes it", async ({
   page,
 }) => {
-  test.skip(
-    vmDistro === "fedora",
-    "apt only: the fixture builds DEB packages and an apt source for them",
-  );
   test.setTimeout(180_000);
   await vmSsh("sudo bash -s", await readFile(fixture("slow-package.sh")));
   const before = await jobIds();
@@ -68,7 +81,7 @@ test("a reload mid package update picks the same job up and completes it", async
   const card = page
     .locator("div")
     .filter({ has: page.getByText("linuxio-e2e-slow", { exact: true }) })
-    .filter({ has: page.getByText("2.0", { exact: true }) })
+    .filter({ has: page.getByText(packageKitVersion("2.0"), { exact: true }) })
     .filter({ has: page.getByRole("button", { name: "Update", exact: true }) })
     .last();
   // docs/packaging.md (Changelog): its source publishes no changelog, so the
@@ -104,9 +117,7 @@ test("a reload mid package update picks the same job up and completes it", async
   await expect(item).toBeHidden({ timeout: 15_000 });
   await page.keyboard.press("Escape");
   await expect(card).toBeHidden({ timeout: 30_000 });
-  expect(await vmSsh("dpkg-query -W -f '${Version}' linuxio-e2e-slow")).toBe(
-    "2.0",
-  );
+  expect(await slowVersion()).toBe("2.0");
 });
 
 // docs/jobs.md, Host start and boot: PackageKit runs a transaction on when the
@@ -115,18 +126,10 @@ test("a reload mid package update picks the same job up and completes it", async
 test("a package update whose job host is killed is picked up from PackageKit and completes", async ({
   page,
 }) => {
-  test.skip(
-    vmDistro === "fedora",
-    "apt only: the fixture builds DEB packages and an apt source for them",
-  );
   test.setTimeout(180_000);
   await vmSsh("sudo bash -s", await readFile(fixture("slow-package.sh")));
   const before = await jobIds();
-  const upgrades = () =>
-    vmSsh(
-      "grep -c ' upgrade linuxio-e2e-slow:all 1.0 2.0$' /var/log/dpkg.log || true",
-    ).then(Number);
-  const upgradesBefore = await upgrades();
+  const upgradesBefore = await slowUpgrades();
 
   await signIn(page);
   await page.goto("/updates");
@@ -136,13 +139,13 @@ test("a package update whose job host is killed is picked up from PackageKit and
   const card = page
     .locator("div")
     .filter({ has: page.getByText("linuxio-e2e-slow", { exact: true }) })
-    .filter({ has: page.getByText("2.0", { exact: true }) })
+    .filter({ has: page.getByText(packageKitVersion("2.0"), { exact: true }) })
     .filter({ has: page.getByRole("button", { name: "Update", exact: true }) })
     .last();
   await card.getByRole("button", { name: "Update", exact: true }).click();
   const job = await waitForJob("packages.update", before, "running");
 
-  // Killed while dpkg runs the 20 s postinst: the transaction PackageKit
+  // Killed while the package's 20 s postinst runs: the transaction PackageKit
   // runs is the one the job saved before it asked for the update.
   await expect
     // [.] keeps pgrep from matching the shell that runs it.
@@ -176,11 +179,9 @@ test("a package update whose job host is killed is picked up from PackageKit and
     reason: "crash",
   });
   expect((await loggedJobs("job resumed")).map((j) => j.id)).toContain(job.id);
-  expect(await vmSsh("dpkg-query -W -f '${Version}' linuxio-e2e-slow")).toBe(
-    "2.0",
-  );
+  expect(await slowVersion()).toBe("2.0");
   // One upgrade of the package: the pick-up did not update it again.
-  expect(await upgrades()).toBe(upgradesBefore + 1);
+  expect(await slowUpgrades()).toBe(upgradesBefore + 1);
 });
 
 // PackageKit answers the update list with one signal per package and then
@@ -191,10 +192,6 @@ test("a package update whose job host is killed is picked up from PackageKit and
 test("the update list holds every update when many are waiting", async ({
   page,
 }) => {
-  test.skip(
-    vmDistro === "fedora",
-    "apt only: the fixture builds DEB packages and an apt source for them",
-  );
   test.setTimeout(240_000);
   const script = await readFile(fixture("many-updates.sh"));
   await vmSsh("sudo bash -s", script);

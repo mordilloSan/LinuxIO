@@ -226,19 +226,37 @@ func RunComposeProject(ctx context.Context, target ComposeTarget, emitter Compos
 			return err
 		}
 		// A refusal is the command's only line and fails it; the text in
-		// the output of a command that ran is not one.
-		lines, refused := 0, false
+		// the output of a command that ran is not one. The first line is
+		// held back until that is known, and sent on when it was no refusal.
+		type line struct {
+			msgType, message string
+			progress         *ComposeProgress
+		}
+		var held *line
+		emit := func(l line) {
+			if emitter != nil {
+				emitter(l.msgType, l.message, l.progress)
+			}
+		}
+		first := true
 		err = runComposeCommand(ctx, target, func(msgType, message string, progress *ComposeProgress) {
-			lines++
-			if lines == 1 && strings.Contains(message, composeJSONRefusal) {
-				refused = true
+			current := line{msgType, message, progress}
+			if first && strings.Contains(message, composeJSONRefusal) {
+				first = false
+				held = &current
 				return
 			}
-			if emitter != nil {
-				emitter(msgType, message, progress)
+			first = false
+			if held != nil {
+				emit(*held)
+				held = nil
 			}
+			emit(current)
 		}, baseArgs)
-		if err == nil || !refused || lines != 1 {
+		if held == nil || err == nil {
+			if held != nil {
+				emit(*held)
+			}
 			return err
 		}
 		composeJSONRefused.Store(true)

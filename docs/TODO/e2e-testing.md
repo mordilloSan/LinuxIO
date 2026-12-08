@@ -82,20 +82,6 @@ one on purpose (a refused request, a killed job host). To add it, each such
 spec first needs its expected lines in `allowedJournal`; then the check
 can read priority 3 of the `linuxio-*` identifiers.
 
-## Fedora's package tests
-
-`jobs-phase2.spec.ts` skips its three package-update tests on Fedora: their
-fixtures (`fixtures/slow-package.sh`, `fixtures/many-updates.sh`) build DEB
-packages and an apt source. They need RPM twins: a package whose scriptlet
-sleeps, and a repository with many updates. The copy test of
-`jobs-phase5a.spec.ts` skips there too, since a copy on btrfs is a clone
-that leaves no job record; it needs a copy between two filesystems. The
-seven tests of `swap-files.spec.ts` skip as well: they start from no swap
-and an ext4 root, and Fedora has a btrfs root and `zram0`, so they need
-steps of their own there. Every other skip is for something the
-distribution or its kernel does not have
-([Development](../development/development.md#what-skips-and-why)).
-
 ## Nothing runs the VM suites on a schedule
 
 `make test-vm-all` is run by hand. GitHub's hosted runners have no nested

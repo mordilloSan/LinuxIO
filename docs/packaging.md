@@ -563,7 +563,10 @@ apt backend has no changelog it sends "Changelog for this version is not yet
 available", which the bridge takes for none: the repository publishes none,
 as Docker's, gh's and Ubuntu ESM's do not (apt knows where to look only for
 Debian's and Ubuntu's archives), Ubuntu's changelog site has not caught up
-with an upload yet, or the download failed. With no changelog and no update
+with an upload yet, or the download failed. For an update with no advisory,
+which is every update of a repository that publishes no `updateinfo`, the
+dnf backend ends the request with no details at all, which the bridge takes
+for none as well. With no changelog and no update
 text, from either backend, the page says that none is available and links
 to the project's page, the `url` PackageKit's `GetDetails` gives (the
 package's `Homepage` or `URL`), when it is an http or https address; a

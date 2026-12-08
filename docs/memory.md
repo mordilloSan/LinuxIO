@@ -1820,16 +1820,17 @@ a row with Resize and Remove.
   `make test-vm-btrfs` runs `SwapfileLayout` and
   `CreateSubvolumeAt` on loop devices.
 - `frontend/src/test/vm/swap-files.spec.ts` drives the real dialog against
-  the real bridge in the Ubuntu test VM: it creates LinuxIO's swap file at
+  the real bridge in the test VM: it creates LinuxIO's swap file at
   256 MiB, resizes it to 320 MiB, checks that the size field refuses sizes
   outside its limits without sending a request, has the Remove step name a
   transient unit with `MemoryMax=32M` holding 64 MiB of random data (the
   rest in swap on the file) and goes back, removes the file, and then,
-  with zram-tools installed, makes it again and switches to compressed
-  memory, reading `/proc/swaps`, `/etc/fstab` and the file as root after each
-  step. Run it with
-  `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=swap-files.spec.ts`; it does
-  not run on Fedora. A cancel from the tray, a resize with data parked on
+  with the distribution's zram tool installed, makes it again and switches
+  to compressed memory, reading `/proc/swaps`, `/etc/fstab` and the file as
+  root after each step. On Fedora it first takes the default zram away, so
+  the same steps run on a btrfs root, and puts it back at the end. Run it
+  with `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=swap-files.spec.ts`. A
+  cancel from the tray, a resize with data parked on
   the file, Move and a session without sudo are not in it.
 
 ## Known limits

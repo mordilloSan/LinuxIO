@@ -2,6 +2,8 @@ import {
   expect,
   type Page,
   test,
+  FEDORA_ZRAM_REMOVE,
+  FEDORA_ZRAM_RESTORE,
   signIn,
   signOutIfSignedIn,
   stopAptRuns,
@@ -14,14 +16,16 @@ import {
 // dialog alone against the bridge of the installed package, with the VM's own
 // state read as root after each step: /proc/swaps, /etc/fstab and the file.
 // Before the file is removed, a unit with a memory limit and data in swap is
-// named in the Remove step's warning. Last, with zram-tools installed and its
-// service kept from starting, the
-// file is made again and a switch to compressed memory removes it.
+// named in the Remove step's warning. Last, with the distribution's zram tool
+// installed and nothing of it started, the file is made again and a switch to
+// compressed memory removes it.
 //
-// It is written for Ubuntu, whose clean image has an ext4 root and no swap at
-// all. It leaves no swap, no zram tool, and the sysctls, zswap and the files
-// a mode change writes as it found them: memory.spec.ts needs a VM without
-// swap.
+// Ubuntu's and Debian's clean image has an ext4 root and no swap at all, and
+// the spec leaves them so, with no zram tool: memory.spec.ts needs a VM
+// without swap there. Fedora's has a btrfs root and swaps on zram0 from
+// zram-generator's defaults: the spec takes that away first, runs the same
+// steps on btrfs, and puts it back. The sysctls, zswap and the files a mode
+// change writes are left as they were found.
 
 const OWN = "/var/lib/linuxio/swap/swapfile";
 const TEMPORARY = `${OWN}.linuxio-resize`;
@@ -48,11 +52,16 @@ const MODE_FILES = [
 // started and stopped by test 5.
 const LIMITED_UNIT = "linuxio-e2e-limited.service";
 
+const fedora = vmDistro === "fedora";
+/** The zram tool of the distribution, as the dialog names it. */
+const ZRAM_TOOL = fedora ? "zram-generator" : "zram-tools";
+
 // Takes away what the tests make, also after a cut run: the limited unit
 // stopped, LinuxIO's swap file and its temporary file off, out of /etc/fstab
-// and deleted, its empty folder removed, and zram-tools purged, whose prerm
-// stops zramswap.service.
-const CLEAN_UP = String.raw`set -euo pipefail
+// and deleted, its empty folder removed, and the zram tool gone with no zram
+// left swapping: zram-tools purged, whose prerm stops zramswap.service, or
+// Fedora's zram-generator taken out the way Fedora documents.
+const CLEAN_UP_FILE = String.raw`set -euo pipefail
 systemctl stop ${LIMITED_UNIT} 2>/dev/null || true
 own=${OWN}
 for file in "$own" "$own.linuxio-resize"; do
@@ -66,6 +75,8 @@ if awk -v f="$own" '$1 == f {found = 1} END {exit !found}' /etc/fstab; then
 fi
 rm -f "$own" "$own.linuxio-resize"
 rmdir --ignore-fail-on-non-empty "$(dirname "$own")" 2>/dev/null || true
+`;
+const PURGE_ZRAM_TOOLS = String.raw`
 if dpkg -s zram-tools >/dev/null 2>&1; then
 	DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 purge -y -qq zram-tools >/dev/null
 fi
@@ -75,11 +86,17 @@ if grep -q '^/dev/zram' /proc/swaps; then
 	exit 1
 fi
 `;
+const CLEAN_UP =
+  CLEAN_UP_FILE + (fedora ? FEDORA_ZRAM_REMOVE : PURGE_ZRAM_TOOLS);
 
-// zram-tools installed the way the memory root suite has it: present, with
-// its service disabled and never started. A policy-rc.d that refuses every
-// start keeps the package's postinst from starting zramswap.service.
-const INSTALL_ZRAM_TOOLS = String.raw`set -euo pipefail
+// The zram tool installed with nothing of it running. zram-tools as the
+// memory root suite has it: present, with its service disabled and never
+// started; a policy-rc.d that refuses every start keeps the package's
+// postinst from starting zramswap.service. zram-generator without
+// zram-generator-defaults, whose file is what makes a zram0 at boot.
+const INSTALL_ZRAM_TOOL = fedora
+  ? "set -euo pipefail\nrpm -q zram-generator >/dev/null 2>&1 || dnf install -y -q --setopt=install_weak_deps=False zram-generator >/dev/null\n"
+  : String.raw`set -euo pipefail
 if ! dpkg -s zram-tools >/dev/null 2>&1; then
 	if [[ -e /usr/sbin/policy-rc.d ]]; then
 		echo "/usr/sbin/policy-rc.d is there already" >&2
@@ -213,11 +230,6 @@ let saved: { sysctls: string; zswap: string; files: string } | undefined;
 
 test.describe
   .serial("LinuxIO's swap file from the Memory overflow dialog", () => {
-  test.skip(
-    vmDistro === "fedora",
-    "Ubuntu and Debian only: their clean image has an ext4 root and no swap",
-  );
-
   test.beforeAll(async () => {
     test.setTimeout(240_000);
     await vmSsh("sudo bash -s", CLEAN_UP);
@@ -233,8 +245,14 @@ test.describe
   test.afterEach(async ({ page }) => signOutIfSignedIn(page));
 
   test.afterAll(async () => {
-    test.setTimeout(240_000);
-    await vmSsh("sudo bash -s", CLEAN_UP);
+    test.setTimeout(480_000);
+    try {
+      await vmSsh("sudo bash -s", CLEAN_UP);
+    } finally {
+      // Also after a clean-up that failed: the specs after this one expect
+      // Fedora's default zram.
+      if (fedora) await vmSsh("sudo bash -s", FEDORA_ZRAM_RESTORE);
+    }
     if (!saved) return;
     const values = saved.sysctls.split("\n");
     await vmSsh(
@@ -538,13 +556,15 @@ test.describe
     page,
   }) => {
     // stopAptRuns waits up to ten minutes for an apt run in progress, and
-    // the install downloads zram-tools.
+    // the install downloads the zram tool.
     test.setTimeout(900_000);
     await stopAptRuns();
-    await vmSsh("sudo bash -s", INSTALL_ZRAM_TOOLS);
-    expect(
-      (await vmSsh("systemctl is-active zramswap.service || true")).trim(),
-    ).toBe("inactive");
+    await vmSsh("sudo bash -s", INSTALL_ZRAM_TOOL);
+    if (!fedora) {
+      expect(
+        (await vmSsh("systemctl is-active zramswap.service || true")).trim(),
+      ).toBe("inactive");
+    }
     expect(await procSwaps(), "/proc/swaps").toEqual({});
 
     await openOverflowDialog(page);
@@ -552,7 +572,7 @@ test.describe
       name: "Compressed memory only",
     });
     await expect(
-      overflowDialog(page).getByText("zram (zram-tools)", { exact: true }),
+      overflowDialog(page).getByText(`zram (${ZRAM_TOOL})`, { exact: true }),
     ).toBeVisible({ timeout: 15_000 });
 
     // The file again, as in step 2.

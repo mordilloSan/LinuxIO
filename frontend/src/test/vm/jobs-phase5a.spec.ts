@@ -32,7 +32,6 @@ import {
   uniqueName,
   unitOf,
   updateBuild,
-  vmDistro,
   vmSsh,
   waitForIdle,
   waitForJob,
@@ -270,10 +269,6 @@ test("a long output opens at its end and loads earlier parts", async ({
 test("a user who is not an admin sees only their own jobs", async ({
   page,
 }) => {
-  test.skip(
-    vmDistro === "fedora",
-    "Fedora's home is btrfs: the copy is a clone that ends within a second, and such a job leaves no record",
-  );
   test.setTimeout(300_000);
   // A scheduled run with a saved output, which only an admin may read.
   await signIn(page);
@@ -300,9 +295,15 @@ test("a user who is not an admin sees only their own jobs", async ({
   const dir = `/home/${PLAIN_USER}/e2e-copy`;
   const host = `linuxio-jobs@${uid}.service`;
   // The user's job host reads at most 100 MB/s, so the 1 GiB copy takes
-  // some 10 s: a job that ends within a second leaves no record.
+  // some 10 s: a job that ends within a second leaves no record. dst is a
+  // filesystem of its own, so the copy reads every byte: within one btrfs,
+  // which Fedora's home is, it is a clone that ends at once. The data is
+  // random, since Fedora's btrfs compresses and zeros would read in no time.
   await vmSsh(
-    `sudo -u ${PLAIN_USER} sh -c 'rm -rf ${dir} && mkdir -p ${dir}/dst && dd if=/dev/zero of=${dir}/big.bin bs=1M count=1024 status=none' && sync && ` +
+    // Lazily, so a copy a failed run left writing does not keep it mounted.
+    `{ sudo umount -l ${dir}/dst 2>/dev/null || true; } && ` +
+      `sudo -u ${PLAIN_USER} sh -c 'rm -rf ${dir} && mkdir -p ${dir}/dst && dd if=/dev/urandom of=${dir}/big.bin bs=1M count=1024 status=none' && sync && ` +
+      `sudo mount -t tmpfs -o size=1100m,uid=${uid},gid=$(id -g ${PLAIN_USER}),mode=755 tmpfs ${dir}/dst && ` +
       `echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null && ` +
       `sudo systemctl set-property --runtime ${host} 'IOReadBandwidthMax=/dev/vda 100M'`,
   );
@@ -337,7 +338,7 @@ test("a user who is not an admin sees only their own jobs", async ({
     await expect(page.getByText(name)).toHaveCount(0);
   } finally {
     await vmSsh(
-      `sudo systemctl set-property --runtime ${host} IOReadBandwidthMax=`,
+      `sudo systemctl set-property --runtime ${host} IOReadBandwidthMax=; sudo umount -l ${dir}/dst; true`,
     );
   }
 });

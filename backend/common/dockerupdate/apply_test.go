@@ -1941,15 +1941,21 @@ func TestRunComposeProjectDoesNotRerunACommandThatRan(t *testing.T) {
 	dir := t.TempDir()
 	args := filepath.Join(dir, "args")
 	script := "#!/bin/sh\necho \"$*\" >> " + args + "\n" +
-		"echo 'Container web  Recreate'\necho 'hook said: unsupported --progress value \"json\"' >&2\nexit 1\n"
+		"echo 'hook said: unsupported --progress value \"json\"'\necho 'Container web  Recreate'\nexit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	target := ComposeTarget{Name: "media", ConfigFiles: []string{"compose.yml"}}
 
-	if err := RunComposeProject(t.Context(), target, nil, "up", "-d"); err == nil {
+	var lines []string
+	emit := func(_, message string, _ *ComposeProgress) { lines = append(lines, message) }
+	if err := RunComposeProject(t.Context(), target, emit, "up", "-d"); err == nil {
 		t.Fatal("RunComposeProject succeeded, want the command's failure")
+	}
+	// The first line was held back while it could have been a refusal.
+	if wantLines := []string{`hook said: unsupported --progress value "json"`, "Container web  Recreate"}; !slices.Equal(lines, wantLines) {
+		t.Fatalf("lines = %q, want %q", lines, wantLines)
 	}
 	want := []string{"compose --progress=json --project-name media --file compose.yml up -d"}
 	if got := composeCommandsRun(t, args); !slices.Equal(got, want) {

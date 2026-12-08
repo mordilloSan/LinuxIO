@@ -1,5 +1,7 @@
 import {
   expect,
+  FEDORA_ZRAM_REMOVE,
+  FEDORA_ZRAM_RESTORE,
   test,
   jobIds,
   jobRecord,
@@ -94,63 +96,6 @@ if grep -q '^/dev/zram' /proc/swaps; then
 fi
 `;
 
-// Fedora's clean image has zram-generator and zram-generator-defaults, whose
-// vendor file swaps on zram0 from boot. It is switched off the way Fedora
-// documents before the packages go, since while a configuration names zram0
-// systemd starts it again as soon as it is reset (linuxio-vm.sh,
-// zram_default_off): an empty /etc/systemd/zram-generator.conf, a reload, the
-// swap stopped before its setup service. Removing zram-generator removes the
-// defaults too. A device left set up is reset through sysfs, which fails
-// while udev still holds it after the swapoff.
-const FEDORA_REMOVE = String.raw`set -euo pipefail
-zram0_set_up() { [[ -e /sys/block/zram0/disksize && $(</sys/block/zram0/disksize) != 0 ]]; }
-if rpm -q zram-generator >/dev/null 2>&1; then
-	: >/etc/systemd/zram-generator.conf
-	systemctl daemon-reload
-	if grep -q '^/dev/zram0[[:space:]]' /proc/swaps; then systemctl stop dev-zram0.swap; fi
-	systemctl stop systemd-zram-setup@zram0.service
-	dnf remove -y -q zram-generator >/dev/null
-	rm -f /etc/systemd/zram-generator.conf
-	systemctl daemon-reload
-fi
-for _ in {1..20}; do
-	zram0_set_up || break
-	echo 1 >/sys/block/zram0/reset 2>/dev/null || sleep 0.5
-done
-if zram0_set_up || grep -q '^/dev/zram' /proc/swaps; then
-	echo "zram0 is still set up after zram-generator was removed:" >&2
-	cat /proc/swaps >&2
-	exit 1
-fi
-`;
-
-// Install puts zram-generator in without zram-generator-defaults, so the
-// defaults go back in (bringing zram-generator along if the install did not
-// get that far) and zram0 is started from the vendor file, as at boot. A
-// removal cut after it emptied /etc/systemd/zram-generator.conf leaves that
-// file overriding the vendor one, so it goes first, as the rig's default_zram
-// does.
-const FEDORA_RESTORE = String.raw`set -euo pipefail
-zram0_set_up() { [[ -e /sys/block/zram0/disksize && $(</sys/block/zram0/disksize) != 0 ]]; }
-rpm -q zram-generator-defaults >/dev/null 2>&1 || dnf install -y -q zram-generator-defaults >/dev/null
-rm -f /etc/systemd/zram-generator.conf
-systemctl daemon-reload
-if ! grep -q '^/dev/zram0[[:space:]]' /proc/swaps; then
-	systemctl stop systemd-zram-setup@zram0.service
-	for _ in {1..20}; do
-		zram0_set_up || break
-		echo 1 >/sys/block/zram0/reset 2>/dev/null || sleep 0.5
-	done
-	systemctl start dev-zram0.swap
-fi
-for _ in {1..60}; do
-	if grep -q '^/dev/zram0[[:space:]]' /proc/swaps; then exit 0; fi
-	sleep 1
-done
-echo "zram0 did not start from /usr/lib/systemd/zram-generator.conf" >&2
-exit 1
-`;
-
 const TOOLS: Record<string, ZramTool> = {
   ubuntu: {
     package: "zram-tools",
@@ -167,8 +112,8 @@ const TOOLS: Record<string, ZramTool> = {
     package: "zram-generator",
     provider: "zram-generator",
     installed: "rpm -q zram-generator >/dev/null 2>&1",
-    remove: FEDORA_REMOVE,
-    restore: FEDORA_RESTORE,
+    remove: FEDORA_ZRAM_REMOVE,
+    restore: FEDORA_ZRAM_RESTORE,
   },
 };
 

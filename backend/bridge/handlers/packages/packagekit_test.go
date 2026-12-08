@@ -1702,6 +1702,24 @@ func TestPackageKitSignalLoopsFailOnClosedChannel(t *testing.T) {
 	}
 }
 
+// PackageKit's dnf backend ends GetUpdateDetail with no UpdateDetail signal
+// for an update that has no advisory.
+func TestCollectSingleUpdateDetailWithoutASignalIsAnUpdateWithNoNotes(t *testing.T) {
+	const id = "linuxio-e2e-slow;2.0-1;noarch;linuxio-e2e"
+	finished := func(exit uint32) <-chan *dbusclient.Signal {
+		ch := make(chan *dbusclient.Signal, 1)
+		ch <- &dbusclient.Signal{Name: pkgkit.TransactionIface + ".Finished", Body: []any{exit, uint32(0)}}
+		return ch
+	}
+	detail, err := collectSingleUpdateDetail(t.Context(), finished(pkgkit.ExitSuccess), id)
+	if err != nil || detail == nil || detail.PackageID != id || detail.Changelog != "" {
+		t.Fatalf("detail = %+v, %v; want the package with no changelog", detail, err)
+	}
+	if _, err = collectSingleUpdateDetail(t.Context(), finished(pkgkit.ExitSuccess+1), id); err == nil {
+		t.Fatal("a failed GetUpdateDetail returned no error")
+	}
+}
+
 func TestCollectUpdatePackagesReturnsContextErrorOnTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
