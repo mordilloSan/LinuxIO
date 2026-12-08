@@ -1074,6 +1074,16 @@ applies to `test-vm-browser` too. Both run the Playwright project `specs`
 unless `PLAYWRIGHT_ARGS` names a project (`--project=release-update` runs
 `jobs-update.spec.ts`).
 
+The browsers run on the host, and a test VM that starts, stops or takes a
+card adds or removes a network interface there. Chromium fails every request
+in flight when the host's addresses change (`ERR_NETWORK_CHANGED`), about a
+second after a new interface is up, and a page that lost a script that way
+stays on its loader ([backlog](../TODO/backlog.md)). With several VMs
+reverted between spec files this happens to some page in a run, so the
+`context` of `./vm` loads such a page again once its load has ended and
+prints a line that it did. A document lost the same way still fails its
+`goto`.
+
 #### The journal check
 
 A spec takes `test` and `expect` from `./vm`, not from `@playwright/test`:

@@ -67,6 +67,16 @@ after a change that issues ioctls).
   Debian: the route completed after 21.9 s, at the transaction's end, in
   the runs where the tray could not be opened, and failed at 15 s in the
   others. A long update holds the page for as long as it runs.
+- **checked**: a page that loses one of its scripts while it loads stays on
+  its loader for good, with no error and no second try, until the person
+  reloads it. The browser drops the requests in flight when the network of
+  its own machine changes (`ERR_NETWORK_CHANGED`: a VPN that comes up, a
+  Wi-Fi change, a container or VM starting there), and the same follows an
+  update of LinuxIO in a tab opened before it, whose script names are gone.
+  Nothing listens for `vite:preloadError` or for the failure of the entry
+  script (`frontend/index.html`, `frontend/src/index.tsx`). Seen on the
+  sign-in page in a VM run on 2026-12-08: 22 of 87 scripts lost, the loader
+  shown for the three minutes the test waited.
 
 ## Tests that are missing
 

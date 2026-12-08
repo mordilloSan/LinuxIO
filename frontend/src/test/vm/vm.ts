@@ -124,6 +124,33 @@ export const test = base.extend<
 >({
   /** Journal lines a spec causes on purpose: test.use({ allowedJournal: /.../ }). */
   allowedJournal: [undefined, { option: true }],
+  // A VM that starts, stops or takes a card changes this host's network
+  // interfaces, and Chromium fails every request in flight when they change
+  // (ERR_NETWORK_CHANGED). A page that lost a script or a stylesheet that
+  // way stays on its loader, so it is loaded again once its load has ended.
+  // "provide", since the React lint rule takes a call of use(value) for a Hook.
+  context: async ({ context }, provide) => {
+    const reloading = new WeakSet<Page>();
+    context.on("requestfailed", (request) => {
+      if (
+        request.failure()?.errorText !== "net::ERR_NETWORK_CHANGED" ||
+        !["script", "stylesheet"].includes(request.resourceType())
+      )
+        return;
+      const page = request.frame().page();
+      if (reloading.has(page)) return;
+      reloading.add(page);
+      console.log(
+        `loading ${page.url()} again: the host's network changed while it loaded`,
+      );
+      void page
+        .waitForLoadState("load")
+        .then(() => page.reload())
+        .catch(() => undefined) // the test may have ended, and its page with it
+        .finally(() => reloading.delete(page));
+    });
+    await provide(context);
+  },
   // Checked from the worker's start, so a beforeAll counts for the first test.
   journalMark: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's needs from this pattern.
