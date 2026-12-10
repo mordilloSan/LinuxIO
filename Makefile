@@ -240,7 +240,7 @@ command_line_vars := \
 	NVM_VERSION PACKAGE_VERSION PACKAGES_DIR PLAYWRIGHT_ARGS RELAY_ROOT_RUN \
 	RELEASE_NOTES REPO_BASE_URL REPO_DIR REPO_ROOT REPO_SIGNING_KEY SKIP_ENSURE_GO \
 	SMART_DEVICE STRIP SUDO SUITES VERBOSE VITE_DEV_LOG VITE_DEV_PID VITE_DEV_PORT VITEST_FILE \
-	VITEST_MAX_WORKERS VITEST_TEST_NAME VM VM_KEEP VM_RELEASE VMS \
+	VITEST_MAX_WORKERS VITEST_TEST_NAME VM VM_KEEP VM_POOL_DIR VM_RELEASE VMS \
 	VSCODE_EXTENSIONS_DIR WARNFLAGS WERROR ZRAM_PROVIDER \
 	quiet_failure_lines quiet_log_dir setsid_cmd sha256_cmd
 unknown_command_line_vars := $(filter-out $(command_line_vars) .% __BASH_MAKE_COMPLETION__,$(foreach v,$(.VARIABLES),$(if $(filter command line,$(origin $(v))),$(v))))
@@ -308,7 +308,8 @@ help-overrides: ## Show documented Make variables and overrides
 	  SUITES 'root suites to run in the VMs' "make test-vm-backend SUITES='docker relay'" \
 	  VMS 'how many VMs a test run uses' "make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=login.spec.ts" \
 	  VM 'the VM a vm-* target acts on' "make vm-ssh VM=2" \
-	  DISTRO 'fedora or debian (default Ubuntu)' "make vm-create DISTRO=fedora"
+	  DISTRO 'fedora or debian (default Ubuntu)' "make vm-create DISTRO=fedora" \
+	  VM_POOL_DIR 'folder for the test VM disks' "make setup-vm VM_POOL_DIR=/mnt/vms"
 	@echo "  Every variable a command line may set:"
 	@echo "$(command_line_vars)" | fold -s -w 76 | sed 's/^/    /'
 

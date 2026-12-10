@@ -5,13 +5,15 @@
 # does not always have: its daemon running, this user in the libvirt group,
 # the default NAT network and the pool of the VMs' disks, both active now and
 # at boot.
-# Everything that needs root runs through SUDO.
+# Everything that needs root runs through SUDO. VM_POOL_DIR is the folder of
+# the VMs' disks, /var/lib/libvirt/linuxio-e2e when unset; libvirt keeps it in
+# the pool's definition, which is all the VM script reads.
 #
 # It only adds: a network or a pool that exists is started and set to start
 # at boot, never redefined, and no domain or volume is touched. A second run changes nothing and ends
 # with the same report.
 #
-# Usage: SUDO=sudo setup-vm.sh
+# Usage: SUDO=sudo [VM_POOL_DIR=/path] setup-vm.sh
 set -euo pipefail
 
 fail() {
@@ -21,6 +23,7 @@ fail() {
 
 # The test VMs are x86_64 KVM domains started by the system's libvirt.
 [[ "$(uname -m)" == x86_64 ]] || fail "the test VMs are x86_64 KVM domains; this host is $(uname -m)"
+[[ -z ${VM_POOL_DIR:-} || $VM_POOL_DIR == /* ]] || fail "VM_POOL_DIR is '${VM_POOL_DIR}', not an absolute path"
 [[ -d /run/systemd/system ]] || fail "libvirt's daemon is started by systemd, which does not run here (on WSL: systemd=true under [boot] in /etc/wsl.conf, then wsl --shutdown)"
 
 sudo_cmd=()
@@ -96,11 +99,16 @@ active net default || run virsh -c qemu:///system net-start default
 # Every disk of the test VMs: a RAID sync or a balance writes every member in
 # full, so a drive kept for them is meant to be mounted on this folder first
 # (docs/development/development.md, "The VM"); without one it is a folder on
-# the host's disk.
-pool=linuxio-e2e pool_dir=/var/lib/libvirt/linuxio-e2e
+# the host's disk. A pool that exists stays where it is.
+pool=linuxio-e2e pool_dir=${VM_POOL_DIR:-/var/lib/libvirt/linuxio-e2e}
+[[ $pool_dir == / ]] || pool_dir=${pool_dir%/}
 if ! defined pool "$pool"; then
 	run virsh -c qemu:///system pool-define-as "$pool" dir --target "$pool_dir"
 	run virsh -c qemu:///system pool-build "$pool"
+elif [[ -n ${VM_POOL_DIR:-} ]]; then
+	have="$(v pool-dumpxml "$pool" | sed -n 's|.*<path>\(.*\)</path>.*|\1|p')"
+	[[ $have == "$pool_dir" ]] ||
+		fail "the pool ${pool} is already in ${have}. To move it, delete every test VM first (make vm-destroy, with VM= and DISTRO= for each), then: virsh -c qemu:///system pool-destroy ${pool}; virsh -c qemu:///system pool-undefine ${pool}; make setup-vm VM_POOL_DIR=${pool_dir}"
 fi
 run virsh -c qemu:///system pool-autostart "$pool"
 active pool "$pool" || run virsh -c qemu:///system pool-start "$pool"

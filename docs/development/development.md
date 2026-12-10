@@ -96,12 +96,16 @@ and sets it up, through `sudo` like `setup-system`:
 
 It then starts libvirt now and at boot (`libvirtd.service` on Debian and
 Ubuntu, the per-driver `virt*d.socket` units on Fedora), defines the `default`
-NAT network and the storage pool `linuxio-e2e` of the VMs' disks
-(`/var/lib/libvirt/linuxio-e2e`, where a drive kept for them is mounted first:
-[The VM](#the-vm)) when they are missing, starts both and sets them to start at
-boot, and adds you to the `libvirt` group. It only adds: a network or pool that
-exists is never redefined, and no domain or volume is touched. A second run
-changes nothing.
+NAT network and the storage pool `linuxio-e2e` of the VMs' disks when they
+are missing, starts both and sets them to start at boot, and adds you to the
+`libvirt` group. The pool is the folder `VM_POOL_DIR` names
+(`make setup-vm VM_POOL_DIR=/mnt/vms`), `/var/lib/libvirt/linuxio-e2e` when it
+is not given; mount a drive kept for the VMs there first ([The VM](#the-vm)).
+It only adds: a network or pool that exists is never redefined, and no domain
+or volume is touched. A second run changes nothing, and one given a
+`VM_POOL_DIR` other than the folder of the pool that exists fails, with the
+commands that move it (every test VM is destroyed first, since a pool that is
+undefined takes nothing with it and the rig finds a VM's volumes by the pool).
 
 The group reaches your shells at the next login, so log out and in again
 before the first VM target; on WSL that is `wsl --shutdown` from Windows. WSL
@@ -421,10 +425,12 @@ sparse qcow2 files: a 25 GiB system disk and four 8 GiB data disks
 disk's: the btrfs hot spare and the automatic rebuild recognise a disk by it.
 
 Every disk of a test VM, the system disk, the data disks and the SCSI disks
-below, is in the pool `linuxio-e2e`, the folder `/var/lib/libvirt/linuxio-e2e`
-that `make setup-vm` defines it on. A drive kept for the test VMs is meant to
-be mounted on that folder (on the owner's host a 512 GB NVMe SSD, as ext4,
-since qcow2 files fragment on a copy-on-write filesystem): a RAID's first sync,
+below, is in the pool `linuxio-e2e`, on the folder `make setup-vm` was given
+(`VM_POOL_DIR`, `/var/lib/libvirt/linuxio-e2e` by default); libvirt keeps the
+folder in the pool's definition (`virsh pool-dumpxml linuxio-e2e`), and the rig
+names only the pool. A drive kept for the test VMs is meant to be mounted on
+that folder (ext4 or XFS rather than btrfs, since qcow2 files fragment on a
+copy-on-write filesystem): a RAID's first sync,
 a balance or a replace writes every member in full, which on the host's own
 disk wears it and has filled it. Nothing checks that the drive is mounted;
 without it the folder is on the host's disk.
@@ -441,7 +447,7 @@ without it the folder is on the host's disk.
   disk with no room, and its test times out; VMs whose disks are in other
   pools are not touched. A rig command for a paused VM says that it is
   paused, why (`virsh domstate --reason`) and that the pool's drive is likely
-  full, and `df /var/lib/libvirt/linuxio-e2e` shows it. `make vm-reset
+  full, and `df` on the pool's folder shows it. `make vm-reset
   DISTRO=...` makes the data disks of a distribution's VMs new.
 - What a test deletes from a pool stays in the volume until the pool is
   trimmed, and a disk a replace swapped out keeps its copy until it is

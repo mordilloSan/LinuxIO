@@ -152,11 +152,10 @@ readonly VM_HOST_THREADS=2
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
 # The pool of every disk of the test VMs, which scripts/setup-vm.sh defines on
-# its folder, where a drive kept for them is meant to be mounted: what a RAID
-# sync, a balance or a replace writes stays off the host's own disk, and a full
-# one pauses only the test VM that wrote.
+# the folder make setup-vm was given (VM_POOL_DIR), where a drive kept for them
+# is meant to be mounted: what a RAID sync, a balance or a replace writes stays
+# off the host's own disk, and a full one pauses only the test VM that wrote.
 readonly POOL=linuxio-e2e
-readonly POOL_DIR=/var/lib/libvirt/linuxio-e2e
 # The libvirt network of the VM's network cards.
 readonly NETWORK=default
 readonly BASE_VOL="${DOMAIN}-base.qcow2"
@@ -332,7 +331,7 @@ connect() {
 	# QEMU pauses a domain whose write the host could not take, which here is
 	# a disk on a full pool; a start of it only says it is active.
 	[[ "$(domain_state)" != paused ]] ||
-		die "${DOMAIN} is $(v domstate "$DOMAIN" --reason 2>/dev/null | head -n 1): the drive of the ${POOL} pool (${POOL_DIR}) is likely full of what other test VMs hold; make vm-reset (with DISTRO= for theirs) makes their data disks new"
+		die "${DOMAIN} is $(v domstate "$DOMAIN" --reason 2>/dev/null | head -n 1): the drive of the ${POOL} pool ($(v pool-dumpxml "$POOL" 2>/dev/null | sed -n 's:.*<path>\(.*\)</path>.*:\1:p')) is likely full of what other test VMs hold; make vm-reset (with DISTRO= for theirs) makes their data disks new"
 	if [[ "$(domain_state)" != running ]]; then
 		[[ -z ${LINUXIO_VM_NO_START:-} ]] || die "${DOMAIN} stopped, and this command holds no lock to start it; run it again"
 		say "starting ${DOMAIN}"

@@ -78,10 +78,10 @@ setup-system: ## Install the distribution packages development needs, with apt o
 	@SUDO="$(SUDO)" "$(scripts_dir)/setup-system.sh"
 
 # What the test VMs need on this host, the other step that needs root: QEMU,
-# libvirt with its default network and the pool of the VMs' disks, and the
-# caller in the libvirt group. make check-vm-host (mk/vm.mk) says whether it is all there.
-setup-vm: ## Install QEMU and libvirt for the test VMs and set up their network, pool and group, through sudo
-	@SUDO="$(SUDO)" "$(scripts_dir)/setup-vm.sh"
+# libvirt with its default network and the pool of the VMs' disks, in
+# VM_POOL_DIR when given, and the caller in the libvirt group. make check-vm-host (mk/vm.mk) says whether it is all there.
+setup-vm: ## Install QEMU and libvirt for the test VMs and set up their network, pool (VM_POOL_DIR=folder) and group, through sudo
+	@SUDO="$(SUDO)" VM_POOL_DIR="$(VM_POOL_DIR)" "$(scripts_dir)/setup-vm.sh"
 
 # Everything a fresh checkout needs for make test and make build that needs no
 # root. Playwright Chromium (setup-frontend-browser) is a large download only
