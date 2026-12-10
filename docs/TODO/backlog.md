@@ -100,6 +100,42 @@ after a change that issues ioctls).
   cached answer in between (`AuthProvider.tsx`, `useCapabilities.ts`). The
   spec signs in some seconds before it opens its first dialog.
 
+- **checked**: **Restart** of a stack restarts nothing that did not
+  change. It is `docker compose up` with `--remove-orphans` (`composeUp` in
+  `background_operations.go`, action `restart`, and `ComposeRestart`), so
+  that a changed compose file is applied: a service whose definition changed
+  is created again, and every other one is left running as it was. Someone
+  who presses Restart to bounce a service sees nothing happen
+  (`docker-actions.spec.ts`, 2026-12-10: the container's `StartedAt` did not
+  move). To decide: restart the containers as well (`compose restart` after
+  the `up`), or call the action what it does.
+
+- **checked**: **Create Stack** cannot be finished on a machine that has no
+  `~/docker` yet. The dialog offers a folder under it, and
+  `docker.validate_stack_directory` answers "Parent directory does not
+  exist" (`compose.go`), so **Next** goes nowhere and nothing offers to make
+  the folder (a clean test VM, 2026-12-10; `jobs-phase2.spec.ts` and
+  `docker-actions.spec.ts` make it first). To do: create the Docker folder
+  LinuxIO itself proposes, or offer to.
+
+- **checked**: **Start All** on the Docker dashboard starts a container an
+  update left parked. An update or an edit keeps the original stopped as
+  `linuxio-update-backup-<id>` until its replacement has run ten seconds
+  ([Docker Updates](../docker-updates.md#standalone-containers)), and
+  `StartAllStopped` (`container.go`) starts every exited container, that one
+  included, beside its replacement: the same ports and volumes twice. One is
+  left behind only when the step is cut short (a crash, or the replacement
+  removed by hand meanwhile, which is how a draft of `docker-actions.spec.ts`
+  made one, 2026-12-10). To do: leave out the containers the update journal
+  or the backup name marks, in the route and in the page's count.
+
+- **not verified**: after an update a container's image is written with its
+  registry: `busybox:1.36` became `docker.io/library/busybox:1.36` in
+  `Config.Image` (`docker-actions.spec.ts`, 2026-12-10). Nothing broke; the
+  Containers page then shows the longer name. Not read: where the reference
+  is normalised, and whether a later check or a Compose file compares the
+  two forms.
+
 ## Tests that are missing
 
 ## Needs the owner
@@ -123,6 +159,16 @@ after a change that issues ioctls).
   decide: leave the line in the audit log, or give the transition in
   `packaging/selinux/linuxio.cil`, which adds a permission to a domain that
   is not LinuxIO's.
+
+- **checked**: six Docker routes that need root are called by nothing on
+  the page: `docker.stop_all_running` (the dashboard's Stop All stops the
+  containers one by one with `docker.stop_container`),
+  `docker.compose_up`, `compose_stop`, `compose_restart` and `compose_down`
+  (a stack's buttons run `docker.compose` with an action) and
+  `docker.clear_icon_cache` (no control clears the cache). They work, and
+  `docker-actions.spec.ts` calls them as routes (2026-12-10). To decide:
+  remove them and their contract entries, or give the icon cache a button
+  and keep the rest for a reason written down.
 
 ## Needs a real machine or a measurement
 
