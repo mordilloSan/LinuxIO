@@ -212,6 +212,7 @@ smart_device := $(patsubst /dev/%,%,$(strip $(SMART_DEVICE)))
 
 test-smart-integration: ensure-go ## Run a SMART self-test of a real drive through the job's code (needs sudo and SMART_DEVICE=sda)
 	@$(if $(smart_device),,echo "❌ name the drive: make test-smart-integration SMART_DEVICE=sda (lsblk -d lists them)" >&2; exit 1)
+	@[ -b "/dev/$(smart_device)" ] || { echo "❌ this host has no drive /dev/$(smart_device); its drives are:" >&2; lsblk -dno NAME,TRAN,SIZE,MODEL >&2; exit 1; }
 	@echo "🧪 Running a short SMART self-test of /dev/$(smart_device), then starting and aborting an extended one (needs sudo)..."
 	@cd "$(backend_dir)" && \
 	  sudo env \

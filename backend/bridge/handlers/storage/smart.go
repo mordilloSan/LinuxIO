@@ -379,6 +379,16 @@ func (d smartDrive) runningKind() string {
 	return ""
 }
 
+// smartctlOpened is an error when smartctl's exit status says it read no
+// drive: bit 0 for a command line it refused, bit 1 for a device it could
+// not open. Its JSON is whole all the same then, and describes no drive.
+func smartctlOpened(device string, runErr error) error {
+	if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok && exitErr.ExitCode()&3 != 0 {
+		return fmt.Errorf("smartctl could not open /dev/%s (exit status %d)", device, exitErr.ExitCode())
+	}
+	return nil
+}
+
 // readSmartDrive reads who device is, its self-test status and its self-test
 // log.
 func readSmartDrive(ctx context.Context, device string) (smartDrive, error) {
@@ -389,6 +399,9 @@ func readSmartDrive(ctx context.Context, device string) (smartDrive, error) {
 	var out smartctlOutput
 	if len(raw) == 0 || json.Unmarshal(raw, &out, json.MatchCaseInsensitiveNames(true)) != nil {
 		_, err := interpretSmartctlResult(raw, runErr)
+		return smartDrive{}, err
+	}
+	if err := smartctlOpened(device, runErr); err != nil {
 		return smartDrive{}, err
 	}
 	drive := smartDrive{

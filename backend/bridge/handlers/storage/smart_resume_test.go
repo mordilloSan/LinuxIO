@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -572,5 +573,21 @@ func TestSmartCancelAbortsOnlyTheJobsTest(t *testing.T) {
 				t.Fatalf("aborted %v, want no abort", aborts)
 			}
 		})
+	}
+}
+
+// smartctl prints whole JSON for a device it could not open, and says so in
+// its exit status alone.
+func TestReadSmartDriveFailsForADeviceSmartctlCouldNotOpen(t *testing.T) {
+	previous := smartctlJSON
+	t.Cleanup(func() { smartctlJSON = previous })
+	for code, wantErr := range map[int]bool{2: true, 1: true, 4: false, 64: false} {
+		exit := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		smartctlJSON = func(context.Context, string) ([]byte, error) {
+			return []byte(ataReport("S1", -1, 0)), exit
+		}
+		if _, err := readSmartDrive(t.Context(), "sda"); (err != nil) != wantErr {
+			t.Fatalf("exit status %d: err = %v, want an error: %v", code, err, wantErr)
+		}
 	}
 }
