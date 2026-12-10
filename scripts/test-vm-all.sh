@@ -24,7 +24,7 @@ else
 	echo "test-vm-all: this run is not recorded for a release: $began"
 fi
 
-failed=0 stopped=0 recap=() before=
+failed=0 stopped=0 recap=()
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then ok=$'\e[32m✓\e[0m' bad=$'\e[31m✘\e[0m'; else ok=✓ bad=✘; fi
 # Ctrl-C reaches the target running too; the loop ends once it has stopped.
 trap 'stopped=1' INT
@@ -39,22 +39,6 @@ for run in "ubuntu backend root suites" "ubuntu browser browser specs" "debian b
 		recap+=("  $ok $name kept, passed $passed")
 		continue
 	fi
-	# A VM that is shut off keeps what its data disks hold on the tmpfs, and
-	# the VMs of three distributions together fill it: the VMs of the one
-	# before are reverted, which makes their data disks new. Before the first
-	# run it is the VMs of both others, which an earlier run may have left full.
-	if [[ $before != "$distro" ]]; then
-		for other in ${before:-ubuntu debian fedora}; do
-			[[ $other != "$distro" ]] || continue
-			said="$("$make_cmd" --no-print-directory vm-reset DISTRO="${other#ubuntu}" 2>&1)" || [[ $said == *"does not exist"* ]] ||
-				echo "test-vm-all: $other's VMs were not reverted and still hold room on the data disks' tmpfs" >&2
-		done
-		if ((stopped)); then
-			recap+=("  – $name not run")
-			continue
-		fi
-	fi
-	before=$distro
 	# Each of the six builds what the tree holds as it starts.
 	if ((recording)) && ! why="$(cd "$repo_root" && "$tested" same "$began" 2>&1)"; then
 		recording=0

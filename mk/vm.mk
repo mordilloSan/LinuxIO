@@ -63,7 +63,7 @@ vm_keep_lock = source "$(vm_lock_lib)" && vm_keep_lock "$(vm_script)" $(vm_one) 
 # them: virsh reaching qemu:///system, the default network, the two pools,
 # and KVM.
 # Every lack is named with what fixes it, which is make setup-vm for most.
-check-vm-host: ## Check that this host has what the test VMs need (libvirt, its network and pools, KVM)
+check-vm-host: ## Check that this host has what the test VMs need (libvirt, its network and pool, KVM)
 	@set -e
 	@"$(vm_script)" host-check
 	@echo "✅ This host can run the test VMs"

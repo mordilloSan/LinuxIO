@@ -96,14 +96,12 @@ and sets it up, through `sudo` like `setup-system`:
 
 It then starts libvirt now and at boot (`libvirtd.service` on Debian and
 Ubuntu, the per-driver `virt*d.socket` units on Fedora), defines the `default`
-NAT network and the `default` storage pool (`/var/lib/libvirt/images`) when
-they are missing, starts both and sets them to start at boot, and adds you to
-the `libvirt` group. For the VMs' data disks it mounts a tmpfs at
-`/var/lib/libvirt/linuxio-e2e-ram`, a quarter of the host's RAM at most
-(`size=25%`, a line it adds to `/etc/fstab`), and defines the storage pool
-`linuxio-e2e-ram` on it ([The VM](#the-vm)). It only adds: a network or pool
-that exists is never redefined, an `/etc/fstab` line of that folder is left as
-it is, and no domain or volume is touched. A second run changes nothing.
+NAT network and the storage pool `linuxio-e2e` of the VMs' disks
+(`/var/lib/libvirt/linuxio-e2e`, where a drive kept for them is mounted first:
+[The VM](#the-vm)) when they are missing, starts both and sets them to start at
+boot, and adds you to the `libvirt` group. It only adds: a network or pool that
+exists is never redefined, and no domain or volume is touched. A second run
+changes nothing.
 
 The group reaches your shells at the next login, so log out and in again
 before the first VM target; on WSL that is `wsl --shutdown` from Windows. WSL
@@ -389,7 +387,7 @@ real kernel, systemd or Docker. `packaging/vm/linuxio-vm.sh` does the work on
 `sudo`. `make setup-vm` installs and sets up all of it, once, with `sudo`
 ([What `make setup-vm` installs](#what-make-setup-vm-installs)), and
 `make check-vm-host` says what is missing. It touches only the `linuxio-e2e*` domains and their `linuxio-e2e*`
-volumes in the `default` and `linuxio-e2e-ram` pools. Its state (the cloud image cache, the SSH key
+volumes in the `linuxio-e2e` pool. Its state (the cloud image cache, the SSH key
 and the login) lives in `~/.cache/linuxio-vm`.
 
 ### Commands
@@ -422,54 +420,39 @@ sparse qcow2 files: a 25 GiB system disk and four 8 GiB data disks
 `linuxio-vdb` to `linuxio-vde`, which udev reports as `ID_SERIAL`, as a real
 disk's: the btrfs hot spare and the automatic rebuild recognise a disk by it.
 
-The system disk is in libvirt's `default` pool, on the host's disk. The data
-disks, and the SCSI disks below, are in the pool `linuxio-e2e-ram`, a folder
-on a tmpfs, so they are in the host's memory: a RAID's first sync, a balance
-or a replace writes every member in full, which on the host's disk wears it
-and has filled it. The tmpfs's size (`size=` on its `/etc/fstab` line, a
-quarter of the RAM as `make setup-vm` writes it) is the most the data disks of
-every test VM hold together:
+Every disk of a test VM, the system disk, the data disks and the SCSI disks
+below, is in the pool `linuxio-e2e`, the folder `/var/lib/libvirt/linuxio-e2e`
+that `make setup-vm` defines it on. A drive kept for the test VMs is meant to
+be mounted on that folder (on the owner's host a 512 GB NVMe SSD, as ext4,
+since qcow2 files fragment on a copy-on-write filesystem): a RAID's first sync,
+a balance or a replace writes every member in full, which on the host's own
+disk wears it and has filled it. Nothing checks that the drive is mounted;
+without it the folder is on the host's disk.
 
-- A stopped VM reverted to `clean` holds nothing there. The `clean` snapshot
+- A stopped VM reverted to `clean` has blank data disks. The `clean` snapshot
   is taken with the data disks out of the definition, since libvirt takes an
-  internal snapshot of every disk of a domain or of none and one inside a data
-  disk would go with the tmpfs. `make vm-reset` reverts the system disk, makes
-  the data disks new and puts them back into the definition, each on the PCIe
-  root port it had.
-- What is not filled yet counts as spent memory when a VM starts
-  ([Memory check before a start](#memory-check-before-a-start)), so a suite
-  that fills its disks cannot take memory another VM was given.
+  internal snapshot of every disk of a domain or of none and a reset makes
+  the data disks new. `make vm-reset` reverts the system disk, makes the data
+  disks new and puts them back into the definition, each on the PCIe root
+  port it had.
 - Zeroes written to a data disk take no room (`detect_zeroes='unmap'`), so
   the first sync of a RAID over blank members leaves the volumes thin.
-- A write to a full tmpfs pauses the VM that wrote, as libvirt does for any
-  disk with no room, and its test times out; the host's disk and its other
-  VMs are not touched. VMs that are shut off keep what their data disks
-  hold there, so VMs of three distributions kept side by side fill it (seven
-  VMs did, on a 16 GiB tmpfs, and on 2026-12-08 the six Fedora VMs of one
-  run and the five Ubuntu VMs of the next on a 22 GiB one, where 42 tests
-  failed and a run hung). A rig command for a paused VM says that it is
-  paused, why (`virsh domstate --reason`) and that the tmpfs is likely full,
-  and `df /var/lib/libvirt/linuxio-e2e-ram` shows it. `make vm-reset
-  DISTRO=...` makes the data disks of a distribution's VMs new before another
-  distribution's run; `make test-vm-all` does it by itself.
-- What a test deletes from a pool stays on the tmpfs until the pool is
+- A write to a full pool pauses the VM that wrote, as libvirt does for any
+  disk with no room, and its test times out; VMs whose disks are in other
+  pools are not touched. A rig command for a paused VM says that it is
+  paused, why (`virsh domstate --reason`) and that the pool's drive is likely
+  full, and `df /var/lib/libvirt/linuxio-e2e` shows it. `make vm-reset
+  DISTRO=...` makes the data disks of a distribution's VMs new.
+- What a test deletes from a pool stays in the volume until the pool is
   trimmed, and a disk a replace swapped out keeps its copy until it is
   discarded: without either `jobs-phase3.spec.ts` peaked at 9.0 GiB on its
   VM's data disks and left 7.0 GiB there (Ubuntu, 2026-12-07; 11 GiB on
   Fedora). The spec trims the pool after each test (`fstrim`) and discards
   the swapped-out disk (`blkdiscard`), which makes that a peak of 7.9 GiB,
-  in its resync test, and 2.1 GiB between tests and at the end. Every other
-  VM whose spec made the `e2e` pool holds 2.1 GiB, so a run on six VMs comes
-  to about 18.4 GiB. A run that ends with a VM paused wants a larger tmpfs
-  (`size=` on its `/etc/fstab` line, then a remount), which leaves memory for
-  fewer VMs, or fewer VMs (`VMS=`). A spec that writes gigabytes to a pool
-  does the same.
-- A host reboot empties the tmpfs. The next start of a VM makes its data
-  disks again, blank, and says so; a VM that kept a pool on them (`VM_KEEP=1`,
-  `make vm-install`) needs `make vm-reset`.
+  in its resync test, and 2.1 GiB between tests and at the end.
 
-A VM made when the data disks were in the `default` pool is created again by
-the next test target that picks it, and `make vm-reset` refuses it until then
+A VM whose `clean` snapshot holds its data disks is created again by the next
+test target that picks it, and `make vm-reset` refuses it until then
 (`make vm-destroy`, then `make vm-create`).
 
 The rig's `scsi-attach` adds three more data disks to the running domain for
@@ -507,12 +490,10 @@ with `PLAYWRIGHT_ARGS` skips that stage, and one narrowed to
 `--project=release-update` reverts its VMs, installs nothing and runs that
 file alone. At the end it shuts the VMs down. `make test-vm-backend` is
 the same for the root suites, without the install. A VM needs 4 GiB of free
-memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers and
-what the data disks may still fill of their tmpfs) and
+memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers) and
 counts as two of the host's threads (`nproc`, hyperthreads and not cores),
 though it has 4 vCPUs: the VMs share threads, since they mostly wait (below).
-So a host with 12 threads runs six with 26 GiB free beyond the tmpfs's room
-and three with 14 GiB;
+So a host with 12 threads runs six with 26 GiB free and three with 14 GiB;
 nine is the most, the numbers a release has, and `test-vm-backend` takes no
 more than it has suites. A test VM that already runs, or that another target
 holds, takes one from the count, so runs side by side divide the threads.
@@ -629,8 +610,8 @@ run's VMs (its 4 GiB and half a GiB of margin, since a running VM holds a
 little more than it was given and the host's memory moves between the pick and
 the starts) and 1.5 GiB kept for the host, where other test VMs count as spent
 (what the running ones have not used yet, and 4 GiB for each one another target
-holds that is off or still being created, since its target will start it), and
-so does the room left on the data disks' tmpfs. Without the margin a run that
+holds that is off or still being created, since its target will start it).
+Without the margin a run that
 planned six VMs with the memory exactly there had the sixth refused at its
 start, 1.1 GiB short.
 
@@ -663,11 +644,7 @@ side by side could otherwise start more VMs than the host holds. A first start
 needs the VM's 4 GiB and the 1.5 GiB kept for the host free, where what running
 test VMs of any distribution or release were given and have not used yet (their
 memory less their RSS) counts as spent, and a running one whose numbers libvirt
-does not give counts whole. The room left on the data disks' tmpfs counts as
-spent too, since the VMs may fill it, and what they have filled is no longer in
-`MemAvailable`. The check fails, naming `make setup-vm`, when the pool
-`linuxio-e2e-ram` is missing or its folder is not a tmpfs, so a data disk is
-never written to the host's disk in its place. A restart of a VM that the same target started
+does not give counts whole. A restart of a VM that the same target started
 before or found running needs only its 4 GiB: the reserve is for the run's
 browsers, which have it by then.
 
@@ -694,14 +671,7 @@ release-update spec boots the first one again (not with `VM_KEEP=1`).
   holds. Only a run that plans its own number is
   held to the threads: one given `VMS` or `VM`, and a `test-vm-<suite>` run's one
   VM, start whatever else runs, with the memory checked.
-- The room left on the data disks' tmpfs counts as spent whether or not a
-  suite fills it, so a host with little memory starts fewer VMs than its
-  memory alone allows, or none: lower `size=` on the tmpfs's `/etc/fstab`
-  line and mount it again
-  (`sudo mount -o remount /var/lib/libvirt/linuxio-e2e-ram`).
-- A tmpfs can be swapped: on a host short of memory the kernel may still
-  write data disks to the host's swap.
-- A VM paused by a full tmpfs does not end the run: the test that filled it
+- A VM paused by a full pool does not end the run: the test that filled it
   fails at its own timeout, and each test after it on that VM fails at once
   with the rig's line that the VM is paused.
 - A rig command a spec starts is ended after 20 minutes (`rig` in `vm.ts`),
@@ -1009,11 +979,7 @@ The runs, as they were made while the profile was built:
 `make test-vm-all` runs six in turn: the root suites and the browser specs
 on Ubuntu, then on Debian, then on Fedora. A failure does not stop it, since
 none of the six needs another (each reverts its VMs, and each distribution
-has VMs of its own). Before the first run it makes it reverts the VMs of
-the other two distributions, which an earlier run may have left with full
-data disks, and before the first run of the next distribution those of the
-one before, so their data disks no longer hold room on the tmpfs; the last
-distribution's VMs stay as their run left them.
+has VMs of its own). Each distribution's VMs stay as their run left them.
 
 Each writes its logs to a folder of its own,
 `.cache/test-logs/test-vm-all/DISTRO-backend` or `DISTRO-browser`, emptied as
