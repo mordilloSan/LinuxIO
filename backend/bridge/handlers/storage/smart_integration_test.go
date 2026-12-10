@@ -33,17 +33,29 @@ type smartJobEnd struct {
 	err    error
 }
 
-// idleSmartDrive is the drive as the job reads it, with no test running.
+// idleSmartDrive is the drive as the job reads it, with no test running. A
+// test the drive runs already is given five minutes to end, which a short
+// one needs less of: an earlier run of this test that was stopped by hand
+// leaves one, as does smartd or a LinuxIO on the same host.
 func idleSmartDrive(t *testing.T, device string) smartDrive {
 	t.Helper()
-	drive, err := readSmartDrive(t.Context(), device)
-	if err != nil {
-		t.Fatalf("read /dev/%s: %v", device, err)
+	deadline := time.Now().Add(5 * time.Minute)
+	for waited := false; ; waited = true {
+		drive, err := readSmartDrive(t.Context(), device)
+		if err != nil {
+			t.Fatalf("read /dev/%s: %v", device, err)
+		}
+		if drive.status.State != "in_progress" && drive.runningKind() == "" {
+			return drive
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("/dev/%s still runs a self-test this test did not start (%+v): let it end, or abort it with smartctl -X /dev/%s", device, drive.status, device)
+		}
+		if !waited {
+			t.Logf("/dev/%s runs a self-test already (%+v); waiting up to five minutes for it to end", device, drive.status)
+		}
+		time.Sleep(5 * time.Second)
 	}
-	if drive.status.State == "in_progress" || drive.runningKind() != "" {
-		t.Fatalf("/dev/%s runs a self-test already (%+v): let it end, or abort it with smartctl -X", device, drive.status)
-	}
-	return drive
 }
 
 // startSmartJob starts the job for a test of kind and returns its task, a
