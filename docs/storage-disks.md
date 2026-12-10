@@ -467,3 +467,12 @@ the VM itself on the Mounts page: mount, new options, remove, with the SMB
 password in a file only root reads. The rig's disks have no SMART, so of a
 [self-test](#smart-self-tests) the spec checks only that one of such a disk
 fails before anything is started.
+
+A self-test of a real drive is `make test-smart-integration SMART_DEVICE=sda`
+(`TestSmartSelfTestIntegration`), on a host with a drive that has SMART; it
+needs sudo and smartmontools, and no test VM or CI job runs it. It runs the
+job's own code: a short test to its end, which must be completed and be the
+one new entry of the drive's self-test log, and an extended test that is
+canceled once started, which the drive must stop and log as aborted. A
+self-test only reads the drive. The short one takes about two minutes on most
+drives.

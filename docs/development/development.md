@@ -1447,6 +1447,11 @@ rebuild names one of the storage tests as well:
 `test-vm-filebrowser` does the same for the file browser's root-only
 ownership tests (`test-filebrowser-root`).
 
+One root test has no VM target, since the rig's disks have no SMART:
+`make test-smart-integration SMART_DEVICE=sda` runs a self-test of a real
+drive of the host it is typed on
+([Storage Disks](../storage-disks.md#tests)).
+
 #### Memory
 
 `test-vm-memory` builds the `bridge/handlers/memory` test binary on
@@ -1656,6 +1661,8 @@ These are consumed by particular targets rather than global defaults:
   given.
 - `LINUXIO_CWRAP_LIBDIR` points `test-auth-pam` at wrapper libraries installed
   outside standard system library directories.
+- `SMART_DEVICE` names the drive `test-smart-integration` tests, by its
+  kernel name (`sda`, `nvme0n1`); the target refuses to run without it.
 - `CFLAGS`, `LDFLAGS`, `GOOS`, and `GOARCH` remain standard toolchain
   overrides and are passed through where applicable.
 

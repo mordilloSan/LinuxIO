@@ -205,6 +205,21 @@ test-filebrowser-root: ensure-go ## Run the root-only file browser ownership tes
 	    GOTOOLCHAIN="$(GO_TOOLCHAIN)" \
 	    "$(GO_BIN)" test ./bridge/handlers/filebrowser/... -run '$(FILEBROWSER_ROOT_RUN)' -count=1 -v
 
+# A self-test of a real drive, which the test VMs' disks cannot run: they have
+# no SMART. SMART_DEVICE is the drive's kernel name; the test only reads it.
+SMART_DEVICE ?=
+smart_device := $(patsubst /dev/%,%,$(strip $(SMART_DEVICE)))
+
+test-smart-integration: ensure-go ## Run a SMART self-test of a real drive through the job's code (needs sudo and SMART_DEVICE=sda)
+	@$(if $(smart_device),,echo "❌ name the drive: make test-smart-integration SMART_DEVICE=sda (lsblk -d lists them)" >&2; exit 1)
+	@echo "🧪 Running a short SMART self-test of /dev/$(smart_device), then starting and aborting an extended one (needs sudo)..."
+	@cd "$(backend_dir)" && \
+	  sudo env \
+	    PATH="$$(dirname "$(GO_BIN)"):$${PATH}" \
+	    GOTOOLCHAIN="$(GO_TOOLCHAIN)" \
+	    LINUXIO_SMART_DEVICE="$(smart_device)" \
+	    "$(GO_BIN)" test ./bridge/handlers/storage -run '^TestSmartSelfTestIntegration$$' -count=1 -v -timeout 30m
+
 ##@ Quality checks|green
 deadcode: ensure-deadcode dev-prep ## Report unreachable Go functions (informational)
 	@$(MAKE) --no-print-directory deadcode-only

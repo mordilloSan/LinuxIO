@@ -239,7 +239,7 @@ command_line_vars := \
 	LOC_INCLUDE_EXT LTO MODEL MODERNIZE MODERNIZE_VERSION NODE_VERSION NVM_DIR \
 	NVM_VERSION PACKAGE_VERSION PACKAGES_DIR PLAYWRIGHT_ARGS RELAY_ROOT_RUN \
 	RELEASE_NOTES REPO_BASE_URL REPO_DIR REPO_ROOT REPO_SIGNING_KEY SKIP_ENSURE_GO \
-	STRIP SUDO SUITES VERBOSE VITE_DEV_LOG VITE_DEV_PID VITE_DEV_PORT VITEST_FILE \
+	SMART_DEVICE STRIP SUDO SUITES VERBOSE VITE_DEV_LOG VITE_DEV_PID VITE_DEV_PORT VITEST_FILE \
 	VITEST_MAX_WORKERS VITEST_TEST_NAME VM VM_KEEP VM_RELEASE VMS \
 	VSCODE_EXTENSIONS_DIR WARNFLAGS WERROR ZRAM_PROVIDER \
 	quiet_failure_lines quiet_log_dir setsid_cmd sha256_cmd
@@ -327,7 +327,7 @@ $(quiet_aliases): ## <target>-quiet: Run a validation target with compact output
 .PHONY: test test-full check-actions check-docs check-make-vars check-systemd check-frontend check-backend
 .PHONY: test-frontend test-frontend-only test-frontend-ci setup-frontend-browser check-frontend-browser test-frontend-browser update-frontend-screenshots
 .PHONY: test-backend test-go test-auth test-auth-protocol test-auth-pam
-.PHONY: test-packaging-scripts test-indexer-systemd-integration test-docker-update-integration test-assistant-agent-integration test-btrfs-integration
+.PHONY: test-packaging-scripts test-indexer-systemd-integration test-docker-update-integration test-assistant-agent-integration test-btrfs-integration test-smart-integration
 .PHONY: deadcode deadcode-only analyze analyze-auth bundle-metrics compiler-coverage check-c-build-deps
 .PHONY: dev-prep dev dev-stop dev-status-install dev-status-uninstall generate
 .PHONY: build build-nocheck fastbuild build-vite build-backend build-bridge build-cli build-docker-update build-indexer build-monitoring build-worker build-claude-relay build-auth build-leak-profile build-go-binaries build-binaries third-party-notices print-binaries print-bin-dir

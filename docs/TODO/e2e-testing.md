@@ -35,6 +35,9 @@ the VM itself, and puts back what it changed.
 3. **Shares, 8.** The NFS and Samba shares outside a shared folder
    (`create_`, `update_` and `delete_` of each), `remove_samba_user`, and
    `allow_selinux`, which `shared-folders.spec.ts` presses on Fedora only.
+   The NFS share's spec stops `nfs-mountd.service` beside a running server
+   first, to check that the save starts it again
+   ([Shared Folders](../shared-folders.md#the-nfs-service)).
 4. **WireGuard, 5.** `add_peer`, `update_peer`, `remove_peer`,
    `update_interface`, `disable_interface`.
 5. **Memory, 3.** `set_swappiness`, `drain_swap`, `move_swap_file` (the
