@@ -396,7 +396,9 @@ export async function signOut(page: Page) {
 
 /**
  * Waits until no session bridge runs, so none holds a job host up: a host
- * exits a minute after its last bridge and its last job.
+ * exits a minute after its last bridge and its last job. A bridge also
+ * reconnects to a stopped job host within a second, and a host started again
+ * in this boot gives the jobs it finds interrupted up for resume.
  */
 export async function noSessions() {
   await expect
@@ -686,6 +688,120 @@ export async function throttle(bytesPerSecond: number, disks = DATA_DISKS) {
     await rig(["throttle", disk, String(bytesPerSecond)]);
   }
 }
+
+/** The test pool's member disks, such as /dev/vdb. */
+export const poolDisks = async () =>
+  (
+    await vmSsh(
+      `sudo btrfs filesystem show ${POOL_MOUNT} | awk '/ path /{print $NF}'`,
+    )
+  )
+    .split("\n")
+    .filter(Boolean)
+    .sort();
+
+/** The kernel log lines of this boot that match pattern. */
+export const kernelLog = (pattern: string) =>
+  vmSsh(`sudo journalctl -k -b -o cat | grep -E '${pattern}' || true`);
+
+/** The stored alert id (source/key), if it is raised. */
+export async function storedAlert(id: string) {
+  const out = await vmSsh(
+    `sudo jq -c --arg id '${id}' '[.alerts[] | select(.id == $id)][0]' /var/lib/linuxio/alerts.json`,
+  );
+  return JSON.parse(out) as {
+    title: string;
+    message: string;
+    dismissed_at?: string;
+  } | null;
+}
+
+/** The job host's alert for job id, if it raised one. */
+export const alertOf = (id: string) => storedAlert(`jobs/${id}`);
+
+/** LinuxIO's scrub record of a pool (docs/btrfs.md, Scrub progress). */
+export interface ScrubRecord {
+  status: string;
+  startedAt: string;
+  bytesScrubbed: number;
+  correctedErrors: number;
+  uncorrectableErrors: number;
+  run?: string;
+  bootId?: string;
+  devices?: Record<
+    string,
+    { offset: number; bytesScrubbed?: number; correctedErrors?: number }
+  >;
+}
+
+export const scrubRecord = async (uuid: string) =>
+  JSON.parse(
+    await vmSsh(
+      `sudo jq -c --arg u ${uuid} '.[$u] // null' /var/lib/linuxio/btrfs-scrub.json 2>/dev/null || echo null`,
+    ),
+  ) as ScrubRecord | null;
+
+/** What a scrub record counted: its status and each device's running call. */
+export const recordedBytes = (rec: ScrubRecord) =>
+  rec.bytesScrubbed +
+  Object.values(rec.devices ?? {}).reduce(
+    (sum, d) => sum + (d.bytesScrubbed ?? 0),
+    0,
+  );
+
+/** The raw bytes in use, every copy of data and metadata: a full scrub's. */
+export const usedBytes = async (uuid: string) =>
+  (
+    await vmSsh(
+      `cat /sys/fs/btrfs/${uuid}/allocation/data/disk_used /sys/fs/btrfs/${uuid}/allocation/metadata/disk_used`,
+    )
+  )
+    .split("\n")
+    .filter(Boolean)
+    .reduce((sum, n) => sum + Number(n), 0);
+
+/**
+ * Waits until systemd mounted the test pool at boot, and fails when it gave
+ * up on it. udev can leave a complete pool unready when it scans both disks
+ * at once; the boot check then has udev evaluate them again 10 s after it
+ * starts, and systemd mounts the pool a moment later (docs/btrfs.md, Missing
+ * disks), so a check that reads the pool right after a boot waits for this.
+ * The boot check's line is printed when it did so.
+ */
+export async function mountedAtBoot(uuid: string) {
+  let seen = "";
+  await expect
+    .poll(
+      async () => {
+        seen = (
+          await vmSsh(
+            `findmnt -no UUID ${POOL_MOUNT} || systemctl list-jobs --no-legend --plain | grep -c ' mnt-e2e.mount ' || true`,
+          )
+        ).trim();
+        return seen === uuid || seen === "0";
+      },
+      {
+        intervals: [2_000],
+        message: "systemd mounting the pool at boot, or giving up",
+        timeout: 150_000,
+      },
+    )
+    .toBe(true);
+  const broughtUp = await vmSsh(
+    "sudo journalctl -b -o short-monotonic --no-pager -u linuxio-btrfs-degraded.service | grep 'udev evaluated its disks again' || true",
+  );
+  if (broughtUp.trim()) console.log(broughtUp.trim());
+  expect(seen, "systemd gave up mounting the pool at boot").toBe(uuid);
+}
+
+/**
+ * Trims the test pool, for a spec's afterEach: what a test deleted from the
+ * pool stays in the data disks' volumes until the pool says so, and a trim
+ * gives it back at once (7 GiB held after the storage job specs' last test,
+ * 2 GiB with the trim).
+ */
+export const trimPool = () =>
+  vmSsh(`sudo fstrim ${POOL_MOUNT} 2>/dev/null; true`).catch(() => undefined);
 
 // Scheduled scripts created on the Schedules page, disabled, with a calendar
 // of 2099, and started with "Run now".

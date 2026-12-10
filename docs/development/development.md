@@ -400,7 +400,7 @@ and the login) lives in `~/.cache/linuxio-vm`.
 make check-vm-host          # whether this host has what the VMs need, and what to run when not
 make test-vm-browser        # everything below that a browser run needs, in one go
 make test-vm-backend        # the same for the root suites, shared out between the VMs
-make test-vm-all            # both of the above on Ubuntu, then on Debian, then on Fedora
+make test-vm-all            # both of the above on Ubuntu, Debian and Fedora, side by side where the host has the VMs
 make vm-create              # download and check the image, first boot, snapshot "clean"
 make vm-create VM=2         # one more VM
 make vm-install             # make build-nocheck, then package this build in the VMs and install it
@@ -451,11 +451,14 @@ without it the folder is on the host's disk.
   DISTRO=...` makes the data disks of a distribution's VMs new.
 - What a test deletes from a pool stays in the volume until the pool is
   trimmed, and a disk a replace swapped out keeps its copy until it is
-  discarded: without either `jobs-phase3.spec.ts` peaked at 9.0 GiB on its
-  VM's data disks and left 7.0 GiB there (Ubuntu, 2026-12-07; 11 GiB on
-  Fedora). The spec trims the pool after each test (`fstrim`) and discards
-  the swapped-out disk (`blkdiscard`), which makes that a peak of 7.9 GiB,
-  in its resync test, and 2.1 GiB between tests and at the end.
+  discarded: without either `jobs-phase3.spec.ts`, then one file with the
+  scrubs and the resync, peaked at 9.0 GiB on its VM's data disks and left
+  7.0 GiB there (Ubuntu, 2026-12-07; 11 GiB on Fedora). The three files it
+  is now (`jobs-phase3.spec.ts`, `jobs-phase3b.spec.ts`,
+  `jobs-phase3c.spec.ts`) trim the pool after each test (`trimPool`) and the
+  replace check discards the swapped-out disk (`blkdiscard`), which made
+  that a peak of 7.9 GiB, in the resync test, and 2.1 GiB between tests and
+  at the end.
 
 A VM whose `clean` snapshot holds its data disks is created again by the next
 test target that picks it, and `make vm-reset` refuses it until then
@@ -488,18 +491,24 @@ before it existed gets it at its next `make vm-reset`, in the same way.
 LinuxIO and the update build the update checks publish (`vm-update-build`,
 [Jobs](../jobs.md#tests)), picks free VMs (below), creating the ones it
 needs, reverts each to `clean`, installs the build in each and runs the specs
-on all of them at once. Then it reverts the first
-VM to `clean` again and runs `jobs-update.spec.ts` alone on it, the
-Playwright project `release-update`, since that file installs LinuxIO itself
-from the VM's signed repository and leaves the VM changed; a run narrowed
-with `PLAYWRIGHT_ARGS` skips that stage, and one narrowed to
-`--project=release-update` reverts its VMs, installs nothing and runs that
-file alone. At the end it shuts the VMs down. `make test-vm-backend` is
+on all of them at once. `jobs-update.spec.ts`, the Playwright project
+`release-update`, runs alone on a VM reverted to `clean`, since that file
+installs LinuxIO itself from the VM's signed repository and leaves the VM
+changed. A run of six VMs or more keeps its last VM clean for it and runs it
+beside the specs, its output shown after theirs
+(`test-vm-browser-release-update.out` in the log folder); a smaller run
+reverts its first VM again and runs it after them, with the other VMs shut
+down. The file is four of a run's hundred or so minutes of tests, so a VM
+that does nothing else costs more than those four minutes until the run has
+about six. A run narrowed with `PLAYWRIGHT_ARGS` skips that file, and one
+narrowed to `--project=release-update` reverts its VMs, installs nothing and
+runs that file alone. At the end it shuts the VMs down. `make test-vm-backend` is
 the same for the root suites, without the install. A VM needs 4 GiB of free
-memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers) and
-counts as two of the host's threads (`nproc`, hyperthreads and not cores),
-though it has 4 vCPUs: the VMs share threads, since they mostly wait (below).
-So a host with 12 threads runs six with 26 GiB free and three with 14 GiB;
+memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers), and
+a run that plans its own takes three VMs for every four of the host's threads
+(`nproc`, hyperthreads and not cores), though a VM has 4 vCPUs: the VMs share
+threads, since they wait much of the time (below).
+So a host with 12 threads runs nine with 42 GiB free and three with 15 GiB;
 nine is the most, the numbers a release has, and `test-vm-backend` takes no
 more than it has suites. A test VM that already runs, or that another target
 holds, takes one from the count, so runs side by side divide the threads.
@@ -507,21 +516,29 @@ holds, takes one from the count, so runs side by side divide the threads.
 checked. Both work from a host with no VM yet; the first run waits for each
 VM's first boot.
 
-The specs wait on reboots, throttled disks and timers and hardly use the CPU,
-so more CPUs for a VM gain nothing and more VMs do. Playwright runs one worker
-for each VM; a worker takes the next spec file and runs it against its own
-VM, so a spec file starts from what `vm-install` left and never from what
-another file did. The longest file sets the floor: on a host with 12 CPUs
-the specs took 42 minutes on one VM and 15 on three.
+The specs wait on reboots, throttled disks and timers, so more CPUs for a VM
+gain nothing and more VMs do, until the host's threads are busy. Nine VMs on
+12 threads (Fedora, 2026-12-10, 34 spec files) kept the host 78 to 94% busy
+while they worked, a task waited for a CPU 20 to 47% of the time
+(`/proc/pressure/cpu`), every spec passed and each file took about 14% longer
+than on six VMs; the memory available stayed above 22 GiB and the disk was
+never the limit. That is where three VMs for every four threads comes from:
+more would mostly wait. Playwright runs one worker for each VM; a worker
+takes the next spec file and runs it against its own VM, so a spec file
+starts from what `vm-install` left and never from what another file did.
 
-The longest spec file sets the floor of a browser run, about a third of the
-time of all the files when this was measured, so VMs past three or four
-shorten the full browser run little; they serve the root suites and runs
-side by side.
+The longest spec file sets the floor of a browser run, since a file runs
+whole on one VM. In that run the other eight VMs were done after 10 to 12
+minutes and then waited seven more for `jobs-phase3.spec.ts`, one file of 17
+minutes. It is three files since (`jobs-phase3b.spec.ts`,
+`jobs-phase3c.spec.ts`), each under six minutes on a VM of its own, which
+leaves `jobs-phase2.spec.ts` the longest at about eight. A file that grows
+past the others is split the same way, between tests that need nothing from
+each other, and what they share goes to `vm.ts`.
 
-The full runs are long: the browser specs take 15 minutes on three VMs and
-42 on one, the root suites about 6 on three, and either holds every VM it
-runs on, up to nine, meanwhile. An agent therefore runs only the suite
+The full runs are long: a distribution's browser specs are about 100 minutes
+of tests, which nine VMs share, the root suites about 7 on three VMs, and
+either holds every VM it runs on, up to nine, meanwhile. An agent therefore runs only the suite
 (`SUITES=...`) or the spec file (`PLAYWRIGHT_ARGS=...`) its change needs and
 leaves the full runs to the owner (`AGENTS.md`).
 
@@ -574,7 +591,7 @@ before it touches a VM, so a refused target may have built something but has
 reverted, booted or stopped nothing. The recipe's shell opens the lock files
 (`packaging/vm/vm-lock.sh`, which the recipe sources) and the script takes the
 locks on those descriptors, so they stay with the shell for the whole recipe, and every step of the recipe (prepare, install, the
-specs, the release-update stage on its first VM, the trap that stops the VMs,
+specs, the release-update spec on its VM, the trap that stops the VMs,
 each VM's row and log) acts on the VMs it locked.
 
 Targets on different VMs, of any distribution or release, run side by side, as
@@ -608,7 +625,7 @@ that hold one (`install` leaves `installed` in the VM's state folder; a revert,
 a create and a destroy remove it), then numbers that do not exist yet, which it
 creates (a first boot takes a few minutes), until it has what it wants: one for
 a `test-vm-<suite>` run, and for the others as many as the host's threads allow,
-two for each VM, less the test VMs that run or that other targets hold
+three VMs for every four threads, less the test VMs that run or that other targets hold
 (`test-vm-backend` no more than it has suites), or `VMS`.
 
 It takes a VM only when the memory has room for it: 4.5 GiB for each of the
@@ -660,8 +677,9 @@ last started it or found it running. When the VM does not fit, the script fails
 before starting it, saying what it needs, what is free and which test VMs are
 running. Starts take a short lock (`locks/start`) around the check, so two at
 once never count the same memory, and `vm-create` also checks before its
-download. `test-vm-browser` shuts the other VMs of the run down before the
-release-update spec boots the first one again (not with `VM_KEEP=1`).
+download. A `test-vm-browser` run that has the release-update spec after the
+specs shuts its other VMs down before that spec boots the first one again
+(not with `VM_KEEP=1`).
 
 `LINUXIO_VM_MEMINFO=FILE` makes the check read `FILE` in place of
 `/proc/meminfo`, to see a refusal without filling the host.
@@ -677,6 +695,11 @@ release-update spec boots the first one again (not with `VM_KEEP=1`).
   holds. Only a run that plans its own number is
   held to the threads: one given `VMS` or `VM`, and a `test-vm-<suite>` run's one
   VM, start whatever else runs, with the memory checked.
+- `make test-vm-all` in two lanes names each run's VMs, so a VM that another
+  target holds, or one left running with `VM_KEEP=1`, fails that run, where
+  a run that plans its own would take another; and its terminal shows a line
+  as each run starts and ends, not the rows of each VM, which are in the
+  run's `output.log`.
 - A VM paused by a full pool does not end the run: the test that filled it
   fails at its own timeout, and each test after it on that VM fails at once
   with the rig's line that the VM is paused.
@@ -982,22 +1005,52 @@ The runs, as they were made while the profile was built:
 
 ### Every suite and spec on every distribution
 
-`make test-vm-all` runs six in turn: the root suites and the browser specs
-on Ubuntu, then on Debian, then on Fedora. A failure does not stop it, since
-none of the six needs another (each reverts its VMs, and each distribution
-has VMs of its own). Each distribution's VMs stay as their run left them.
+`make test-vm-all` makes six runs of one build: the root suites and the
+browser specs on Ubuntu, on Debian and on Fedora. It builds once before them
+(`vm-all-build`: LinuxIO, the update build and every suite's test binaries),
+and the six build nothing themselves (`LINUXIO_VM_BUILT`). A failure does not
+stop it, since none of the six needs another (each reverts its VMs, and each
+distribution has VMs of its own). Each distribution's VMs stay as their run
+left them.
+
+On a host that plans six VMs or more (`linuxio-vm.sh plan`: three for every
+four threads, as many as the memory has room for, nine at most) the six go in
+two lanes side by side, each lane one distribution after another:
+
+- the root suites on the two highest VMs (8 and 9 of nine), about nine
+  minutes for each distribution;
+- the browser specs on the others (1 to 7), and on every VM once the root
+  suites are done.
+
+So Debian's root suites run while Ubuntu's browser specs still do, and no
+more VMs run at once than a single run would plan. Each run is given its VMs
+by number (`VM='8 9'`), so the lanes never plan the same ones; a number that
+does not exist yet is created. The root suites alone would leave seven of
+nine VMs unused for their nine minutes, and the browser specs gain little
+from the last two VMs, which is why the two are run together and not the
+three distributions: nine VMs is what the host carries, whatever
+distribution they are. Each run's output goes to `output.log` in its folder,
+and the terminal shows a line as each starts and ends.
+`scripts/test-vm-all.sh` shares the runs out, and
+`packaging/scripts/tests/test-vm-all-fixtures.sh` checks it against a make
+that only waits (`make test-packaging-scripts`).
+
+On a smaller host the six go one after another, their output on the
+terminal, each planning its own VMs.
 
 Each writes its logs to a folder of its own,
 `.cache/test-logs/test-vm-all/DISTRO-backend` or `DISTRO-browser`, emptied as
 it starts, so one distribution's logs do not overwrite another's. A browser
 run's screenshots, traces and error context go in `results/` there
 (`LINUXIO_VM_RESULTS_DIR`) instead of `.cache/playwright/vm-results`, which
-Playwright empties as each run starts.
+Playwright empties as each run starts; the release-update spec's go in the
+folder beside it, `results-release-update/` (`vm-results-release-update`),
+since it may start while the specs still write theirs.
 
 The run ends with a recap of the six: each one's result and time, the folder
 of each one that failed, and the totals line of each browser run (the specs and
 the release-update spec). It fails when one of the six failed. Ctrl-C ends it
-once the target running stops, and the recap shows the rest as not run. It
+once the targets running stop, and the recap shows the rest as not run. It
 takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
 
 On a release branch (`dev/vX.Y.Z`) with everything committed, each of the
@@ -1008,10 +1061,10 @@ as kept, with when and at which commit they passed. So after a failure that
 a spec or the rig explains, the fix is committed and `make test-vm-all` runs
 only what failed; deleting the file makes all six run. The run's first line
 says when it will not be recorded, and why: another branch, changes that are
-not committed, or no `jq`. Each of the six builds what the tree holds as it
-starts, so the same is looked at before each of them, and a change of the
-product or a file left changed in between ends the recording, with a line
-that says so. A change made and undone within one of the six is not seen.
+not committed, or no `jq`. The six test what the tree held when the run
+built, so the same is looked at as each of them is written, and a change of
+the product or a file left changed meanwhile ends the recording, with a line
+that says so. A change made and undone before a run ends is not seen.
 
 ### What skips, and why
 
@@ -1043,7 +1096,7 @@ The kernel does not do it:
 
 | Where | What skips | Why |
 |---|---|---|
-| Debian | "a scrub in a frozen job host goes on by itself" in `jobs-phase3.spec.ts` | Before kernel 6.19 a frozen job host does not interrupt a scrub, so there is nothing to recover from; Debian 13 has 6.12 |
+| Debian | "a scrub in a frozen job host goes on by itself" in `jobs-phase3b.spec.ts` | Before kernel 6.19 a frozen job host does not interrupt a scrub, so there is nothing to recover from; Debian 13 has 6.12 |
 | Fedora | `TestBtrfsReplaceReadOnlyIntegration` | It needs the kernel to force a pool read-only when the new disk of a replace goes. Fedora's 7.3 marks the disk missing and keeps the pool writable, which the suite's SCSI legs cover |
 
 ### Browser specs
@@ -1151,7 +1204,7 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   Compose plugin, creates a btrfs pool on `vdb` and
   `vdc` and reboots the VM, so run `vm-reset` and `vm-install` before reusing
   it for other checks.
-- A disk that drops out needs no rig command: `jobs-phase3.spec.ts` takes a
+- A disk that drops out needs no rig command: `jobs-phase3c.spec.ts` takes a
   data disk off the guest's PCI bus (`/sys/bus/pci/devices/<function>/remove`)
   and brings it back under its name with `/sys/bus/pci/rescan`, while the
   domain keeps it.

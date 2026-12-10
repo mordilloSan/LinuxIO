@@ -2469,7 +2469,7 @@ verification.
 
 ### Losing and returning disks
 
-`jobs-phase3.spec.ts` cuts a resync in the test VM the way
+`jobs-phase3c.spec.ts` cuts a resync in the test VM the way
 [Missing disks](#missing-disks) describes: a disk drops out on the guest's PCI bus, the boot
 check mounts the pool degraded, the writes made meanwhile fill holes in
 every data chunk, and a power loss cuts the resync past half its scrub; the

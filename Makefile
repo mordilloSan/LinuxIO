@@ -333,4 +333,4 @@ $(quiet_aliases): ## <target>-quiet: Run a validation target with compact output
 .PHONY: dev-prep dev dev-stop dev-status-install dev-status-uninstall generate
 .PHONY: build build-nocheck fastbuild build-vite build-backend build-bridge build-cli build-docker-update build-indexer build-monitoring build-worker build-claude-relay build-auth build-leak-profile build-go-binaries build-binaries third-party-notices print-binaries print-bin-dir
 .PHONY: reinstall package-root package-deb package-rpm clean cloc
-.PHONY: check-vm-host vm-create vm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-destroy test-vm-browser $(vm_suite_targets) test-vm-browser-rerun test-vm-backend test-vm-all
+.PHONY: check-vm-host vm-create vm-install vm-ssh vm-stop vm-reset vm-update vm-update-build vm-all-build vm-destroy test-vm-browser $(vm_suite_targets) test-vm-browser-rerun test-vm-backend test-vm-all

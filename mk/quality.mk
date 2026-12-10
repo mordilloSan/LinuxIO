@@ -57,8 +57,8 @@ test: setup dev-prep test-packaging-scripts check-docs check-make-vars check-act
 
 # Everything there is to run, on this machine and in the test VMs: make test,
 # the router browser specs, the real npm install of the assistant agents (needs
-# the network) and test-vm-all, one after another, so no two Make runs share
-# the tree. It is the owner's run, too long for an agent. A failure does not
+# the network) and test-vm-all, one after another, so no two Make runs build
+# in the tree (test-vm-all's lanes build nothing). It is the owner's run, too long for an agent. A failure does not
 # end it, since none of the four needs another; it ends with each one's result
 # and time, and fails when one failed. Ctrl-C ends it once the target running
 # stops, and the rest are shown as not run. The recap, with where each one's
@@ -129,6 +129,9 @@ test-packaging-scripts: ## Run host-independent fixture tests of the packaging f
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running VM test record fixture tests...$(COLOR_RESET)"
 	@bash "$(packaging_scripts_dir)/tests/vm-tested-fixtures.sh"
+	@echo ""
+	@$(PRINTC) "$(COLOR_CYAN)🧪 Running test-vm-all fixture tests...$(COLOR_RESET)"
+	@bash "$(packaging_scripts_dir)/tests/test-vm-all-fixtures.sh"
 
 test-indexer-systemd-integration: ## Run the opt-in disposable-host indexer smoke test
 	@"$(packaging_scripts_dir)/tests/systemd-indexer-smoke.sh"

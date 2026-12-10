@@ -32,7 +32,7 @@
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
 #        nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach |
 #        stop | reset | update | destroy | existing | locks N...|all |
-#        lock N:FD... | pick WANT N:FD... | running | host-check |
+#        lock N:FD... | pick WANT N:FD... | plan | running | host-check |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
 set -euo pipefail
 
@@ -143,11 +143,14 @@ readonly HOST_RESERVE_MIB=1536
 # the pick and the starts. With none, six VMs planned with the memory exactly
 # there had the sixth refused at its start, 1.1 GiB short.
 readonly VM_PLAN_MARGIN_MIB=512
-# What a run that plans its own VMs counts for each: two of the host's threads
-# (nproc: hyperthreads, not cores). The suites and the specs wait on reboots,
-# throttled disks and timers and hardly use the CPU, so a VM's 4 vCPUs, which
-# its boot and an install use for a moment, share threads with another's.
-readonly VM_HOST_THREADS=2
+# What a run that plans its own VMs takes of the host's threads (nproc:
+# hyperthreads, not cores): PLAN_VMS for every PLAN_THREADS. The suites and
+# the specs wait on reboots, throttled disks and timers, so a VM's 4 vCPUs
+# share threads with another's, up to a point: nine VMs on 12 threads kept the
+# host 78 to 94% busy with a task waiting for a CPU 20 to 47% of the time,
+# every spec passed and each file took 14% longer than on six (Fedora,
+# 2026-12-10). More than that would mostly wait.
+readonly PLAN_VMS=3 PLAN_THREADS=4
 # The VMs of a release are numbered 1 to 9.
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
@@ -669,7 +672,9 @@ has_clean_snapshot() {
 # What make test-vm-browser and test-vm-backend do to each VM before their
 # tests: create it when it is missing or its first boot was cut, revert it to
 # clean and, given BUILD_DIR, install that build. test-vm-backend gives none:
-# its suites bring their own test binaries.
+# its suites bring their own test binaries. A VM whose number is in
+# LINUXIO_VM_CLEAN gets none either: a browser run keeps it for the
+# release-update spec, which installs LinuxIO itself.
 prepare() {
 	local build_dir=${1:-}
 	[[ -z $build_dir || -x "${build_dir}/linuxio" ]] || die "no LinuxIO build in '${build_dir}'"
@@ -679,7 +684,7 @@ prepare() {
 		step created ensure
 	fi
 	step reset reset
-	[[ -z $build_dir ]] || step install install "$build_dir"
+	[[ -z $build_dir || " ${LINUXIO_VM_CLEAN:-} " == *" ${INDEX} "* ]] || step install install "$build_dir"
 }
 
 # install BUILD_DIR installs the build in BUILD_DIR as a package: the VM
@@ -1697,8 +1702,8 @@ lock_vms() {
 # hold no build install put there, then those that do, which their reset
 # loses, then numbers that do not exist yet, which prepare creates; each in
 # order. WANT is a number, or plan for as many
-# as the host's threads allow (plan:MAX for MAX at most): VM_HOST_THREADS for
-# each, less one VM for each test VM that runs or that another target holds,
+# as the host's threads allow (plan:MAX for MAX at most): PLAN_VMS for every
+# PLAN_THREADS, less one VM for each test VM that runs or that another target holds,
 # and one at least. It says on stderr what it took, why no more and the
 # threads and memory it counted, and fails when it took none.
 pick() {
@@ -1737,8 +1742,8 @@ pick() {
 	done
 	if [[ $want == plan* ]]; then
 		threads="$(nproc)"
-		room=$((threads / VM_HOST_THREADS - others))
-		cpus="; CPUs: ${threads} threads, ${VM_HOST_THREADS} for each VM, ${others} other test VMs"
+		room=$((threads * PLAN_VMS / PLAN_THREADS - others))
+		cpus="; CPUs: ${threads} threads, ${PLAN_VMS} VMs for every ${PLAN_THREADS}, ${others} other test VMs"
 		[[ $want != plan:* ]] || room=$((${want#plan:} < room ? ${want#plan:} : room))
 		want=$room
 	fi
@@ -1767,6 +1772,25 @@ pick() {
 	if ((${#got[@]} == 1)); then line+="; VM=${got[0]} names it again"; else line+="; VM='${got[*]}' names them again"; fi
 	say "$line"
 	echo "${got[*]}"
+}
+
+# plan: how many VMs a run that started now would plan for itself, what pick
+# plan takes when every VM of the release is free: PLAN_VMS for every
+# PLAN_THREADS of the host less the test VMs that run, as many as the memory
+# has room for, and MOST_VMS at most. It takes nothing: make test-vm-all asks
+# it once and shares the VMs between its two lanes.
+plan() {
+	local vms name kib others=0 others_kib=0 room left
+	vms="$(untouched)"
+	while read -r name kib; do
+		[[ -n $name ]] || continue
+		others=$((others + 1)) others_kib=$((others_kib + kib))
+	done <<<"$vms"
+	room=$(($(nproc) * PLAN_VMS / PLAN_THREADS - others))
+	left=$((($(available_kib) - others_kib - HOST_RESERVE_MIB * 1024) / ((VM_MEMORY_GIB * 1024 + VM_PLAN_MARGIN_MIB) * 1024)))
+	((room <= left)) || room=$left
+	((room <= MOST_VMS)) || room=$MOST_VMS
+	echo $((room > 0 ? room : 0))
 }
 
 # Runs a command of this script for the VMs VMS ("2 3") side by side. Each VM's
@@ -2063,6 +2087,7 @@ pick)
 	shift
 	pick "$@"
 	;;
+plan) plan ;;
 # Exits 0 when the VM is running: make vm-ssh VM_KEEP=1 locks one that is not.
 running) [[ "$(domain_state)" == running ]] ;;
 host-check) host_check ;;
@@ -2075,5 +2100,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | plan | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac
