@@ -78,6 +78,17 @@ after a change that issues ioctls).
   sign-in page in a VM run on 2026-12-08: 22 of 87 scripts lost, the loader
   shown for the three minutes the test waited.
 
+- **not verified**: in the second after a sign-in the pages a capability
+  gates can go blank for a moment, and a dialog opened by then closes. Two
+  capability scans run at a sign-in (`checking system capabilities` twice in
+  the bridge's log), and around the answer of the second the Storage page
+  lost its Pools and Snapshots tabs and its content for about half a second
+  (`storage-disks.spec.ts` on Fedora, where a scan takes about a second,
+  2026-12-09, twice; the screen recording of the run shows it). Not
+  explained: which of the two scans the page waits for, and what empties the
+  cached answer in between (`AuthProvider.tsx`, `useCapabilities.ts`). The
+  spec signs in some seconds before it opens its first dialog.
+
 ## Tests that are missing
 
 ## Needs the owner

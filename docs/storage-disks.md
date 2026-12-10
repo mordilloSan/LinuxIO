@@ -318,6 +318,10 @@ briefly remove every unused partition.
 
 ### Known limits
 
+- udev probes a disk only once Create, Format, Delete or Initialize has let
+  go of its lock, so the page's refresh right after one can read the disk as
+  it was. The Partitions tab therefore reads the disks again every 3 s while
+  it is open, and shows the change within that time.
 - The md and LVM2 signature is read through an exclusive open of its own,
   closed just before Format, Delete, md add and replace, and a btrfs device
   add, replace or pool create write: `mkfs`, `mdadm` and the kernel open the
@@ -343,6 +347,21 @@ briefly remove every unused partition.
   the kernel refuses an exclusive one while any partition of the disk is
   claimed, and the other partitions may be in use. The kernel's refusal to
   add an overlapping partition or drop an open one stands guard.
+
+## Logical volumes
+
+Storage → Advanced → LVM lists the logical volumes, volume groups and
+physical volumes and has three actions on a logical volume: **Create LV** in
+a volume group, with a name and a size (`lvcreate -L`), **Resize** to a new
+size, and **Delete** (`lvremove`), which is refused while the volume is
+mounted. It creates no volume group and no physical volume.
+
+Resize of a volume on which `blkid -p` finds a filesystem is
+`lvresize --resizefs`, which resizes the filesystem with it. `lvresize`
+refuses that option on a volume that holds none, such as one just created,
+and without it shrinks such a volume without asking, whatever else is on it
+(a partition table, a virtual machine's disk). A volume with no filesystem
+is therefore only grown, with `lvextend`, and a smaller size is refused.
 
 ## Inventory
 
@@ -426,3 +445,15 @@ and tx rates.
 [Partition management](#partition-management) against the real kernel on a
 loop device, and that Format, Delete and Initialize refuse an md member udev
 has not probed (`TestPartitionMemberIntegration`); it needs sudo.
+
+In the test VM (`make test-vm-browser PLAYWRIGHT_ARGS=storage-`,
+[Development](./development/development.md#browser-specs)),
+`storage-disks.spec.ts` presses the page's own controls on a blank data disk
+and reads the result on the VM: Initialize and a partition's Create, Format,
+Mount and Delete; a logical volume's Create, Resize and Delete; and an md
+mirror's Add disk, Mark failed, Remove, Replace and Check.
+`storage-mounts.spec.ts` does the same for an NFS export and an SMB share of
+the VM itself on the Mounts page: mount, new options, remove, with the SMB
+password in a file only root reads. The rig's disks have no SMART, so of a
+[self-test](#smart-self-tests) the spec checks only that one of such a disk
+fails before anything is started.

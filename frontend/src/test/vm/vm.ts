@@ -108,9 +108,11 @@ true
 // run, and systemd-detect-virt, which runs at a start of the time service.
 // On Fedora 45: kmscon, the console at boot, reading /run/issue, and the
 // rig's own SSH connection early in a boot, when /home still reads as
-// unlabeled (seen once, in jobs-update.spec.ts's reboot).
+// unlabeled (seen once, in jobs-update.spec.ts's reboot), and rpcbind, which
+// asks at its start for a port its policy refuses it; storage-mounts.spec.ts
+// leaves it enabled, so every later boot of that VM logs the line.
 const DISTRIBUTION_NOISE =
-  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:/;
+  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:|avc:\s+denied\s+\{ name_bind \} .* comm="rpcbind" .* scontext=\S+:rpcbind_t:/;
 
 /**
  * Fedora: the job host runs with NoNewPrivileges, under which SELinux refuses
@@ -363,6 +365,18 @@ export async function signIn(page: Page, login?: Login) {
   await page.locator('input[autocomplete="current-password"]').fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).not.toHaveURL(/\/sign-in/);
+}
+
+/**
+ * Signs in and lets two seconds pass: in the second after a sign-in the
+ * pages a capability gates can go blank for a moment, and a dialog opened by
+ * then closes (docs/TODO/backlog.md, Visible bugs). For a test whose first
+ * step on the page is a dialog.
+ * shortcut: a fixed wait, since the page shows nothing to wait for; signIn alone once that bug is fixed.
+ */
+export async function signInSettled(page: Page, login?: Login) {
+  await signIn(page, login);
+  await page.waitForTimeout(2_000);
 }
 
 /** Signs out unless the page is closed or already on the sign-in page. */
@@ -631,9 +645,9 @@ for devid in range(1, 64):
 print("running" if running else "idle")
 `;
 
-/** Whether the kernel runs a scrub of the test pool. */
-export const scrubRunning = async () =>
-  (await vmSsh(`sudo python3 -I - ${POOL_MOUNT}`, SCRUB_PROGRESS)).trim() ===
+/** Whether the kernel runs a scrub of the pool at mount, by default the test pool. */
+export const scrubRunning = async (mount = POOL_MOUNT) =>
+  (await vmSsh(`sudo python3 -I - ${mount}`, SCRUB_PROGRESS)).trim() ===
   "running";
 
 // Prints how many bytes the kernel's running scrub of the filesystem at

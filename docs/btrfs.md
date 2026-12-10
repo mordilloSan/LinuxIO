@@ -2447,6 +2447,16 @@ snapshots root's alone until its earlier versions open them, and that the
 recycle bin's emptying keeps a folder new to the bin and leaves a subvolume
 inside it alone (`TestBtrfsSharedFolderIntegration`); it needs sudo.
 
+In the test VM, `storage-pools.spec.ts` presses the pool page's own controls
+on a pool of its own and reads each result on the VM
+([Development](./development/development.md#browser-specs)): rename, quotas,
+compression, the scrub schedule, subvolumes and their limit, compression,
+read-only flag and default, a snapshot's rollback and delete, a snapshot
+rule's Run now, a disk added, grown and removed, a balance and a scrub of no
+job stopped through the kernel, the hot spare and the automatic rebuild
+switch, a replication job to another pool with a host key checked and
+trusted, and the pool unmounted, mounted again and destroyed.
+
 A storage feature starts from the ioctl or syscall, and each kernel
 struct is pinned by the request-number test in `ioctl_test.go`, because the
 request number encodes the struct size. A bug here can lose data, and the unit

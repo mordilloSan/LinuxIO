@@ -67,7 +67,13 @@ const PartitionsTab = ({ driveName }: { driveName: string }) => {
   const { privileged } = useAuth();
   const { isEnabled } = useCapability("btrfsAvailable");
   const poolsEnabled = privileged && isEnabled;
-  const { data: topology } = useQuery(linuxio.storage.get_topology);
+  // Read again while the tab is open: udev probes a disk only once an
+  // operation has let go of its lock, so the refresh that follows a Create,
+  // Format, Delete or Initialize can still read the disk as it was.
+  const { data: topology } = useQuery({
+    ...linuxio.storage.get_topology,
+    refetchInterval: 3000,
+  });
   const { data: btrfs = [] } = useQuery({
     ...linuxio.storage.btrfs_list,
     enabled: poolsEnabled,
@@ -300,7 +306,8 @@ const PartitionsTab = ({ driveName }: { driveName: string }) => {
           </div>
         );
       },
-      meta: { align: "right" },
+      // Three buttons: an even share of a drive card's width holds two.
+      meta: { align: "right", width: "140px" },
     },
   ];
 

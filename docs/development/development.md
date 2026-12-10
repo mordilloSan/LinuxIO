@@ -1117,8 +1117,10 @@ test.use({ allowedJournal: /apparmor="DENIED".* profile="\/usr\/bin\/wsdd" / });
 
 A distribution's own profile refusing its own program, with LinuxIO not
 involved, is in `DISTRIBUTION_NOISE` in `vm.ts`: on Ubuntu 26.04 `who`, which
-needrestart runs after every dpkg run, and `systemd-detect-virt`. Nothing
-else goes there.
+needrestart runs after every dpkg run, and `systemd-detect-virt`; on Fedora
+45 the console at boot, the rig's SSH connection early in a boot, and
+`rpcbind`, which asks at its start for a port its policy refuses and which
+`storage-mounts.spec.ts` leaves enabled. Nothing else goes there.
 
 #### Routes a run completed
 
@@ -1305,6 +1307,38 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   units for the reboot, enabling them again after it (their names are kept in
   `/var/tmp/wge2e-docker-disabled` meanwhile, for the clean-up of the next run
   after one that was cut short); forwarding is on when it ends.
+- `storage-pools.spec.ts` works a pool of its own, `e2e-store`, on data disks
+  the shared `e2e` pool does not hold ([Btrfs](../btrfs.md#tests)): it renames
+  it, sets its quotas, compression and scrub schedule, creates, limits and
+  deletes subvolumes, takes, rolls back to and deletes a snapshot, runs and
+  removes a snapshot rule, adds, grows and removes a disk, stops a balance and
+  a scrub it started in a shell, unmounts it and mounts it again from Disks,
+  and destroys it. The shared pool gets a hot spare and loses it again, and
+  receives the copies of a replication job, which the file deletes. It reads
+  the disks themselves (`blkid -p`) to tell which are blank, since udev's
+  record of a disk LinuxIO has just written can be a moment behind. It
+  installs `btrfsmaintenance` for the schedule and removes it when it ends,
+  since its timers would balance and scrub in the middle of later specs; it
+  trusts this VM's own SSH host key for replication and forgets it. The disks
+  are blank when it ends.
+- `storage-disks.spec.ts` takes one blank data disk
+  ([Storage Disks](../storage-disks.md#tests)): Initialize, and a
+  partition created, formatted, mounted and deleted from the Partitions tab; a
+  logical volume created, resized and deleted on the LVM page, in a volume
+  group the file makes with `vgcreate`; and an md mirror the file makes with
+  `mdadm`, which gets a spare, has a member marked failed and removed and
+  another replaced, and is checked. It names its disk in
+  `/var/tmp/e2e-storage-disk`, so the clean-up of a run cut short finds it,
+  and leaves the disk blank. `mdadm`, `lvm2`, `gdisk` and `smartmontools` stay
+  installed. The rig's disks, virtio and SCSI alike, have no SMART (`smartctl`:
+  "device lacks SMART capability"), so its last test is that a self-test of
+  such a disk fails before anything is started; no spec runs one to its end.
+- `storage-mounts.spec.ts` mounts an NFS export and an SMB share of the VM
+  itself, at `127.0.0.1`, from the Mounts page, makes each read-only and
+  removes it. It installs the NFS and Samba servers and clients, which stay,
+  with `rpcbind`, `nfs-server` and Samba running; the export
+  (`/etc/exports.d/e2e-mounts.exports`), the share (a section of its own in
+  `smb.conf`, between two marks), its user and both folders go when it ends.
 
 ### Root suites
 
