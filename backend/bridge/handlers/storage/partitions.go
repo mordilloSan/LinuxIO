@@ -312,12 +312,15 @@ func CreatePartition(ctx context.Context, req apischema.PartitionCreateRequest, 
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
+	var settle string
+	defer func() { unlockThenSettle(ctx, unlock, settle) }()
 	report("Partitioning", 0)
 	part, err := createPartition(ctx, disk.Path, req.StartBytes, req.SizeBytes)
 	if err != nil {
 		return "", conflictIfBusy(fmt.Errorf("create partition on %s: %w", disk.Path, err))
 	}
+	// From here the partition is there, whatever becomes of its format and mount.
+	settle = part
 	var fsType, mountpoint string
 	if f := req.Format; f != nil {
 		fsType = f.FSType
@@ -353,8 +356,14 @@ func FormatPartition(ctx context.Context, req apischema.PartitionFormatRequest, 
 	if err != nil {
 		return err
 	}
-	var reprobe string
-	defer func() { unlockThenProbe(unlock, reprobe) }()
+	var reprobe, settle string
+	defer func() {
+		if settle != "" {
+			unlockThenSettle(ctx, unlock, settle)
+			return
+		}
+		unlockThenProbe(unlock, reprobe)
+	}()
 	// Again under the lock, which can wait out another format and keeps
 	// udev from probing the disk meanwhile: the partition may have been
 	// mounted, claimed or made a member since, with a signature udev has not
@@ -374,6 +383,7 @@ func FormatPartition(ctx context.Context, req apischema.PartitionFormatRequest, 
 		return conflictIfBusy(fmt.Errorf("format %s: %w", part.Path, err))
 	}
 	slog.Info("formatted partition", "device", part.Path, "fsType", req.FSType, "uuid", uuid)
+	settle = part.Path
 	return nil
 }
 
@@ -478,6 +488,67 @@ func unlockThenProbe(unlock func(), device string) {
 	unlock()
 	if device != "" {
 		askUdevToProbe(device)
+	}
+}
+
+// udevSettle is how long a call that wrote a device waits, once it has
+// released the disk lock, for udev to record the device again. A var so tests
+// can shorten it.
+var udevSettle = 3 * time.Second
+
+// udevRecordOf is the file udev keeps its record of device in, and "" when
+// the device has no number in sysfs or udev keeps no records on this host.
+func udevRecordOf(device string) string {
+	devno := readSysString(filepath.Base(device), "dev")
+	if devno == "" {
+		return ""
+	}
+	if _, err := os.Stat(udevDataRoot); err != nil {
+		return ""
+	}
+	return filepath.Join(udevDataRoot, "b"+devno)
+}
+
+// unlockThenSettle releases the disk lock and, when device is set, returns
+// only once udev has recorded device again, or after udevSettle. The page
+// reads the inventory as soon as a call answers, and the inventory has a
+// device's partition table and filesystem from udev's record, which udev
+// writes only after the lock is gone: without the wait the page shows the
+// device as it was until something else makes it read again. Create sets
+// device once its partition exists, Format and Initialize when they
+// succeeded. Their own write is what
+// makes udev look (a new partition, or the close of a writable open), so
+// nothing is asked of it here. udev replaces the record file with a new one,
+// which is how a record written since is told from the one before.
+func unlockThenSettle(ctx context.Context, unlock func(), device string) {
+	var record string
+	var before os.FileInfo
+	if device != "" {
+		if record = udevRecordOf(device); record != "" {
+			before, _ = os.Stat(record)
+		}
+	}
+	unlock()
+	if record == "" {
+		return
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, udevSettle)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if now, err := os.Stat(record); err == nil && (before == nil || !os.SameFile(before, now)) {
+			return
+		}
+		select {
+		case <-waitCtx.Done():
+			// A request that ended has no page left to show a stale device.
+			if ctx.Err() == nil {
+				slog.Warn("udev has not recorded the device again", "device", device, "waited", udevSettle.String())
+			}
+			return
+		case <-tick.C:
+		}
 	}
 }
 
@@ -635,7 +706,8 @@ func InitializeDisk(ctx context.Context, req apischema.DiskInitializeRequest) (a
 	if err != nil {
 		return apischema.SuccessResponse{}, err
 	}
-	defer unlock()
+	var settle string
+	defer func() { unlockThenSettle(ctx, unlock, settle) }()
 	// Again under the lock, then against the signatures btrfs.InitializeDisk
 	// reads under its exclusive claim on the disk before it changes anything.
 	disk, devs, err := checkInitialize(ctx, req)
@@ -656,5 +728,6 @@ func InitializeDisk(ctx context.Context, req apischema.DiskInitializeRequest) (a
 		return apischema.SuccessResponse{}, conflictIfBusy(fmt.Errorf("initialize %s: %w", disk.Path, err))
 	}
 	slog.Info("initialized disk", "device", disk.Path, "erasedMembers", len(members))
+	settle = disk.Path
 	return apischema.SuccessResponse{Success: true}, nil
 }

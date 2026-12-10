@@ -187,6 +187,17 @@ const CreateLVDialog = ({
     </GeneralDialog>
   );
 };
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+
+/**
+ * A volume's size as the Size field takes it: whole gigabytes when it is
+ * that many, megabytes otherwise (a volume is a whole number of them), so
+ * the field never starts at a size the volume does not have.
+ */
+const sizeInput = (bytes: number) =>
+  bytes % GiB === 0 ? `${bytes / GiB}G` : `${Math.round(bytes / MiB)}M`;
+
 const ResizeLVDialog = ({
   open,
   onClose,
@@ -194,9 +205,9 @@ const ResizeLVDialog = ({
   onSuccess,
 }: ResizeLVDialogProps) => {
   const toast = useScopedToast(STORAGE_TOAST_META);
-  const [newSize, setNewSize] = useState(() =>
-    lv ? `${Math.round(lv.size / (1024 * 1024 * 1024))}G` : "",
-  );
+  // Only what was typed is kept; until then the field shows the volume's size.
+  const [typed, setTyped] = useState<string | null>(null);
+  const newSize = typed ?? (lv ? sizeInput(lv.size) : "");
   const [validationError, setValidationError] = useState<string | null>(null);
   const { mutate: resizeLV, isPending: isResizing } =
     linuxio.storage.resize_lv.useMutation({
@@ -217,7 +228,7 @@ const ResizeLVDialog = ({
     resizeLV({ vgName: lv.vgName, lvName: lv.name, newSize });
   };
   const handleClose = () => {
-    setNewSize("");
+    setTyped(null);
     setValidationError(null);
     onClose();
   };
@@ -261,7 +272,7 @@ const ResizeLVDialog = ({
             fullWidth
             helperText="Use K, M, G, T suffix for size units"
             label="New Size"
-            onChange={(e) => setNewSize(e.target.value)}
+            onChange={(e) => setTyped(e.target.value)}
             placeholder="e.g., 20G, 1T"
             value={newSize}
           />

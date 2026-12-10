@@ -316,12 +316,22 @@ honours on the whole disk
 they finish udev neither probes the disk nor re-reads its table, which would
 briefly remove every unused partition.
 
+The page reads the inventory again as soon as a call answers, and the
+inventory has a device's partition table and filesystem from udev's record,
+which udev writes only once the lock is gone. Create, Format and Initialize
+therefore answer only when udev has recorded what they wrote (the new
+partition, also when its format or mount then failed; the formatted
+partition; the initialized disk), or after 3 s, with a warning in the log
+(`unlockThenSettle`): they look at the record's file before they unlock and
+wait for udev to replace it, which it does by writing a new file over it.
+Their own write is what makes udev look, so nothing is asked of it. Delete
+waits for nothing, since a partition that is gone is gone from sysfs at once.
+
 ### Known limits
 
-- udev probes a disk only once Create, Format, Delete or Initialize has let
-  go of its lock, so the page's refresh right after one can read the disk as
-  it was. The Partitions tab therefore reads the disks again every 3 s while
-  it is open, and shows the change within that time.
+- A Format or an Initialize that fails after it began to write does not
+  wait for udev, so the page can show the device as it was until it is
+  loaded again.
 - The md and LVM2 signature is read through an exclusive open of its own,
   closed just before Format, Delete, md add and replace, and a btrfs device
   add, replace or pool create write: `mkfs`, `mdadm` and the kernel open the

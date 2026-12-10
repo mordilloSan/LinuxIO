@@ -78,6 +78,17 @@ after a change that issues ioctls).
   sign-in page in a VM run on 2026-12-08: 22 of 87 scripts lost, the loader
   shown for the three minutes the test waited.
 
+- **checked**: an md array that nothing is mounted from or built on is
+  not on the Disks page. The graph draws its middle column from the mounted
+  volumes (`buildStorageGraph` in `storageGraph.ts` adds an array's node
+  only for a volume whose source it is), and the array's members are not
+  listed on their drive's card either, since they have a holder. A new
+  array with no filesystem yet, or one whose filesystem is not mounted, can
+  therefore not be selected, so its state, **Check**, **Add disk** and its
+  members' actions are reached only through `/storage/disks?raid=<name>`
+  (`storage-disks.spec.ts` mounts a filesystem on its array for this
+  reason). To do: draw every array `storage.md_list` returns.
+
 - **not verified**: in the second after a sign-in the pages a capability
   gates can go blank for a moment, and a dialog opened by then closes. Two
   capability scans run at a sign-in (`checking system capabilities` twice in

@@ -169,10 +169,21 @@ test("a blank disk is initialized, and a partition on it is created, formatted, 
   // A mounted partition is neither formatted nor deleted.
   await expect(
     row(`${drive}1`).getByRole("button", { name: "Delete" }),
-  ).toBeDisabled({ timeout: 15_000 });
-  await vmSsh(
-    `sudo umount ${PART_MOUNT} && sudo sed -i '\\#[[:space:]]${PART_MOUNT}[[:space:]]#d' /etc/fstab && sudo systemctl daemon-reload`,
-  );
+  ).toBeDisabled();
+  // Unmounted where the page unmounts a volume, its line in fstab with it.
+  await page.goto("/storage/disks");
+  await page.getByRole("button", { name: `Volume ${PART_MOUNT}` }).click();
+  await page.getByRole("button", { name: "Unmount", exact: true }).click();
+  const unmount = page.getByRole("dialog", { name: "Unmount filesystem" });
+  await unmount
+    .getByRole("checkbox", { name: "Also remove from /etc/fstab" })
+    .check();
+  await unmount.getByRole("button", { name: "Unmount" }).click();
+  await said(page, "Filesystem unmounted");
+  expect(await vmSsh(`findmnt -no SOURCE ${PART_MOUNT} || true`)).toBe("");
+  expect(await vmSsh(`awk '$2 == "${PART_MOUNT}"' /etc/fstab`)).toBe("");
+
+  await partitions(page, drive);
   await row(`${drive}1`).getByRole("button", { name: "Delete" }).click();
   await page
     .getByRole("dialog", { name: "Delete partition" })
@@ -219,6 +230,8 @@ udevadm settle
     .filter({ hasText: `/dev/${VG}/data` });
   await row.getByRole("button", { name: "Resize" }).click();
   const resize = page.getByRole("dialog", { name: "Resize Logical Volume" });
+  // The field starts at the size the volume has.
+  await expect(resize.getByLabel("New Size")).toHaveValue("200M");
   await resize.getByLabel("New Size").fill("400M");
   await resize.getByRole("button", { name: "Resize", exact: true }).click();
   await said(page, "Logical volume data resized successfully");
