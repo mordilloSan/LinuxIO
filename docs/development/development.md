@@ -1307,6 +1307,27 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   units for the reboot, enabling them again after it (their names are kept in
   `/var/tmp/wge2e-docker-disabled` meanwhile, for the clean-up of the next run
   after one that was cut short); forwarding is on when it ends.
+- `docker-actions.spec.ts` has the Docker routes the other Docker specs
+  leave out ([Docker Updates](../docker-updates.md#tests)). From the page: a
+  container's command edited in its details, which recreates it; a container
+  updated from its card's badge, for which the spec tags the image of
+  `busybox:1.35` as `busybox:1.36`, so that the registry's digest for the tag
+  is not the image's; Start All and Prune All on the dashboard; and a stack
+  deleted with its folder from the Stacks tab. Six routes no page calls are
+  called as routes: `stop_all_running` (the page stops containers one by
+  one), `compose_up`, `compose_stop`, `compose_restart` and `compose_down`
+  (the page runs a stack's actions through `docker.compose`) and
+  `clear_icon_cache`. Start All, the stop-all route and Prune All act on
+  every container of the VM, so the file counts on the other specs leaving
+  none; its prune takes stopped containers and unused networks, never
+  images. It waits for an update's job to end before it removes the updated
+  container: the original stays parked as `linuxio-update-backup-<id>` until
+  the replacement has run ten seconds, and a container removed sooner leaves
+  it behind. The restart route is checked by what it is: an `up` that applies
+  a compose file changed since, which leaves a service whose definition did
+  not change running as it was. It makes `~/docker`, which Create Stack
+  offers a folder under and a clean VM does not have, and removes its
+  containers, stack, network and the two images.
 - `storage-pools.spec.ts` works a pool of its own, `e2e-store`, on data disks
   the shared `e2e` pool does not hold ([Btrfs](../btrfs.md#tests)): it renames
   it, sets its quotas, compression and scrub schedule, creates, limits and

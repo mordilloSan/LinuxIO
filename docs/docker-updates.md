@@ -492,6 +492,12 @@ plugin on the Ubuntu VMs, `docker-buildx` on Debian and Fedora,
 [Development](./development/development.md#test-vm)); the form without
 buildx is covered by the unit tests' recorded build output only.
 
+In the test VM, `docker-actions.spec.ts` updates a standalone container from
+its card and edits one from its details
+([Development](./development/development.md#browser-specs)): each must end
+running under its name with the new image or command, and with no
+`linuxio-update-backup-` container left.
+
 ## Known limits
 
 - A journal of another version than this build writes, which only a crash

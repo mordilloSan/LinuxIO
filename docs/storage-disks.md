@@ -475,4 +475,4 @@ job's own code: a short test to its end, which must be completed and be the
 one new entry of the drive's self-test log, and an extended test that is
 canceled once started, which the drive must stop and log as aborted. A
 self-test only reads the drive. The short one takes about two minutes on most
-drives.
+drives. It passed on an NVMe drive (WD PC SN730) on 2026-12-10.
