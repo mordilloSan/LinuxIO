@@ -331,10 +331,15 @@ test("a user who is not an admin sees only their own jobs", async ({
 
     await page.goto("/history");
     const rows = historyRows(page);
-    await expect(rows).toHaveCount(1, { timeout: 15_000 });
-    await expect(rows).toContainText("Copying big.bin");
-    await expect(rows).toContainText("Completed");
-    await expect(rows).toContainText(PLAIN_USER);
+    const copy = rows.filter({ hasText: "Copying big.bin" });
+    await expect(copy).toHaveCount(1, { timeout: 15_000 });
+    await expect(copy).toContainText("Completed");
+    await expect(copy).toContainText(PLAIN_USER);
+    // Every row is the user's own, and the copy need not be the only one:
+    // the page saves the user's settings at sign-in (config.set), a job that
+    // keeps a record once it takes a second, which it did on a host busy
+    // with nine VMs.
+    await expect(rows.filter({ hasNotText: PLAIN_USER })).toHaveCount(0);
     await expect(page.getByText(name)).toHaveCount(0);
   } finally {
     await vmSsh(
