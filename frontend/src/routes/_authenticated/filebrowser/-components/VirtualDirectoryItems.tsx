@@ -268,10 +268,10 @@ export function getDirectoryRevealRowIndex(
   return layout.fileRowsStart + Math.floor(fileIndex / layout.itemsPerRow);
 }
 
-// React Compiler skips this whole module: TanStack Virtual's `useVirtualizer()`
-// returns unstable functions it refuses to memoize, and the bail is file-wide.
-// Manual memoization here stays load-bearing, and anything memo-worthy belongs
-// in DirectoryRows.tsx rather than in this file.
+// React Compiler skips both components here ("use no memo"): TanStack Virtual's
+// `useVirtualizer()` returns unstable functions it refuses to memoize. Manual
+// memoization here stays load-bearing, and anything memo-worthy belongs in
+// DirectoryRows.tsx rather than in this file.
 
 /**
  * The folder listing's virtual rows and card grid, for any list of items in a

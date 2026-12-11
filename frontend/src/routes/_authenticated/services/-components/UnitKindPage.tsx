@@ -45,21 +45,24 @@ const compareUnitsByName = (a: UnitListItem, b: UnitListItem) =>
     sensitivity: "base",
   });
 
-const UnitCardRows = ({ rows }: { rows: UnitCardRow[] }) =>
-  rows
-    .filter((row) => !row.hidden)
-    .map((row) => (
-      <DetailRow key={row.label} label={row.label}>
-        <AppTypography
-          color={row.color}
-          component="span"
-          fontWeight={500}
-          variant="caption"
-        >
-          {row.value}
-        </AppTypography>
-      </DetailRow>
-    ));
+const UnitCardRows = ({ rows }: { rows: UnitCardRow[] }) => (
+  <>
+    {rows
+      .filter((row) => !row.hidden)
+      .map((row) => (
+        <DetailRow key={row.label} label={row.label}>
+          <AppTypography
+            color={row.color}
+            component="span"
+            fontWeight={500}
+            variant="caption"
+          >
+            {row.value}
+          </AppTypography>
+        </DetailRow>
+      ))}
+  </>
+);
 
 interface UnitKindTabProps<T extends UnitListItem> {
   kind: UnitKind<T>;
