@@ -146,11 +146,13 @@ readonly VM_PLAN_MARGIN_MIB=512
 # What a run that plans its own VMs takes of the host's threads (nproc:
 # hyperthreads, not cores): PLAN_VMS for every PLAN_THREADS. The suites and
 # the specs wait on reboots, throttled disks and timers, so a VM's 4 vCPUs
-# share threads with another's, up to a point: nine VMs on 12 threads kept the
-# host 78 to 94% busy with a task waiting for a CPU 20 to 47% of the time,
-# every spec passed and each file took 14% longer than on six (Fedora,
-# 2026-12-10). More than that would mostly wait.
-readonly PLAN_VMS=3 PLAN_THREADS=4
+# share threads with another's, up to a point. Nine VMs on 12 threads kept the
+# host 78 to 94% busy with a task waiting for a CPU 20 to 47% of the time and
+# each file 14% longer than on six; one run of that passed whole (Fedora,
+# 2026-12-10), and the next five failed 0, 1, 1, 7 and 4 tests, on waits and
+# timeouts that a quiet host meets in time (2026-12-11). Two for every three
+# threads, eight on 12, leaves the host room.
+readonly PLAN_VMS=2 PLAN_THREADS=3
 # The VMs of a release are numbered 1 to 9.
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
@@ -894,7 +896,9 @@ take_suite() {
 }
 
 # run_suite DIR SUITE boots the VM before its first suite, so a VM the queue
-# has nothing for never starts.
+# has nothing for never starts. SUITES_RUN counts the suites this VM has run
+# in this command, for a suite that needs the VM as clean left it.
+SUITES_RUN=0
 run_suite() {
 	local kernel
 	declare -F "suite_$2" >/dev/null || die "unknown suite '$2'"
@@ -904,6 +908,7 @@ run_suite() {
 		echo "VM kernel: ${kernel}"
 	fi
 	step "$2" "suite_$2" "$1"
+	SUITES_RUN=$((SUITES_RUN + 1))
 }
 
 # push_test DIR NAME copies DIR/NAME.test into the VM user's home. Where
@@ -1382,9 +1387,18 @@ suite_userconfig() {
 # (packaging/scripts/tests/systemd-indexer-smoke.sh). The VM assembles the
 # package from the LinuxIO build make made, as install does; the script
 # installs it, removes it again, and refuses a VM that already has LinuxIO.
+# A suite before it on this VM leaves LinuxIO's state there (btrfs writes
+# /var/lib/linuxio), which happens whenever a run has fewer VMs than the queue
+# has suites ahead of this one: two VMs gave it the VM btrfs had used, on
+# Ubuntu and on Debian (2026-12-11). Such a VM is reverted to clean first.
 suite_indexer() {
 	local build=${LINUXIO_VM_BUILD_DIR:?mk/vm.mk sets it}
 	[[ -x "${build}/linuxio" ]] || die "no LinuxIO build in '${build}'"
+	if ((SUITES_RUN > 0)); then
+		say "${DOMAIN} ran another suite before this one; the indexer suite starts from clean"
+		reset
+		connect
+	fi
 	push_checkout "$build"
 	assemble_package "$(package_version)"
 	# shellcheck disable=SC2016 # expanded in the VM

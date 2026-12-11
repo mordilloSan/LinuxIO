@@ -154,6 +154,34 @@ export const test = base.extend<
         .catch(() => undefined) // the test may have ended, and its page with it
         .finally(() => reloading.delete(page));
     });
+    // A document lost that way fails its goto, so a goto that ends with that
+    // error is made again, twice at most. With two lanes of VMs starting and
+    // stopping, it met a sign-in after a power cut (2026-12-11). The browser
+    // then shows its own error page, and a goto made before that page is
+    // there is interrupted by it, so the next one waits for it.
+    const gotoAgain = (page: Page) => {
+      const goto = page.goto.bind(page);
+      page.goto = async (url, options) => {
+        for (let tries = 1; ; tries++) {
+          try {
+            return await goto(url, options);
+          } catch (error) {
+            if (
+              tries === 3 ||
+              !/net::ERR_NETWORK_CHANGED|chrome-error:\/\//.test(String(error))
+            )
+              throw error;
+            console.log(
+              `loading ${url} again: the host's network changed while it loaded`,
+            );
+            await page
+              .waitForURL(/^chrome-error:/, { timeout: 2_000 })
+              .catch(() => undefined);
+          }
+        }
+      };
+    };
+    context.on("page", gotoAgain);
     await provide(context);
   },
   // Checked from the worker's start, so a beforeAll counts for the first test.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fixture checks for scripts/test-vm-all.sh, which runs the six VM test runs:
 # against a make that only notes what it was asked and waits, a host that
-# plans nine VMs gets two lanes side by side on named VMs, built once, with a
+# plans nine VMs gets two lanes side by side that share the nine, built once, with a
 # failed run named in the recap, and a host that plans three gets the six one
 # after another, each planning its own VMs. No VM is touched.
 set -euo pipefail
@@ -44,7 +44,7 @@ target=$2 distro=ubuntu vms=its-own logs=""
 for arg in "${@:3}"; do
 	case $arg in
 	DISTRO=?*) distro=${arg#DISTRO=} ;;
-	VM=*) vms=${arg#VM=} ;;
+	VMS=*) vms=${arg#VMS=} ;;
 	LINUXIO_VM_LOG_DIR=*) logs=${arg#LINUXIO_VM_LOG_DIR=} ;;
 	esac
 done
@@ -78,10 +78,10 @@ line_of() { grep -nF -- "$1" "$TRACE" | head -n 1 | cut -d: -f1; }
 [[ $(FAIL=debian-backend all 9) == 1 ]] || fail "a failed run did not fail test-vm-all"
 [[ $(grep -c '^build$' "$TRACE") == 1 ]] || fail "the six were not built once"
 [[ $(grep -c '^start .* built=1$' "$TRACE") == 6 ]] || fail "six runs with LINUXIO_VM_BUILT were expected"
-for distro in ubuntu debian fedora; do has "start $distro-backend on 8 9 " "$TRACE"; done
-has "start ubuntu-browser on 1 2 3 4 5 6 7 " "$TRACE"
-has "start debian-browser on 1 2 3 4 5 6 7 " "$TRACE"
-has "start fedora-browser on 1 2 3 4 5 6 7 8 9 " "$TRACE"
+for distro in ubuntu debian fedora; do has "start $distro-backend on 2 " "$TRACE"; done
+has "start ubuntu-browser on 7 " "$TRACE"
+has "start debian-browser on 7 " "$TRACE"
+has "start fedora-browser on 9 " "$TRACE"
 (($(line_of "start ubuntu-browser") < $(line_of "end ubuntu-backend"))) || fail "the browser specs did not start beside the root suites"
 (($(line_of "start debian-backend") < $(line_of "end ubuntu-browser"))) || fail "Debian's root suites did not run beside Ubuntu's browser specs"
 pass "a host that plans nine VMs runs two lanes of one build, the specs on every VM once the suites are done"

@@ -505,10 +505,10 @@ narrowed to `--project=release-update` reverts its VMs, installs nothing and
 runs that file alone. At the end it shuts the VMs down. `make test-vm-backend` is
 the same for the root suites, without the install. A VM needs 4 GiB of free
 memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers), and
-a run that plans its own takes three VMs for every four of the host's threads
+a run that plans its own takes two VMs for every three of the host's threads
 (`nproc`, hyperthreads and not cores), though a VM has 4 vCPUs: the VMs share
 threads, since they wait much of the time (below).
-So a host with 12 threads runs nine with 42 GiB free and three with 15 GiB;
+So a host with 12 threads runs eight with 38 GiB free and three with 15 GiB;
 nine is the most, the numbers a release has, and `test-vm-backend` takes no
 more than it has suites. A test VM that already runs, or that another target
 holds, takes one from the count, so runs side by side divide the threads.
@@ -522,8 +522,10 @@ gain nothing and more VMs do, until the host's threads are busy. Nine VMs on
 while they worked, a task waited for a CPU 20 to 47% of the time
 (`/proc/pressure/cpu`), every spec passed and each file took about 14% longer
 than on six VMs; the memory available stayed above 22 GiB and the disk was
-never the limit. That is where three VMs for every four threads comes from:
-more would mostly wait. Playwright runs one worker for each VM; a worker
+never the limit. That run passed whole, but the five full runs at nine VMs
+the next day failed 0, 1, 1, 7 and 4 tests, each on a wait or a timeout that
+a quiet host meets in time (2026-12-11). So a run plans two VMs for every
+three threads, eight on 12, which leaves the host room. Playwright runs one worker for each VM; a worker
 takes the next spec file and runs it against its own VM, so a spec file
 starts from what `vm-install` left and never from what another file did.
 
@@ -537,7 +539,7 @@ past the others is split the same way, between tests that need nothing from
 each other, and what they share goes to `vm.ts`.
 
 The full runs are long: a distribution's browser specs are about 100 minutes
-of tests, which nine VMs share, the root suites about 7 on three VMs, and
+of tests, which eight VMs share, the root suites about 7 on three VMs, and
 either holds every VM it runs on, up to nine, meanwhile. An agent therefore runs only the suite
 (`SUITES=...`) or the spec file (`PLAYWRIGHT_ARGS=...`) its change needs and
 leaves the full runs to the owner (`AGENTS.md`).
@@ -625,7 +627,7 @@ that hold one (`install` leaves `installed` in the VM's state folder; a revert,
 a create and a destroy remove it), then numbers that do not exist yet, which it
 creates (a first boot takes a few minutes), until it has what it wants: one for
 a `test-vm-<suite>` run, and for the others as many as the host's threads allow,
-three VMs for every four threads, less the test VMs that run or that other targets hold
+two VMs for every three threads, less the test VMs that run or that other targets hold
 (`test-vm-backend` no more than it has suites), or `VMS`.
 
 It takes a VM only when the memory has room for it: 4.5 GiB for each of the
@@ -695,11 +697,10 @@ specs shuts its other VMs down before that spec boots the first one again
   holds. Only a run that plans its own number is
   held to the threads: one given `VMS` or `VM`, and a `test-vm-<suite>` run's one
   VM, start whatever else runs, with the memory checked.
-- `make test-vm-all` in two lanes names each run's VMs, so a VM that another
-  target holds, or one left running with `VM_KEEP=1`, fails that run, where
-  a run that plans its own would take another; and its terminal shows one
-  status line for each run under way, not the rows of each VM, which are in
-  the run's `output.log`.
+- `make test-vm-all` in two lanes shows one status line for each run under
+  way, not the rows of each VM, which are in the run's `output.log`. It
+  plans its VMs once, as it starts: VMs that another target takes afterwards
+  come on top, within what the memory check of each start allows.
 - A VM paused by a full pool does not end the run: the test that filled it
   fails at its own timeout, and each test after it on that VM fails at once
   with the rig's line that the VM is paused.
@@ -1013,22 +1014,24 @@ stop it, since none of the six needs another (each reverts its VMs, and each
 distribution has VMs of its own). Each distribution's VMs stay as their run
 left them.
 
-On a host that plans six VMs or more (`linuxio-vm.sh plan`: three for every
-four threads, as many as the memory has room for, nine at most) the six go in
+On a host that plans six VMs or more (`linuxio-vm.sh plan`: two for every
+three threads, as many as the memory has room for, nine at most) the six go in
 two lanes side by side, each lane one distribution after another:
 
-- the root suites on the two highest VMs (8 and 9 of nine), about nine
-  minutes for each distribution;
-- the browser specs on the others (1 to 7), and on every VM once the root
-  suites are done.
+- the root suites on two VMs, about nine minutes for each distribution on a
+  quiet host and fourteen beside the specs;
+- the browser specs on the others (six of eight on 12 threads), and on every
+  VM once the root suites are done.
 
 So Debian's root suites run while Ubuntu's browser specs still do, and no
-more VMs run at once than a single run would plan. Each run is given its VMs
-by number (`VM='8 9'`), so the lanes never plan the same ones; a number that
-does not exist yet is created. The root suites alone would leave seven of
-nine VMs unused for their nine minutes, and the browser specs gain little
+more VMs run at once than a single run would plan. Each run is told how many
+VMs to take (`VMS=2`) and picks free ones itself, creating what is missing,
+so the two lanes share the plan whichever picks first, and a VM that another
+target holds is passed over. Told which VMs to take, a run failed in its
+first second when another target held one of them (2026-12-11). The root suites alone would leave six of
+eight VMs unused for their nine minutes, and the browser specs gain little
 from the last two VMs, which is why the two are run together and not the
-three distributions: nine VMs is what the host carries, whatever
+three distributions: the plan is what the host carries, whatever
 distribution they are. Each run's output goes to `output.log` in its folder.
 The terminal shows a line as each run starts and ends and, below those, one
 line for each run under way, drawn again every second: how long it has run
@@ -1122,8 +1125,11 @@ second after a new interface is up, and a page that lost a script that way
 stays on its loader ([backlog](../TODO/backlog.md)). With several VMs
 reverted between spec files this happens to some page in a run, so the
 `context` of `./vm` loads such a page again once its load has ended and
-prints a line that it did. A document lost the same way still fails its
-`goto`.
+prints a line that it did. A document lost the same way fails its `goto`,
+which is made again, twice at most, with the same line, once the browser
+shows its own error page (a `goto` made before is interrupted by that
+page): with two lanes of VMs starting and stopping (`make test-vm-all`) it
+met a sign-in after a power cut.
 
 #### The journal check
 
@@ -1419,7 +1425,10 @@ seconds each. On three VMs the run takes about as long as memory, plus the
 LinuxIO build the indexer suite needs.
 
 `SUITES='docker relay'` runs only those. With one VM (`VMS=1`) they run one
-after another on it, the later ones on what the earlier left. The first failure
+after another on it, the later ones on what the earlier left; the indexer
+suite, whose script refuses a VM that already holds LinuxIO's state, reverts
+the VM to clean first when another suite ran on it before, as btrfs does
+whenever a run has two VMs. The first failure
 ends that VM's suites; the other VMs take what is left of the queue. With more
 than one VM each one's output is in `.cache/test-logs/vm-N-test.log`.
 

@@ -6,10 +6,12 @@
 #
 # On a host that plans six VMs or more (linuxio-vm.sh plan) the six go in two
 # lanes side by side, each one distribution after another: the root suites on
-# the two highest VMs and the browser specs on the others, which get every VM
-# once the suites are done. Each distribution has VMs of its own, so Debian's
-# suites run beside Ubuntu's specs. The VMs are named for each run, so the
-# lanes never plan the same ones. Each run's output then goes to output.log in
+# two VMs and the browser specs on the others, which get every VM once the
+# suites are done. Each distribution has VMs of its own, so Debian's suites
+# run beside Ubuntu's specs. A run is told how many VMs to take and picks
+# free ones itself, so the lanes together never take more than the plan, and
+# a VM another target holds is passed over. (Told which ones, a run failed at
+# once when one was held, 2026-12-11.) Each run's output then goes to output.log in
 # its folder, and the terminal shows a line as each starts and ends and, below
 # them, one line for each run under way: how long it has run and the latest
 # line of its output, drawn again every second. On a smaller host the six go
@@ -62,8 +64,8 @@ for run in "${order[@]}"; do
 	if [[ $run == *-backend ]]; then suites+=("$run"); else specs+=("$run"); fi
 done
 
-# run_one RUN VMS: one of the six, on the VMs named or, with none, on those it
-# plans itself. What it tests was built before the lanes started
+# run_one RUN VMS: one of the six, on VMS free VMs or, with none, on as many
+# as it plans itself. What it tests was built before the lanes started
 # (LINUXIO_VM_BUILT). Its exit code and the seconds it took go to RUN.result.
 run_one() {
 	local run=$1 vms=$2 logs="$log_dir/$1" distro=${1%-*} begun=$EPOCHSECONDS code=0
@@ -74,7 +76,7 @@ run_one() {
 	(
 		((lanes == 1)) || exec >"$logs/output.log" 2>&1
 		LINUXIO_VM_BUILT=1 LINUXIO_VM_RESULTS_DIR="$logs/results" "$make_cmd" --no-print-directory "test-vm-${run#*-}" \
-			DISTRO="${distro#ubuntu}" LINUXIO_VM_LOG_DIR="$logs" ${vms:+"VM=$vms"}
+			DISTRO="${distro#ubuntu}" LINUXIO_VM_LOG_DIR="$logs" ${vms:+"VMS=$vms"}
 	) || code=$?
 	echo "$code $((EPOCHSECONDS - begun))" >"$log_dir/$run.result"
 }
@@ -91,11 +93,11 @@ lane() {
 		vms=""
 		if ((lanes == 2)); then
 			if [[ $name == suites ]]; then
-				vms="$((planned - 1)) $planned"
+				vms=2
 			elif [[ -s "$log_dir/suites.done" ]]; then
-				vms="$(seq -s ' ' 1 "$planned")"
+				vms=$planned
 			else
-				vms="$(seq -s ' ' 1 $((planned - 2)))"
+				vms=$((planned - 2))
 			fi
 			echo "$EPOCHSECONDS $vms" >"$log_dir/$run.started"
 		fi
@@ -182,7 +184,7 @@ if ((${#todo[@]})); then
 	# Ctrl-C reaches the targets running too; the lanes end once they stopped.
 	trap 'stopped=1' INT
 	if ((lanes == 2)); then
-		echo "test-vm-all: $planned VMs at once: the root suites on VM $((planned - 1)) and $planned, the browser specs on the others, and on all once the suites are done"
+		echo "test-vm-all: $planned VMs at once: the root suites on 2, the browser specs on the other $((planned - 2)), and on all once the suites are done"
 		echo "test-vm-all: each run's output is in output.log in its folder under $shown/"
 		if ((${#suites[@]})); then
 			lane suites "${suites[@]}" &
@@ -208,7 +210,7 @@ while ((${#pids[@]})); do
 		if [[ -z ${told[$run]:-} && -s "$log_dir/$run.started" ]]; then
 			told[$run]=1
 			read -r _ vms <"$log_dir/$run.started"
-			say "  – $(name_of "$run") started on VM $vms"
+			say "  – $(name_of "$run") started on $vms VMs"
 		fi
 		[[ -z ${seen[$run]:-} && -s "$log_dir/$run.result" ]] || continue
 		seen[$run]=1
