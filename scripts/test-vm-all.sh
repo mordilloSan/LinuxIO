@@ -10,9 +10,11 @@
 # once the suites are done. Each distribution has VMs of its own, so Debian's
 # suites run beside Ubuntu's specs. The VMs are named for each run, so the
 # lanes never plan the same ones. Each run's output then goes to output.log in
-# its folder, and the terminal shows a line as each starts and ends. On a
-# smaller host the six go one after another with their output on the
-# terminal, each planning its own VMs.
+# its folder, and the terminal shows a line as each starts and ends and, below
+# them, one line for each run under way: how long it has run and the latest
+# line of its output, drawn again every second. On a smaller host the six go
+# one after another with their output on the terminal, each planning its own
+# VMs.
 # Usage: test-vm-all.sh REPO_ROOT LOG_DIR   (MAKE from the environment)
 set -uo pipefail
 
@@ -49,7 +51,7 @@ name_of() {
 
 # The recap's lines of each run, and the runs to make: those the record does
 # not hold.
-declare -A lines=() seen=()
+declare -A lines=() seen=() told=()
 todo=() suites=() specs=()
 for run in "${order[@]}"; do
 	if ((recording)) && passed="$(jq -er --arg run "$run" '(.[$run] // empty) | "\(.finished // "earlier") at \((.commit // "an unnamed commit")[0:8])"' <<<"$runs" 2>/dev/null)"; then
@@ -95,11 +97,41 @@ lane() {
 			else
 				vms="$(seq -s ' ' 1 $((planned - 2)))"
 			fi
-			echo "  – $(name_of "$run") started on VM $vms"
+			echo "$EPOCHSECONDS $vms" >"$log_dir/$run.started"
 		fi
 		run_one "$run" "$vms"
 	done
 	echo ended >"$log_dir/$name.done"
+}
+
+# What two lanes show on the terminal comes from this shell alone, so the
+# lines that stay and the status lines below them never cross: say prints
+# lines that stay, and status draws one line for each run under way, over the
+# ones it drew before. Without a terminal there are no status lines.
+status_rows=0
+say() {
+	((status_rows == 0)) || printf '\e[%dA\e[J' "$status_rows"
+	status_rows=0
+	printf '%s\n' "$@"
+}
+status() {
+	local run begun took last columns=80 line
+	local -a rows=()
+	[[ -t 1 ]] || return 0
+	read -r _ columns < <(stty size </dev/tty 2>/dev/null) || true
+	for run in "${todo[@]}"; do
+		[[ -z ${seen[$run]:-} && -s "$log_dir/$run.started" ]] || continue
+		read -r begun _ <"$log_dir/$run.started"
+		took=$((EPOCHSECONDS - begun))
+		# The latest line that is not a test's own output, without its colours.
+		last="$(grep -av '^│' "$log_dir/$run/output.log" 2>/dev/null | tail -n 1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r')"
+		line="$(printf '  … %s %3dm %02ds  %s' "$(name_of "$run")" $((took / 60)) $((took % 60)) "$last")"
+		# Cut to the terminal's width: a line that wraps would count as two.
+		rows+=("${line:0:$((columns > 1 ? columns - 1 : 79))}")
+	done
+	((status_rows == 0)) || printf '\e[%dA\e[J' "$status_rows"
+	status_rows=${#rows[@]}
+	((status_rows == 0)) || printf '%s\n' "${rows[@]}"
 }
 
 # finish RUN: the recap's lines of a run that ended, and the record.
@@ -122,12 +154,12 @@ finish() {
 		lines[$run]+=$'\n'"      $(printf '%-15s' "$part") $total"
 		runs="$(jq -c --arg run "$run" --arg part "$part" --arg total "$total" 'if has($run) then .[$run][$part] = $total else . end' <<<"$runs" 2>/dev/null)"
 	done
-	((lanes == 1)) || echo "${lines[$run]}"
+	((lanes == 1)) || say "${lines[$run]}"
 	# Written as each one passes, so a later failure or Ctrl-C keeps it. The
 	# write refuses a product that changed since the run began.
 	if ((recording && code == 0)) && ! why="$(cd "$repo_root" && "$tested" write "$began" "$runs" 2>&1)"; then
 		recording=0
-		echo "test-vm-all: this run is not recorded for a release: $why"
+		say "test-vm-all: this run is not recorded for a release: $why"
 	fi
 }
 
@@ -142,12 +174,16 @@ if ((${#todo[@]})); then
 	}
 	planned="$("$vm_script" plan)" || exit 1
 	((planned < 6)) || lanes=2
-	for run in "${todo[@]}"; do : >"$log_dir/$run.result"; done
+	for run in "${todo[@]}"; do
+		: >"$log_dir/$run.result"
+		: >"$log_dir/$run.started"
+	done
 	: >"$log_dir/suites.done"
 	# Ctrl-C reaches the targets running too; the lanes end once they stopped.
 	trap 'stopped=1' INT
 	if ((lanes == 2)); then
-		echo "test-vm-all: $planned VMs at once: the root suites on VM $((planned - 1)) and $planned, the browser specs on the others, and on all once the suites are done; each run's output is in output.log in its folder under $shown/"
+		echo "test-vm-all: $planned VMs at once: the root suites on VM $((planned - 1)) and $planned, the browser specs on the others, and on all once the suites are done"
+		echo "test-vm-all: each run's output is in output.log in its folder under $shown/"
 		if ((${#suites[@]})); then
 			lane suites "${suites[@]}" &
 			pids+=("$!")
@@ -169,13 +205,20 @@ while ((${#pids[@]})); do
 		if kill -0 "$pid" 2>/dev/null; then alive=1; fi
 	done
 	for run in "${todo[@]}"; do
+		if [[ -z ${told[$run]:-} && -s "$log_dir/$run.started" ]]; then
+			told[$run]=1
+			read -r _ vms <"$log_dir/$run.started"
+			say "  – $(name_of "$run") started on VM $vms"
+		fi
 		[[ -z ${seen[$run]:-} && -s "$log_dir/$run.result" ]] || continue
 		seen[$run]=1
 		finish "$run"
 	done
+	((lanes == 1)) || status
 	((alive)) || break
 	sleep 1
 done
+((status_rows == 0)) || say
 
 recap=()
 for run in "${order[@]}"; do

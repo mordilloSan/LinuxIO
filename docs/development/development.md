@@ -697,9 +697,9 @@ specs shuts its other VMs down before that spec boots the first one again
   VM, start whatever else runs, with the memory checked.
 - `make test-vm-all` in two lanes names each run's VMs, so a VM that another
   target holds, or one left running with `VM_KEEP=1`, fails that run, where
-  a run that plans its own would take another; and its terminal shows a line
-  as each run starts and ends, not the rows of each VM, which are in the
-  run's `output.log`.
+  a run that plans its own would take another; and its terminal shows one
+  status line for each run under way, not the rows of each VM, which are in
+  the run's `output.log`.
 - A VM paused by a full pool does not end the run: the test that filled it
   fails at its own timeout, and each test after it on that VM fails at once
   with the rig's line that the VM is paused.
@@ -1029,8 +1029,14 @@ does not exist yet is created. The root suites alone would leave seven of
 nine VMs unused for their nine minutes, and the browser specs gain little
 from the last two VMs, which is why the two are run together and not the
 three distributions: nine VMs is what the host carries, whatever
-distribution they are. Each run's output goes to `output.log` in its folder,
-and the terminal shows a line as each starts and ends.
+distribution they are. Each run's output goes to `output.log` in its folder.
+The terminal shows a line as each run starts and ends and, below those, one
+line for each run under way, drawn again every second: how long it has run
+and the latest line of its output, a test's own output left out. Only the
+script's own shell writes to the terminal, so the lines that stay and the
+status lines never cross, and a line is cut to the terminal's width, since
+one that wrapped would be counted as two. Without a terminal there are no
+status lines.
 `scripts/test-vm-all.sh` shares the runs out, and
 `packaging/scripts/tests/test-vm-all-fixtures.sh` checks it against a make
 that only waits (`make test-packaging-scripts`).
