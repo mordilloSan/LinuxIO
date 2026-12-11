@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Reports production-source React Compiler coverage. File-level runtime output,
-// recoverable function bailouts, and explicit opt-out directives are separate:
-// a file can contain both memoized functions and functions the compiler skips.
+// recoverable function bailouts, components skipped without a diagnostic, and
+// explicit opt-out directives are separate: a file can contain both memoized
+// functions and functions the compiler skips.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -278,6 +279,129 @@ function collectRecoverableBailouts(sourceFile, boundaries, diagnostics) {
     );
 }
 
+// Top-level function declarations and consts holding a function, also through
+// a wrapping call such as memo() or forwardRef().
+function topLevelFunctions(sourceFile) {
+  const unwrap = (node) => {
+    while (
+      node &&
+      (ts.isCallExpression(node) || isTransparentExpression(node))
+    ) {
+      node = ts.isCallExpression(node) ? node.arguments[0] : node.expression;
+    }
+    return node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+      ? node
+      : undefined;
+  };
+  const functions = [];
+  for (const statement of sourceFile.statements) {
+    if (
+      ts.isFunctionDeclaration(statement) &&
+      statement.name &&
+      statement.body
+    ) {
+      functions.push({
+        name: statement.name.text,
+        nameNode: statement.name,
+        node: statement,
+      });
+    } else if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        const node =
+          ts.isIdentifier(declaration.name) && unwrap(declaration.initializer);
+        if (node) {
+          functions.push({
+            name: declaration.name.text,
+            nameNode: declaration.name,
+            node,
+          });
+        }
+      }
+    }
+  }
+  return functions;
+}
+
+function containsJsx(node) {
+  if (
+    ts.isJsxElement(node) ||
+    ts.isJsxSelfClosingElement(node) ||
+    ts.isJsxFragment(node)
+  ) {
+    return true;
+  }
+  return !!ts.forEachChild(node, containsJsx);
+}
+
+function isArrayExpression(expression) {
+  while (expression && isTransparentExpression(expression)) {
+    expression = expression.expression;
+  }
+  return (
+    !!expression &&
+    (ts.isArrayLiteralExpression(expression) ||
+      (ts.isCallExpression(expression) &&
+        ts.isPropertyAccessExpression(expression.expression) &&
+        ["flatMap", "map"].includes(expression.expression.name.text)))
+  );
+}
+
+function returnsArray(fn) {
+  if (!ts.isBlock(fn.body)) return isArrayExpression(fn.body);
+  const visit = (node) => {
+    if (ts.isFunctionLike(node)) return false;
+    if (ts.isReturnStatement(node)) return isArrayExpression(node.expression);
+    return !!ts.forEachChild(node, visit);
+  };
+  return !!ts.forEachChild(fn.body, visit);
+}
+
+// Names of the top-level functions the compiler gave a memo cache: each opens
+// with a call to the `c` it imports from the compiler runtime.
+function memoizedFunctionNames(code) {
+  const cache = code.match(
+    /import\s*\{\s*c as (\w+)\s*\}\s*from\s*["']react\/compiler-runtime["']/,
+  )?.[1];
+  if (!cache) return new Set();
+  const call = new RegExp(`\\b${cache}\\(`);
+  const output = ts.createSourceFile(
+    "output.js",
+    code,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  );
+  return new Set(
+    topLevelFunctions(output)
+      .filter(({ node }) => call.test(node.body.getText(output)))
+      .map(({ name }) => name),
+  );
+}
+
+// The compiler says nothing about a component it did not take for one: a
+// bare array of JSX is the usual case. A component that bailed out with a
+// diagnostic or says "use no memo" is reported elsewhere.
+function collectUncompiledComponents(sourceFile, code, bailouts) {
+  const memoized = memoizedFunctionNames(code);
+  return topLevelFunctions(sourceFile)
+    .filter(({ name, node }) => {
+      if (!/^[A-Z]/.test(name) || memoized.has(name)) return false;
+      if (!containsJsx(node) || explicitNoMemoDirective({ node })) return false;
+      const start = node.getStart(sourceFile);
+      return !bailouts.some(
+        ({ boundary }) =>
+          boundary && boundary.start >= start && boundary.end <= node.end,
+      );
+    })
+    .map(({ name, nameNode, node }) => ({
+      ...sourceLocation(sourceFile, nameNode.getStart(sourceFile)),
+      functionName: name,
+      reason: returnsArray(node)
+        ? "returns an array; return a fragment"
+        : "no memo cache in the compiled output",
+    }));
+}
+
 function classifyTransformResult(result) {
   if (result.fatal || result.code.length === 0) return "fatal";
   return result.code.includes(compilerRuntime) ? "memoized" : "untouched";
@@ -314,6 +438,14 @@ export function analyzeCompilerCoverage(filename, sourceText, result) {
     manualMemoFallbacks: manualMemoFallbacks.map(withoutInternalBoundary),
     recoverableBailouts: actionableBailouts.map(withoutInternalBoundary),
     status,
+    uncompiledComponents:
+      status === "fatal"
+        ? []
+        : collectUncompiledComponents(
+            sourceFile,
+            result.code,
+            recoverableBailouts,
+          ),
   };
 }
 
@@ -343,6 +475,12 @@ export function formatCompilerCoverageReport(
       rel: result.rel,
     })),
   );
+  const uncompiled = ordered.flatMap((result) =>
+    (result.uncompiledComponents ?? []).map((component) => ({
+      ...component,
+      rel: result.rel,
+    })),
+  );
   const explicit = ordered.flatMap((result) =>
     result.explicitNoMemoBoundaries.map((boundary) => ({
       ...boundary,
@@ -365,6 +503,14 @@ export function formatCompilerCoverageReport(
     lines.push(
       `    - ${bailout.rel}:${bailout.line}:${bailout.column} ` +
         `${bailout.functionName} — ${bailout.reasons.join("; ")}`,
+    );
+  }
+
+  lines.push(`  components skipped without a diagnostic: ${uncompiled.length}`);
+  for (const component of uncompiled) {
+    lines.push(
+      `    - ${component.rel}:${component.line}:${component.column} ` +
+        `${component.functionName} — ${component.reason}`,
     );
   }
 

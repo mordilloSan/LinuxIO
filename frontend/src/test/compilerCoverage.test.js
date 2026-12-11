@@ -1,3 +1,4 @@
+import { transform } from "oxc-transform-react";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -207,6 +208,44 @@ function CurrentFormat() {
         transformResult({ code: "export const value = 1;" }),
       ).status,
     ).toBe("untouched");
+  });
+
+  it("lists a component the real compiler skips without a diagnostic", async () => {
+    const rowsSource = `
+export const BareRows = ({ rows }) => rows.map((row) => <li key={row}>{row}</li>);
+export const FragmentRows = ({ rows }) => (
+  <>{rows.map((row) => <li key={row}>{row}</li>)}</>
+);
+export function OptedOut({ rows }) {
+  "use no memo";
+  return <ul>{rows}</ul>;
+}
+`;
+    const analysis = analyzeCompilerCoverage(
+      "src/rows.tsx",
+      rowsSource,
+      await transform("src/rows.tsx", rowsSource, {
+        jsx: { runtime: "automatic" },
+        reactCompiler: { reportDiagnostics: true, target: "19" },
+        sourcemap: false,
+      }),
+    );
+
+    expect(analysis.status).toBe("memoized");
+    expect(analysis.uncompiledComponents).toEqual([
+      {
+        column: 14,
+        functionName: "BareRows",
+        line: 2,
+        reason: "returns an array; return a fragment",
+      },
+    ]);
+    expect(
+      formatCompilerCoverageReport([{ rel: "src/rows.tsx", ...analysis }]),
+    ).toContain(
+      "components skipped without a diagnostic: 1\n" +
+        "    - src/rows.tsx:2:14 BareRows — returns an array; return a fragment",
+    );
   });
 
   it("formats each category independently", () => {
