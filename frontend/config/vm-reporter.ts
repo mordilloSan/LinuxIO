@@ -92,9 +92,10 @@ const red = (text: string) => sgr("31", text);
 const vmColors = [80, 215, 141, 75];
 const inVmColor = (vm: number, text: string) =>
   vm > 0 ? sgr(`38;5;${vmColors[(vm - 1) % vmColors.length]}`, text) : text;
-// 0 is a worker with no VM of its own (--workers past the VMs).
+// 0 is a worker with no VM of its own (--workers past the VMs); -1 is no
+// worker at all, a test of a file that skipped itself.
 const vmTag = (vm: number) =>
-  vm > 0 ? inVmColor(vm, bold(`vm${vm}`)) : red(bold("vm?"));
+  vm > 0 ? inVmColor(vm, bold(`vm${vm}`)) : vm < 0 ? "   " : red(bold("vm?"));
 
 const seconds = (ms: number) =>
   ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${(ms / 60_000).toFixed(1)}m`;
@@ -342,9 +343,16 @@ export default class VmReporter implements Reporter {
   }
 
   private vmOf(result: TestResult) {
-    if (result.parallelIndex < 0) return 0;
+    if (result.parallelIndex < 0) return -1;
     if (this.vmNumbers.length === 0) return result.parallelIndex + 1;
     return this.vmNumbers[result.parallelIndex] ?? 0;
+  }
+
+  /** The VMs that ran tests, in order; skipped files count only in the totals. */
+  private ranOn() {
+    return [...this.tallies.keys()]
+      .filter((vm) => vm >= 0)
+      .sort((a, b) => a - b);
   }
 
   private tallyOf(vm: number) {
@@ -408,7 +416,7 @@ export default class VmReporter implements Reporter {
     const rows = [
       bold("VM    tests  passed  failed  skipped  done after  idle at the end"),
     ];
-    for (const vm of [...this.tallies.keys()].sort((a, b) => a - b)) {
+    for (const vm of this.ranOn()) {
       const t = this.tallyOf(vm);
       const idle = end - t.lastEnd;
       rows.push(
@@ -424,7 +432,7 @@ export default class VmReporter implements Reporter {
     const width = Math.min(process.stdout.columns || 100, 120) - 6;
     const step = Math.max(5, Math.ceil(end / 1000 / width / 5) * 5) * 1000;
     const rows = [dim(`which file ran where, one mark per ${step / 1000} s`)];
-    for (const vm of [...this.tallies.keys()].sort((a, b) => a - b)) {
+    for (const vm of this.ranOn()) {
       // Columns are time: a file starts at its own column, after the gap
       // its VM spent before it, and takes at least one.
       let row = "";

@@ -55,10 +55,20 @@ func newSCSIDisks(t *testing.T, n, sizeMB int) []*scsiDisk {
 		t.Skipf("no scsi_debug module to unplug a disk with: %v: %s", err, out)
 	}
 	t.Cleanup(func() {
-		_ = exec.Command("udevadm", "settle").Run()
-		if out, err := exec.Command("modprobe", "-r", "scsi_debug").CombinedOutput(); err != nil {
-			t.Errorf("unload scsi_debug: %v: %s", err, out)
+		// A disk the test closed can still be held for a moment (udev's probe
+		// of it, the release of a deleted one): the module stayed in use once
+		// on Ubuntu (2026-12-11), so the unload is tried for 10 s.
+		var out []byte
+		var err error
+		for range 10 {
+			_ = exec.Command("udevadm", "settle").Run()
+			if out, err = exec.Command("modprobe", "-r", "scsi_debug").CombinedOutput(); err == nil {
+				return
+			}
+			time.Sleep(time.Second)
 		}
+		refcnt, _ := os.ReadFile("/sys/module/scsi_debug/refcnt")
+		t.Errorf("unload scsi_debug (its use count %s): %v: %s", strings.TrimSpace(string(refcnt)), err, out)
 	})
 	hosts, err := filepath.Glob("/sys/bus/pseudo/drivers/scsi_debug/adapter*/host*")
 	if err != nil || len(hosts) != n {

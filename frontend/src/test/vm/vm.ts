@@ -9,6 +9,7 @@ import {
   test as base,
   errors,
   expect,
+  type BrowserContext,
   type Locator,
   type Page,
 } from "@playwright/test";
@@ -123,6 +124,64 @@ const DISTRIBUTION_NOISE =
 export const PASSWD_NNP_DENIAL =
   /avc:\s+denied\s+\{ nnp_transition \}.* tcontext=\S+:passwd_t:/;
 
+/**
+ * A VM that starts, stops or takes a card changes this host's network
+ * interfaces, and Chromium fails every request in flight when they change
+ * (ERR_NETWORK_CHANGED). A page that lost a script or a stylesheet that way
+ * stays on its loader, so it is loaded again once its load has ended. The
+ * test's own context gets this from the fixture; a context a spec makes with
+ * browser.newContext() is given it there.
+ */
+export function reloadOnNetworkChange(context: BrowserContext) {
+  const reloading = new WeakSet<Page>();
+  context.on("requestfailed", (request) => {
+    if (
+      request.failure()?.errorText !== "net::ERR_NETWORK_CHANGED" ||
+      !["script", "stylesheet"].includes(request.resourceType())
+    )
+      return;
+    const page = request.frame().page();
+    if (reloading.has(page)) return;
+    reloading.add(page);
+    console.log(
+      `loading ${page.url()} again: the host's network changed while it loaded`,
+    );
+    void page
+      .waitForLoadState("load")
+      .then(() => page.reload())
+      .catch(() => undefined) // the test may have ended, and its page with it
+      .finally(() => reloading.delete(page));
+  });
+  // A document lost that way fails its goto, so a goto that ends with that
+  // error is made again, twice at most. With two lanes of VMs starting and
+  // stopping, it met a sign-in after a power cut (2026-12-11). The browser
+  // then shows its own error page, and a goto made before that page is
+  // there is interrupted by it, so the next one waits for it.
+  const gotoAgain = (page: Page) => {
+    const goto = page.goto.bind(page);
+    page.goto = async (url, options) => {
+      for (let tries = 1; ; tries++) {
+        try {
+          return await goto(url, options);
+        } catch (error) {
+          if (
+            tries === 3 ||
+            !/net::ERR_NETWORK_CHANGED|chrome-error:\/\//.test(String(error))
+          )
+            throw error;
+          console.log(
+            `loading ${url} again: the host's network changed while it loaded`,
+          );
+          await page
+            .waitForURL(/^chrome-error:/, { timeout: 2_000 })
+            .catch(() => undefined);
+        }
+      }
+    };
+  };
+  context.on("page", gotoAgain);
+}
+
 export const test = base.extend<
   { allowedJournal: RegExp | undefined; journalCheck: void },
   { freshVm: void; journalMark: { since: string; before?: RegExp } }
@@ -146,59 +205,9 @@ export const test = base.extend<
   ],
   /** Journal lines a spec causes on purpose: test.use({ allowedJournal: /.../ }). */
   allowedJournal: [undefined, { option: true }],
-  // A VM that starts, stops or takes a card changes this host's network
-  // interfaces, and Chromium fails every request in flight when they change
-  // (ERR_NETWORK_CHANGED). A page that lost a script or a stylesheet that
-  // way stays on its loader, so it is loaded again once its load has ended.
   // "provide", since the React lint rule takes a call of use(value) for a Hook.
   context: async ({ context }, provide) => {
-    const reloading = new WeakSet<Page>();
-    context.on("requestfailed", (request) => {
-      if (
-        request.failure()?.errorText !== "net::ERR_NETWORK_CHANGED" ||
-        !["script", "stylesheet"].includes(request.resourceType())
-      )
-        return;
-      const page = request.frame().page();
-      if (reloading.has(page)) return;
-      reloading.add(page);
-      console.log(
-        `loading ${page.url()} again: the host's network changed while it loaded`,
-      );
-      void page
-        .waitForLoadState("load")
-        .then(() => page.reload())
-        .catch(() => undefined) // the test may have ended, and its page with it
-        .finally(() => reloading.delete(page));
-    });
-    // A document lost that way fails its goto, so a goto that ends with that
-    // error is made again, twice at most. With two lanes of VMs starting and
-    // stopping, it met a sign-in after a power cut (2026-12-11). The browser
-    // then shows its own error page, and a goto made before that page is
-    // there is interrupted by it, so the next one waits for it.
-    const gotoAgain = (page: Page) => {
-      const goto = page.goto.bind(page);
-      page.goto = async (url, options) => {
-        for (let tries = 1; ; tries++) {
-          try {
-            return await goto(url, options);
-          } catch (error) {
-            if (
-              tries === 3 ||
-              !/net::ERR_NETWORK_CHANGED|chrome-error:\/\//.test(String(error))
-            )
-              throw error;
-            console.log(
-              `loading ${url} again: the host's network changed while it loaded`,
-            );
-            await page
-              .waitForURL(/^chrome-error:/, { timeout: 2_000 })
-              .catch(() => undefined);
-          }
-        }
-      };
-    };
-    context.on("page", gotoAgain);
+    reloadOnNetworkChange(context);
     await provide(context);
   },
   // Checked from the worker's start, so a beforeAll counts for the first test;

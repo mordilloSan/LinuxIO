@@ -81,13 +81,38 @@ const sourceDisk = async () =>
  */
 async function memberToPull(uuid: string, rebuilt: string[]) {
   const avoid = [await boundDisk(uuid), await sourceDisk()];
+  const data = await dataBytes();
+  const members: string[] = [];
   for (const disk of await poolDisks()) {
     const serial = (await vmSsh(`lsblk -dno SERIAL /dev/${disk}`)).trim();
-    if (!avoid.includes(disk) && !rebuilt.includes(serial)) return disk;
+    if (!avoid.includes(disk) && !rebuilt.includes(serial)) members.push(disk);
   }
+  // The one with the most data: a rebuild onto a disk that held none ends
+  // before the page can show it (Debian, 2026-12-11).
+  const disk = members.sort(
+    (a, b) => (data.get(b) ?? 0) - (data.get(a) ?? 0),
+  )[0];
+  if (disk) return disk;
   throw new Error(
     `no member to pull besides ${avoid.join(", ")} and ${rebuilt.join(", ")}`,
   );
+}
+
+/** The bytes of data chunks on each disk of the test pool, by its name (vdb). */
+async function dataBytes() {
+  const data = new Map<string, number>();
+  let disk = "";
+  for (const line of (
+    await vmSsh(`sudo btrfs device usage -b ${POOL_MOUNT}`)
+  ).split("\n")) {
+    // A disk's lines start with "/dev/vdb, ID: 1", or "missing, ID: 3".
+    const head = /^(\S.*?), ID: \d+/.exec(line);
+    if (head) disk = head[1].replace(/^\/dev\//, "");
+    // RAID1 and, after writes with a disk missing, single.
+    const bytes = /^\s+Data,\S+:\s+(\d+)/.exec(line);
+    if (bytes) data.set(disk, (data.get(disk) ?? 0) + Number(bytes[1]));
+  }
+  return data;
 }
 
 /** What the pool's mount unit stops with: "" once systemd reads the line's option. */
@@ -171,8 +196,16 @@ async function plugBack(serial: string) {
   return name;
 }
 
-/** Runs one health check now and waits for it to end. */
-const healthRun = () => vmSsh(`sudo systemctl start ${HEALTH_SERVICE}`);
+/**
+ * Runs one health check now and waits for it to end. Its start counter is
+ * cleared first: five of these in ten seconds made systemd refuse the start
+ * a quick rebuild then asked for, and the resync it starts (start-limit-hit,
+ * Debian, 2026-12-11).
+ */
+const healthRun = () =>
+  vmSsh(
+    `sudo systemctl reset-failed ${HEALTH_SERVICE}; sudo systemctl start ${HEALTH_SERVICE}`,
+  );
 
 /** Stops the health timer until the next boot, so only this check runs them. */
 async function holdHealthChecks() {
@@ -365,6 +398,10 @@ test("a disk pulled from a mounted pool and put back is rebuilt and resynced, al
     // neither the disk the mount is bound to, its source, nor the one
     // rebuilt onto.
     await vmSsh(`sudo btrfs device add /dev/vdd /dev/vde ${POOL_MOUNT}`);
+    // The data onto the new disks, the two with the most room: when the
+    // mount is bound to one first disk and its source is the other, the
+    // first disk pulled is a new one, and it must hold data.
+    await vmSsh(`sudo btrfs balance start -d ${POOL_MOUNT}`);
     console.log(
       `the mount is bound to ${await boundDisk(uuid)}, its source is ${await sourceDisk()}`,
     );

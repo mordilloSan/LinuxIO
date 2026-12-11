@@ -110,7 +110,7 @@ async function pick(page: Page, field: Locator, text: string) {
 
 async function save(dialog: Locator) {
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeHidden({ timeout: 20_000 });
 }
 
 test("a new hostname set from the dashboard is the host's, and the old one can be set back", async ({

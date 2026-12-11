@@ -70,6 +70,9 @@ export default defineConfig({
     baseURL: vmUrls[Number(process.env.TEST_PARALLEL_INDEX ?? 0)],
     // The VM serves LinuxIO's self-signed certificate.
     ignoreHTTPSErrors: true,
+    // A goto the page's own redirect crossed never ended (2026-12-11): it
+    // fails instead, and a retry around it gets its next try.
+    navigationTimeout: 60_000,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },

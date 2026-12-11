@@ -534,7 +534,10 @@ was installed, never from what another file left: after installing the build,
 `test-vm-browser` shuts each VM down and takes a second snapshot,
 `installed`, beside `clean`, and before a file's `beforeAll` the rig reverts
 the VM to it, with four blank data disks, and boots it
-(`linuxio-vm.sh fresh`). Each spec file is a Playwright project of its own,
+(`linuxio-vm.sh fresh`). Every file, the first on a VM too, then waits for
+the VM's boot to finish (`systemctl is-system-running --wait`): a sign-in, a
+hostname saved or a Docker network made while the boot ran took longer than
+their tests allow (2026-12-11). Each spec file is a Playwright project of its own,
 `specs-NAME` (`playwright.vm.config.ts`, selected with `--project=specs-*`),
 since a worker runs the tests of one project: every file starts in a new
 worker, whose first fixture (`freshVm` in `vm.ts`) asks for the revert. It is
@@ -546,7 +549,10 @@ its earlier ones. The VM's state folder keeps the file that last started, in
 three minutes of a run of eight VMs. Before, a file started on whatever the
 file before it on that VM left: the resync check of `jobs-phase3c.spec.ts`
 met the pool `btrfs-rebuild.spec.ts` had rebuilt onto other disks, and
-failed (2026-12-11).
+failed (2026-12-11). The other way round, a test that leant on what an
+earlier file left fails once it is gone: the scrubs of `jobs-phase3b.spec.ts`
+ran long enough to be cancelled only on the data other files had written,
+and now write their own.
 
 The longest spec file sets the floor of a browser run, since a file runs
 whole on one VM. In that run the other eight VMs were done after 10 to 12
@@ -1153,7 +1159,12 @@ prints a line that it did. A document lost the same way fails its `goto`,
 which is made again, twice at most, with the same line, once the browser
 shows its own error page (a `goto` made before is interrupted by that
 page): with two lanes of VMs starting and stopping (`make test-vm-all`) it
-met a sign-in after a power cut.
+met a sign-in after a power cut. A context a spec makes itself with
+`browser.newContext()` is given the same with `reloadOnNetworkChange`, as
+`accounts.spec.ts` does for the user's own browser. A `goto` gives up after
+60 s (`navigationTimeout`) rather than waiting for the test's end: one that
+the page's own redirect crossed, after a sign-in the reboot had ended, never
+finished.
 
 #### The journal check
 

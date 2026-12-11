@@ -11,6 +11,7 @@ import {
   type Page,
   test,
   PASSWD_NNP_DENIAL,
+  reloadOnNetworkChange,
   signIn,
   signOutIfSignedIn,
   vmSsh,
@@ -211,6 +212,7 @@ test("a session the user signed in with is ended from the user's page", async ({
   // The user's own browser: signing in with the new password also shows
   // that Change Password took effect. The web sign-in is a logind session.
   const theirs = await browser.newContext({ baseURL, ignoreHTTPSErrors: true });
+  reloadOnNetworkChange(theirs);
   try {
     await signIn(await theirs.newPage(), {
       username: USER,

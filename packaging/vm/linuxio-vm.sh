@@ -1642,10 +1642,12 @@ reset() {
 # another file left (the resync check started on the pool btrfs-rebuild.spec.ts
 # had rebuilt on other disks, 2026-12-11). FRESH_FILE holds the file that
 # last started: nothing is done for the same file again (Playwright goes on
-# with a file in a new worker after a failure) nor for the first file after
-# the snapshot. Without FRESH_FILE (no snapshot of this run) or outside
-# make test-vm-browser (LINUXIO_VM_FRESH), it does nothing:
-# test-vm-browser-rerun runs on the VMs as they are.
+# with a file in a new worker after a failure), and the first file after the
+# snapshot is not reverted. Either way a new file starts once the VM's boot
+# has finished: a sign-in, a hostname or a Docker network made while it ran
+# took longer than their tests allow (2026-12-11). Without FRESH_FILE (no
+# snapshot of this run) or outside make test-vm-browser (LINUXIO_VM_FRESH),
+# it does nothing: test-vm-browser-rerun runs on the VMs as they are.
 fresh() {
 	local name=${1:-} last
 	[[ -n $name ]] || die "usage: fresh NAME"
@@ -1655,8 +1657,10 @@ fresh() {
 	if [[ -n $last ]]; then
 		say "${DOMAIN}: ${name} starts from the ${INSTALLED_SNAPSHOT} snapshot, after ${last}"
 		revert_to "$INSTALLED_SNAPSHOT"
-		connect
 	fi
+	connect
+	# "degraded", for a failed unit, exits 1 and still means the boot has ended.
+	vm_ssh timeout 300 systemctl is-system-running --wait >/dev/null || true
 	echo "$name" >"$FRESH_FILE"
 }
 

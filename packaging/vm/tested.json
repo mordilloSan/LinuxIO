@@ -1,16 +1,16 @@
 {
   "branch": "dev/v0.62.0",
-  "code": "d909b35071f5c15a631c1f76ce304c82a4984f74279b9d4bf9ce934383834e88",
+  "code": "dc306bfa79eeb7326ab5f1cf986f50c5a34e80e5cfc212b2e3c17f0ed99af94f",
   "runs": {
-    "ubuntu-backend": {
-      "commit": "1f527a36bfa9e5d74ea0528a119958ff360fc826",
-      "finished": "2026-12-11T18:52:02Z",
-      "seconds": 1019
-    },
     "debian-backend": {
-      "commit": "1f527a36bfa9e5d74ea0528a119958ff360fc826",
-      "finished": "2026-12-11T19:07:58Z",
-      "seconds": 956
+      "commit": "6145076ad6154d1555190a5d1afdb3dad2a70710",
+      "finished": "2026-12-11T21:55:06Z",
+      "seconds": 916
+    },
+    "fedora-backend": {
+      "commit": "6145076ad6154d1555190a5d1afdb3dad2a70710",
+      "finished": "2026-12-11T22:13:56Z",
+      "seconds": 1129
     }
   }
 }

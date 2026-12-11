@@ -39,6 +39,15 @@ import {
 test.afterEach(({ page }) => signOutIfSignedIn(page));
 test.afterEach(trimPool);
 
+/**
+ * 256 MiB in the test pool, so a scrub paced at 4 MiB/s runs for a minute:
+ * the pool is new in each spec file, and holds little else.
+ */
+const scrubData = () =>
+  vmSsh(
+    `sudo bash -c 'head -c 256M /dev/urandom >${POOL_MOUNT}/scrub.bin && sync'`,
+  );
+
 test("a scrub cut by a power loss continues from its saved progress at boot", async ({
   page,
 }) => {
@@ -213,7 +222,7 @@ test("a scrub in a frozen job host goes on by itself and finishes", async ({
 test("a scrub canceled before a reboot is not resumed", async ({ page }) => {
   test.setTimeout(300_000);
   const before = await jobIds();
-  const { job, uuid } = await startScrub(page, before, 4 * MiB);
+  const { job, uuid } = await startScrub(page, before, 4 * MiB, scrubData);
   // The banner's Stop check cancels the scrub's job, as the tray's cancel does.
   const stop = page.getByRole("button", { name: "Stop check" });
   await expect(stop).toBeVisible({ timeout: 30_000 });
@@ -245,7 +254,7 @@ test("a scrub whose host crashed is not resumed by the next reboot", async ({
 }) => {
   test.setTimeout(300_000);
   const before = await jobIds();
-  const { job, uuid } = await startScrub(page, before, 4 * MiB);
+  const { job, uuid } = await startScrub(page, before, 4 * MiB, scrubData);
   expect(
     await scrubRunning(),
     "the scrub ended before the kill: raise the data size",
