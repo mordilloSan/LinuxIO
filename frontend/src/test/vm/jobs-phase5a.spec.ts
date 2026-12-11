@@ -356,9 +356,8 @@ test("a user who is not an admin sees only their own jobs", async ({
 // updates the package from there with apt or dnf, as an administrator does
 // from a shell; the package restarts linuxio.target and leaves the job hosts
 // alone. `make vm-update-build` builds it from this tree, and
-// `make test-vm-browser` passes it. It stays installed for the files after
-// this one on the VM: a build that differs only in the version, with a host of
-// its own once the older one has exited.
+// `make test-vm-browser` passes it. The next file on the VM starts from the
+// build the run installed again (the installed snapshot, linuxio-vm.sh fresh).
 test("the update banner counts the jobs an update waits for", async ({
   page,
 }) => {

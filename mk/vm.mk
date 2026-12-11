@@ -261,11 +261,15 @@ done
   LINUXIO_VM_NUMBERS="$(1)" LINUXIO_VM_URLS="$$urls" LINUXIO_VM_PASSWORDS="$$passwords" LINUXIO_VM_USER=linuxio-e2e $(3) \
   ./node_modules/.bin/playwright test --config config/playwright.vm.config.ts $(2))
 endef
-# The specs project unless PLAYWRIGHT_ARGS names a project: release-update
+# The spec files, a Playwright project each (specs-NAME), so each starts in a
+# worker of its own and, in test-vm-browser, from the installed snapshot
+# (fresh in the script, playwright.vm.config.ts). Quoted, so the shell leaves
+# the * to Playwright, which takes it as a wildcard.
+vm_specs_project := '--project=specs-*'
+# The spec files unless PLAYWRIGHT_ARGS names a project: release-update
 # (jobs-update.spec.ts, package A to package B from the VM's signed
-# repository) needs a VM reverted to clean, with no LinuxIO
-# (playwright.vm.config.ts).
-vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,--project=specs) $(PLAYWRIGHT_ARGS)
+# repository) needs a VM reverted to clean, with no LinuxIO.
+vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,$(vm_specs_project)) $(PLAYWRIGHT_ARGS)
 
 test-vm-browser-rerun: ensure-node setup-frontend check-frontend-browser ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
 	@set -e
@@ -304,7 +308,7 @@ endef
 # fails when one of them failed.
 define vm_browser_full
 if [[ -z $$vm_update ]]; then
-$(call vm_browser_specs,$$vm_set,--project=specs)
+$(call vm_browser_specs,$$vm_set,$(vm_specs_project))
 $(vm_release_update)
 else
 mkdir -p "$$LINUXIO_VM_LOG_DIR"
@@ -315,7 +319,7 @@ $(call vm_browser_specs,$$vm_update,--project=release-update,LINUXIO_VM_LOG=test
 ) >"$$update_out" 2>&1 &
 update_pid=$$! specs_code=0 update_code=0
 (
-$(call vm_browser_specs,$$vm_specs,--project=specs)
+$(call vm_browser_specs,$$vm_specs,$(vm_specs_project))
 ) || specs_code=$$?
 wait "$$update_pid" || update_code=$$?
 echo "linuxio-vm: the release-update spec, which ran on VM $$vm_update beside the specs:"
@@ -330,8 +334,12 @@ endef
 # this build, then the specs and the release-update spec (vm_browser_full). A run narrowed
 # with PLAYWRIGHT_ARGS runs those specs only; one narrowed to
 # --project=release-update reverts its VMs and installs nothing, since that
-# spec starts from a VM with no LinuxIO.
+# spec starts from a VM with no LinuxIO. LINUXIO_VM_FRESH has prepare keep
+# the installed snapshot and each spec file start from it (fresh in the
+# script); test-vm-browser-rerun, which runs on the VMs as they are, sets it
+# not.
 test-vm-browser: export LINUXIO_VM_UPDATE_BUILD = $(vm_update_build)
+test-vm-browser: export LINUXIO_VM_FRESH = 1
 test-vm-browser: check-frontend-browser $(if $(LINUXIO_VM_BUILT),,build-nocheck vm-update-build) ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs and the release-update spec, which has a VM of its own in a run of six or more
 	@set -e
 	@$(if $(VM),$(call vm_lock,$(VM),lock),$(call vm_lock,,pick $(call vm_want)))

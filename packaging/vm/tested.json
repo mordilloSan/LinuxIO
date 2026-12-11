@@ -1,47 +1,16 @@
 {
   "branch": "dev/v0.62.0",
-  "code": "9f4e7345addcecf1862aaffb29645dd0ca6776618313d56adbde3d19ddeeffad",
+  "code": "d909b35071f5c15a631c1f76ce304c82a4984f74279b9d4bf9ce934383834e88",
   "runs": {
     "ubuntu-backend": {
-      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
-      "finished": "2026-12-08T07:59:10Z",
-      "seconds": 435,
-      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
-    },
-    "ubuntu-browser": {
-      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
-      "finished": "2026-12-08T08:23:51Z",
-      "seconds": 1414,
-      "specs": "131 passed, 5 skipped, 0 failed in 19m 46s",
-      "release-update": "5 passed, 1 skipped, 0 failed in 3m 05s",
-      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
+      "commit": "1f527a36bfa9e5d74ea0528a119958ff360fc826",
+      "finished": "2026-12-11T18:52:02Z",
+      "seconds": 1019
     },
     "debian-backend": {
-      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
-      "finished": "2026-12-08T08:31:19Z",
-      "seconds": 430,
-      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
-    },
-    "debian-browser": {
-      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
-      "finished": "2026-12-08T08:53:09Z",
-      "seconds": 1252,
-      "specs": "130 passed, 6 skipped, 0 failed in 17m 33s",
-      "release-update": "5 passed, 1 skipped, 0 failed in 2m 38s",
-      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
-    },
-    "fedora-backend": {
-      "commit": "61ba5b4d3bfd78cf311e29d5e30a7a34d13930bd",
-      "finished": "2026-12-08T09:04:10Z",
-      "seconds": 434,
-      "note": "entered by hand on 2026-12-08 from the logs of that morning's make test-vm-all, a run made before the record was written run by run"
-    },
-    "fedora-browser": {
-      "commit": "4e78661550f8318991bf0110020a0cd1eed75470",
-      "finished": "2026-12-08T17:40:45Z",
-      "seconds": 1429,
-      "specs": "134 passed, 2 skipped, 0 failed in 18m 11s",
-      "release-update": "6 passed, 0 skipped, 0 failed in 3m 48s"
+      "commit": "1f527a36bfa9e5d74ea0528a119958ff360fc826",
+      "finished": "2026-12-11T19:07:58Z",
+      "seconds": 956
     }
   }
 }

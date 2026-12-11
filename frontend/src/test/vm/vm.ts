@@ -125,8 +125,25 @@ export const PASSWD_NNP_DENIAL =
 
 export const test = base.extend<
   { allowedJournal: RegExp | undefined; journalCheck: void },
-  { journalMark: { since: string; before?: RegExp } }
+  { freshVm: void; journalMark: { since: string; before?: RegExp } }
 >({
+  // Each spec file is a Playwright project of its own (specs-NAME,
+  // playwright.vm.config.ts), so a worker runs one file and this runs before
+  // the file's beforeAll. In `make test-vm-browser` the rig then puts the VM
+  // back to the snapshot it took right after installing the build, with blank
+  // data disks, unless the VM ran nothing since that snapshot or last started
+  // this same file (a worker started again after a failure goes on with it):
+  // `linuxio-vm.sh fresh`. Elsewhere it does nothing.
+  freshVm: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's needs from this pattern.
+    async ({}, use, workerInfo) => {
+      const { name } = workerInfo.project;
+      if (name.startsWith("specs-")) await rig(["fresh", name]);
+      await use();
+    },
+    // A revert, a boot and the wait for SSH; a host busy with other VMs takes longer.
+    { auto: true, scope: "worker", timeout: 600_000 },
+  ],
   /** Journal lines a spec causes on purpose: test.use({ allowedJournal: /.../ }). */
   allowedJournal: [undefined, { option: true }],
   // A VM that starts, stops or takes a card changes this host's network
@@ -184,10 +201,13 @@ export const test = base.extend<
     context.on("page", gotoAgain);
     await provide(context);
   },
-  // Checked from the worker's start, so a beforeAll counts for the first test.
+  // Checked from the worker's start, so a beforeAll counts for the first test;
+  // after freshVm, whose revert boots the VM afresh.
   journalMark: [
-    // oxlint-disable-next-line no-empty-pattern -- Playwright reads a fixture's needs from this pattern.
-    async ({}, use) => use({ since: (await vmSsh("date +%s")).trim() }),
+    async ({ freshVm }, use) => {
+      void freshVm;
+      await use({ since: (await vmSsh("date +%s")).trim() });
+    },
     { auto: true, scope: "worker" },
   ],
   journalCheck: [

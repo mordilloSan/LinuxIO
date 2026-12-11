@@ -32,7 +32,7 @@
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
 #        nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach |
 #        stop | reset | update | destroy | existing | locks N...|all |
-#        lock N:FD... | pick WANT N:FD... | plan | running | host-check |
+#        lock N:FD... | pick WANT N:FD... | plan | fresh NAME | running | host-check |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
 set -euo pipefail
 
@@ -156,6 +156,9 @@ readonly PLAN_VMS=2 PLAN_THREADS=3
 # The VMs of a release are numbered 1 to 9.
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
+# The snapshot of the build a browser run installed, which each of its spec
+# files starts from (fresh).
+readonly INSTALLED_SNAPSHOT=installed
 # The pool of every disk of the test VMs, which scripts/setup-vm.sh defines on
 # the folder make setup-vm was given (VM_POOL_DIR), where a drive kept for them
 # is meant to be mounted: what a RAID sync, a balance or a replace writes stays
@@ -176,6 +179,8 @@ readonly SEED_URL="http://${HOST_IP}:${SEED_PORT}/"
 # there, the marker "installed".
 state_of() { echo "${HOME}/.cache/linuxio-vm${1#linuxio-e2e}"; }
 STATE="$(state_of "$DOMAIN")"
+# The spec file that last started from the installed snapshot (fresh).
+FRESH_FILE="${STATE}/spec-file"
 readonly STATE
 readonly IMAGE_DIR="${HOME}/.cache/linuxio-vm${FIRST_DOMAIN#linuxio-e2e}"
 # The locks of the test VMs, one for each domain, which mk/vm.mk opens and
@@ -540,23 +545,36 @@ attach_data_disks() {
 	done
 }
 
-# take_snapshot DESCRIPTION takes the clean snapshot of the stopped domain, in
-# place of the one it has, with the data disks out of its definition, and
+# take_snapshot NAME DESCRIPTION takes the snapshot NAME of the stopped domain,
+# in place of the one it has, with the data disks out of its definition, and
 # puts them back. A snapshot inside a data disk would go when a reset makes
 # the disk new and the revert would fail for the lack of it, and libvirt takes
 # an internal snapshot of every disk of the definition or of none. A revert
-# therefore brings back a definition without them (reset). Between the delete
-# and the create the VM has no clean snapshot: if the create fails, make
-# vm-destroy and make vm-create bring one back. A run cut before the disks
-# are back leaves them to the next start (start_domain).
+# therefore brings back a definition without them (revert_to). Between the
+# delete and the create the VM has no such snapshot: if the create fails for
+# the clean one, make vm-destroy and make vm-create bring one back. A run cut
+# before the disks are back leaves them to the next start (start_domain).
 take_snapshot() {
 	local dev snapshots
 	for dev in "${DATA_DEVS[@]}"; do
 		v detach-disk "$DOMAIN" "$dev" --config >/dev/null
 	done
 	snapshots="$(v snapshot-list "$DOMAIN" --name)" || die "cannot list the snapshots of ${DOMAIN}"
-	if grep -qx "$SNAPSHOT" <<<"$snapshots"; then v snapshot-delete "$DOMAIN" "$SNAPSHOT" >/dev/null; fi
-	v snapshot-create-as "$DOMAIN" "$SNAPSHOT" --description "$1" >/dev/null
+	if grep -qx "$1" <<<"$snapshots"; then v snapshot-delete "$DOMAIN" "$1" >/dev/null; fi
+	v snapshot-create-as "$DOMAIN" "$1" --description "$2" >/dev/null
+	attach_data_disks
+}
+
+# revert_to NAME brings back the system disk of the snapshot NAME and a
+# definition without the data disks (take_snapshot), which are then made new
+# and put back: four blank disks, whatever the VM kept on them. The domain is
+# left shut off.
+revert_to() {
+	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
+	v snapshot-revert "$DOMAIN" "$1"
+	scsi_detach
+	delete_vols "$POOL" "${DATA_VOLS[@]}"
+	make_data_vols || true
 	attach_data_disks
 }
 
@@ -643,7 +661,7 @@ create() {
 	vm_ssh 'sudo touch /etc/cloud/cloud-init.disabled && sync'
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
-	take_snapshot "cloud-init done, LinuxIO not installed"
+	take_snapshot "$SNAPSHOT" "cloud-init done, LinuxIO not installed"
 	say "${DOMAIN} is ready (snapshot ${SNAPSHOT}); next: make vm-install"
 }
 
@@ -676,7 +694,9 @@ has_clean_snapshot() {
 # clean and, given BUILD_DIR, install that build. test-vm-backend gives none:
 # its suites bring their own test binaries. A VM whose number is in
 # LINUXIO_VM_CLEAN gets none either: a browser run keeps it for the
-# release-update spec, which installs LinuxIO itself.
+# release-update spec, which installs LinuxIO itself. In make test-vm-browser
+# (LINUXIO_VM_FRESH) a VM given the build is then shut down and keeps it in
+# the installed snapshot, which each spec file starts from (fresh).
 prepare() {
 	local build_dir=${1:-}
 	[[ -z $build_dir || -x "${build_dir}/linuxio" ]] || die "no LinuxIO build in '${build_dir}'"
@@ -686,7 +706,20 @@ prepare() {
 		step created ensure
 	fi
 	step reset reset
-	[[ -z $build_dir || " ${LINUXIO_VM_CLEAN:-} " == *" ${INDEX} "* ]] || step install install "$build_dir"
+	if [[ -n $build_dir && " ${LINUXIO_VM_CLEAN:-} " != *" ${INDEX} "* ]]; then
+		step install install "$build_dir"
+		if [[ ${LINUXIO_VM_FRESH:-} == 1 ]]; then step snapshot keep_installed; fi
+	fi
+}
+
+# The installed snapshot of the build install put in the VM: the VM is shut
+# down for it, as for the clean one, and the next start boots it. FRESH_FILE
+# is left empty: no spec file has started from it yet.
+keep_installed() {
+	v shutdown "$DOMAIN" >/dev/null
+	wait_for_shut_off 180
+	take_snapshot "$INSTALLED_SNAPSHOT" "LinuxIO installed by make test-vm-browser, which each spec file starts from"
+	: >"$FRESH_FILE"
 }
 
 # install BUILD_DIR installs the build in BUILD_DIR as a package: the VM
@@ -700,6 +733,9 @@ install() {
 	local build_dir=${1:-}
 	[[ -n $build_dir && -x "${build_dir}/linuxio" ]] || die "no LinuxIO build in '${build_dir}'"
 	connect
+	# A build put here outside a browser run's prepare is not the installed
+	# snapshot's: fresh leaves the VM alone until prepare takes it again.
+	rm -f "$FRESH_FILE"
 	push_checkout "$build_dir"
 	install_package
 	: >"${STATE}/installed"
@@ -1588,20 +1624,40 @@ stop() {
 	say "${DOMAIN} is stopped; the next VM target starts it"
 }
 
-# The revert brings back the system disk and a definition without the data
-# disks (take_snapshot), which are then made new and put back: four blank
-# disks, whatever the VM kept on them.
+# Back to the clean snapshot, with no LinuxIO and four blank data disks
+# (revert_to). The installed snapshot of an earlier run stays until the next
+# one takes it again, and FRESH_FILE goes, so fresh leaves this VM alone.
 reset() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
 	has_clean_snapshot || die "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks in it; run make vm-destroy, then make vm-create"
-	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
-	v snapshot-revert "$DOMAIN" "$SNAPSHOT"
-	scsi_detach
-	delete_vols "$POOL" "${DATA_VOLS[@]}"
-	make_data_vols || true
-	attach_data_disks
-	rm -f "${STATE}/installed"
+	revert_to "$SNAPSHOT"
+	rm -f "${STATE}/installed" "$FRESH_FILE"
 	say "${DOMAIN} reverted to ${SNAPSHOT} and stopped; the next VM target starts it"
+}
+
+# fresh NAME: what a browser run's spec file asks before its beforeAll, NAME
+# being its Playwright project (one a file, playwright.vm.config.ts). It
+# reverts the VM to the installed snapshot that prepare took for this run,
+# with blank data disks, and boots it, so a file never starts from what
+# another file left (the resync check started on the pool btrfs-rebuild.spec.ts
+# had rebuilt on other disks, 2026-12-11). FRESH_FILE holds the file that
+# last started: nothing is done for the same file again (Playwright goes on
+# with a file in a new worker after a failure) nor for the first file after
+# the snapshot. Without FRESH_FILE (no snapshot of this run) or outside
+# make test-vm-browser (LINUXIO_VM_FRESH), it does nothing:
+# test-vm-browser-rerun runs on the VMs as they are.
+fresh() {
+	local name=${1:-} last
+	[[ -n $name ]] || die "usage: fresh NAME"
+	[[ ${LINUXIO_VM_FRESH:-} == 1 && -f $FRESH_FILE ]] || return 0
+	last="$(<"$FRESH_FILE")"
+	[[ $last != "$name" ]] || return 0
+	if [[ -n $last ]]; then
+		say "${DOMAIN}: ${name} starts from the ${INSTALLED_SNAPSHOT} snapshot, after ${last}"
+		revert_to "$INSTALLED_SNAPSHOT"
+		connect
+	fi
+	echo "$name" >"$FRESH_FILE"
 }
 
 # Bring the clean snapshot up to date: revert to it, upgrade every package,
@@ -1640,7 +1696,7 @@ UPGRADE
 	esac
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
-	take_snapshot "cloud-init done, packages upgraded $(date -u +%F), LinuxIO not installed"
+	take_snapshot "$SNAPSHOT" "cloud-init done, packages upgraded $(date -u +%F), LinuxIO not installed"
 	say "${DOMAIN} is upgraded and stopped (snapshot ${SNAPSHOT} taken again); next: make vm-install"
 }
 
@@ -1650,7 +1706,7 @@ destroy() {
 		v undefine "$DOMAIN" --snapshots-metadata >/dev/null
 	fi
 	delete_vols "$POOL" "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"
-	rm -f "${STATE}/known_hosts" "${STATE}/installed"
+	rm -f "${STATE}/known_hosts" "${STATE}/installed" "$FRESH_FILE"
 	say "${DOMAIN} and its volumes are gone; the image cache stays in ${IMAGE_DIR}"
 }
 
@@ -2102,6 +2158,7 @@ pick)
 	pick "$@"
 	;;
 plan) plan ;;
+fresh) fresh "${2:-}" ;;
 # Exits 0 when the VM is running: make vm-ssh VM_KEEP=1 locks one that is not.
 running) [[ "$(domain_state)" == running ]] ;;
 host-check) host_check ;;
@@ -2114,5 +2171,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | plan | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | plan | fresh NAME | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac

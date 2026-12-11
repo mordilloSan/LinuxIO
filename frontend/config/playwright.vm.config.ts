@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,6 +11,13 @@ import { defineConfig, devices } from "@playwright/test";
 // Playwright loads this file in every worker process, with the worker's
 // parallel index in TEST_PARALLEL_INDEX, so baseURL below is that worker's VM
 // (src/test/vm/vm.ts does the same for the rig commands).
+//
+// Each spec file is a project of its own, specs-NAME, which `make
+// test-vm-browser` selects with --project=specs-*. A worker runs the tests of
+// one project, so each file starts in a new worker on its VM's slot, and the
+// worker's first fixture (freshVm in vm.ts) puts the VM back to the build's
+// installed snapshot before the file's beforeAll: no file starts from what
+// another left.
 //
 // jobs-update.spec.ts is a project of its own, release-update: it installs
 // package A from the VM's signed repository on a VM with no LinuxIO, updates
@@ -30,17 +38,21 @@ const repositoryRoot = path.resolve(frontendRoot, "..");
 const resultsDir =
   process.env.LINUXIO_VM_RESULTS_DIR ||
   path.join(repositoryRoot, ".cache/playwright/vm-results");
+const testDir = path.join(frontendRoot, "src/test/vm");
+const specFiles = readdirSync(testDir)
+  .filter((file) => file.endsWith(".spec.ts") && file !== "jobs-update.spec.ts")
+  .sort();
 
 export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   fullyParallel: false,
   outputDir: resultsDir,
   projects: [
-    {
-      name: "specs",
-      testIgnore: "**/jobs-update.spec.ts",
+    ...specFiles.map((file) => ({
+      name: `specs-${file.slice(0, -".spec.ts".length)}`,
+      testMatch: `**/${file}`,
       use: { ...devices["Desktop Chrome"] },
-    },
+    })),
     {
       name: "release-update",
       outputDir: `${resultsDir}-release-update`,
@@ -52,7 +64,7 @@ export default defineConfig({
   reporter: [[path.join(configDirectory, "vm-reporter.ts")]],
   // A spec file runs whole on one VM on purpose: its tests build on each other.
   reportSlowTests: null,
-  testDir: path.join(frontendRoot, "src/test/vm"),
+  testDir,
   timeout: 60_000,
   use: {
     baseURL: vmUrls[Number(process.env.TEST_PARALLEL_INDEX ?? 0)],

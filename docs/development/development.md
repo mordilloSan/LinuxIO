@@ -525,9 +525,28 @@ than on six VMs; the memory available stayed above 22 GiB and the disk was
 never the limit. That run passed whole, but the five full runs at nine VMs
 the next day failed 0, 1, 1, 7 and 4 tests, each on a wait or a timeout that
 a quiet host meets in time (2026-12-11). So a run plans two VMs for every
-three threads, eight on 12, which leaves the host room. Playwright runs one worker for each VM; a worker
-takes the next spec file and runs it against its own VM, so a spec file
-starts from what `vm-install` left and never from what another file did.
+three threads, eight on 12, which leaves the host room.
+
+Playwright runs one worker for each VM, and a VM takes the next spec file when
+it is free, so which files follow each other on a VM changes with the number
+of VMs and their timing. Each spec file therefore starts from the build as it
+was installed, never from what another file left: after installing the build,
+`test-vm-browser` shuts each VM down and takes a second snapshot,
+`installed`, beside `clean`, and before a file's `beforeAll` the rig reverts
+the VM to it, with four blank data disks, and boots it
+(`linuxio-vm.sh fresh`). Each spec file is a Playwright project of its own,
+`specs-NAME` (`playwright.vm.config.ts`, selected with `--project=specs-*`),
+since a worker runs the tests of one project: every file starts in a new
+worker, whose first fixture (`freshVm` in `vm.ts`) asks for the revert. It is
+skipped for the first file after the snapshot, which finds the VM as it was
+taken, and for a file that started on this VM last: Playwright goes on with a
+file in a new worker after a failure, and that file's later tests build on
+its earlier ones. The VM's state folder keeps the file that last started, in
+`spec-file`. A revert and a boot cost about 30 to 40 seconds a file, some
+three minutes of a run of eight VMs. Before, a file started on whatever the
+file before it on that VM left: the resync check of `jobs-phase3c.spec.ts`
+met the pool `btrfs-rebuild.spec.ts` had rebuilt onto other disks, and
+failed (2026-12-11).
 
 The longest spec file sets the floor of a browser run, since a file runs
 whole on one VM. In that run the other eight VMs were done after 10 to 12
@@ -688,6 +707,9 @@ specs shuts its other VMs down before that spec boots the first one again
 
 ### Known limits
 
+- `test-vm-browser-rerun` does not revert a VM between files, so a rerun of
+  several files on one VM can still meet what an earlier file left; a rerun
+  of one file cannot.
 - A run counts the memory when it picks, and each start checks again: a
   start can still be refused, failing the run, when more memory went
   elsewhere meanwhile than the pick's margin of half a GiB for each VM. A
@@ -1114,9 +1136,11 @@ The kernel does not do it:
 what a rerun of one file wants (`PLAYWRIGHT_ARGS=jobs-phase4`). It signs in at
 `https://<vm-ip>:8090` as `linuxio-e2e`, with the VM's password in its state
 directory (`~/.cache/linuxio-vm/password` for the first). `PLAYWRIGHT_ARGS`
-applies to `test-vm-browser` too. Both run the Playwright project `specs`
-unless `PLAYWRIGHT_ARGS` names a project (`--project=release-update` runs
-`jobs-update.spec.ts`).
+applies to `test-vm-browser` too. Both run the spec files' projects
+(`--project=specs-*`) unless `PLAYWRIGHT_ARGS` names a project
+(`--project=release-update` runs `jobs-update.spec.ts`). Only
+`test-vm-browser` reverts a VM to the `installed` snapshot before each file
+([Full runs](#full-runs)); a rerun leaves the VMs as they are.
 
 The browsers run on the host, and a test VM that starts, stops or takes a
 card adds or removes a network interface there. Chromium fails every request
