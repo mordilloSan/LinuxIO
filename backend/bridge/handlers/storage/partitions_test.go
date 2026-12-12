@@ -1094,7 +1094,10 @@ func TestDestroyRefusesAHeldDiskBeforeChangingFstab(t *testing.T) {
 	}
 }
 
-func TestUnlockThenSettleWaitsForUdevsNewRecord(t *testing.T) {
+// udevRecordFixture points sysfs and udev's records at a tree that gives
+// sdb1 a device number and an old record, and returns that record's path.
+func udevRecordFixture(t *testing.T) string {
+	t.Helper()
 	root := t.TempDir()
 	origSys, origUdev, origSettle := sysClassBlockRoot, udevDataRoot, udevSettle
 	t.Cleanup(func() { sysClassBlockRoot, udevDataRoot, udevSettle = origSys, origUdev, origSettle })
@@ -1108,6 +1111,19 @@ func TestUnlockThenSettleWaitsForUdevsNewRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return record
+}
+
+// replaceUdevRecord writes content as udev does: beside the record, then
+// renamed over it.
+func replaceUdevRecord(record, content string) {
+	if err := os.WriteFile(record+".tmp", []byte(content), 0o600); err == nil {
+		_ = os.Rename(record+".tmp", record)
+	}
+}
+
+func TestUnlockThenSettleWaitsForUdevsNewRecord(t *testing.T) {
+	record := udevRecordFixture(t)
 	ctx := context.Background()
 
 	// udev writes a new record beside the old one and renames it over it,
@@ -1118,9 +1134,7 @@ func TestUnlockThenSettleWaitsForUdevsNewRecord(t *testing.T) {
 		unlocked = true
 		go func() {
 			time.Sleep(50 * time.Millisecond)
-			if err := os.WriteFile(record+".tmp", []byte("new"), 0o600); err == nil {
-				_ = os.Rename(record+".tmp", record)
-			}
+			replaceUdevRecord(record, "new")
 		}()
 	}, "/dev/sdb1")
 	if got, err := os.ReadFile(record); err != nil || string(got) != "new" || !unlocked {
@@ -1144,5 +1158,24 @@ func TestUnlockThenSettleWaitsForUdevsNewRecord(t *testing.T) {
 		if !unlocked || time.Since(start) > 5*time.Second {
 			t.Fatalf("device %q: unlocked %v after %s, want an unlock at once", device, unlocked, time.Since(start))
 		}
+	}
+}
+
+// While it handles the event, udev first writes a record marked as in
+// progress, which lacks the partition table its probe has yet to find.
+func TestUnlockThenSettleWaitsForUdevsFinishedRecord(t *testing.T) {
+	record := udevRecordFixture(t)
+	udevSettle = time.Minute
+	const busy, done = "E:ID_PATH=pci-0000:07:00.0\nE:ID_PROCESSING=1\n", "E:ID_PATH=pci-0000:07:00.0\nE:ID_PART_TABLE_TYPE=gpt\n"
+	unlockThenSettle(context.Background(), func() {
+		go func() {
+			for _, content := range []string{busy, done} {
+				time.Sleep(50 * time.Millisecond)
+				replaceUdevRecord(record, content)
+			}
+		}()
+	}, "/dev/sdb1")
+	if got, err := os.ReadFile(record); err != nil || string(got) != done {
+		t.Fatalf("returned with record %q (err %v), want the one udev wrote once it had probed the disk", got, err)
 	}
 }

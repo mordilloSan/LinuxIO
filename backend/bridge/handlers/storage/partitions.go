@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -492,9 +493,11 @@ func unlockThenProbe(unlock func(), device string) {
 }
 
 // udevSettle is how long a call that wrote a device waits, once it has
-// released the disk lock, for udev to record the device again. A var so tests
+// released the disk lock, for udev to record the device again. udev comes
+// back to an event the lock held off up to about a second after the unlock
+// on an idle host (systemd 257 to 262), later on a busy one. A var so tests
 // can shorten it.
-var udevSettle = 3 * time.Second
+var udevSettle = 10 * time.Second
 
 // udevRecordOf is the file udev keeps its record of device in, and "" when
 // the device has no number in sysfs or udev keeps no records on this host.
@@ -519,7 +522,10 @@ func udevRecordOf(device string) string {
 // succeeded. Their own write is what
 // makes udev look (a new partition, or the close of a writable open), so
 // nothing is asked of it here. udev replaces the record file with a new one,
-// which is how a record written since is told from the one before.
+// which is how a record written since is told from the one before. While it
+// handles an event it first writes a record marked E:ID_PROCESSING=1, which
+// lacks what the probe has yet to find (the partition table, the
+// filesystem), so only a new record without that mark is udev's answer.
 func unlockThenSettle(ctx context.Context, unlock func(), device string) {
 	var record string
 	var before os.FileInfo
@@ -538,7 +544,9 @@ func unlockThenSettle(ctx context.Context, unlock func(), device string) {
 	defer tick.Stop()
 	for {
 		if now, err := os.Stat(record); err == nil && (before == nil || !os.SameFile(before, now)) {
-			return
+			if data, err := os.ReadFile(record); err == nil && !strings.Contains("\n"+string(data), "\nE:ID_PROCESSING=1\n") {
+				return
+			}
 		}
 		select {
 		case <-waitCtx.Done():

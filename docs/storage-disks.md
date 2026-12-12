@@ -321,16 +321,25 @@ inventory has a device's partition table and filesystem from udev's record,
 which udev writes only once the lock is gone. Create, Format and Initialize
 therefore answer only when udev has recorded what they wrote (the new
 partition, also when its format or mount then failed; the formatted
-partition; the initialized disk), or after 3 s, with a warning in the log
+partition; the initialized disk), or after 10 s, with a warning in the log
 (`unlockThenSettle`): they look at the record's file before they unlock and
 wait for udev to replace it, which it does by writing a new file over it.
-Their own write is what makes udev look, so nothing is asked of it. Delete
+udev comes back to an event the lock held off up to about a second after
+the unlock on an idle host (systemd 257 to 262). While it handles the event
+it first writes a record marked `E:ID_PROCESSING=1`, before its probe, and
+in about half the tries that record had no partition table: only a new
+record without the mark counts. Their own write is what makes udev look, so
+nothing is asked of it. Delete
 waits for nothing, since a partition that is gone is gone from sysfs at once.
 
 ### Known limits
 
 - A Format or an Initialize that fails after it began to write does not
   wait for udev, so the page can show the device as it was until it is
+  loaded again.
+- An inventory read while udev handles an event of the device for another
+  reason gets its in-progress record (`E:ID_PROCESSING=1`), and the page can
+  show the device without its partition table or filesystem until it is
   loaded again.
 - The md and LVM2 signature is read through an exclusive open of its own,
   closed just before Format, Delete, md add and replace, and a btrfs device
