@@ -416,6 +416,19 @@ export async function scheduledOutput(id: string): Promise<Buffer> {
   return Buffer.from(out.trim(), "base64");
 }
 
+/**
+ * Why the runs of unit saved no output or less than they wrote, as their end
+ * hook said in the unit's journal, for the message of a check on that
+ * output: the next file's revert erases the journal. A run saved empty in
+ * full runs only (2026-12), and no quiet or loaded single VM repeated it.
+ */
+export async function endHookSaid(unit: string) {
+  const said = await vmSsh(
+    `sudo journalctl -q --no-pager -o cat -u ${unit} | grep -F 'Failed to record scheduled run' || true`,
+  );
+  return `the end hook said: ${said.trim() || "nothing"}`;
+}
+
 export interface Login {
   username: string;
   password: string;

@@ -8,6 +8,7 @@ import {
   runNow,
   runsOf,
   type ScheduledRecord,
+  endHookSaid,
   scheduledOutput,
   signIn,
   signOutIfSignedIn,
@@ -188,7 +189,10 @@ test("a run whose journal lines are gone keeps its record and output, and the Lo
   const run = await waitForRun(id, "completed", { timeout: 90_000 });
   await waitForIdle(unit);
   const invocation = invocationOf(run);
-  expect(await outputText(run.id)).toEqual(["before", "after"]);
+  expect(await outputText(run.id), await endHookSaid(unit)).toEqual([
+    "before",
+    "after",
+  ]);
   expect(await journalOf(invocation)).toContain("before\nafter\n");
   // The page reads the run from the journal while the journal has it.
   await page.goto(`/services/schedules?schedule=${id}`);
@@ -225,7 +229,10 @@ test("a run whose journal lines are gone keeps its record and output, and the Lo
     id: run.id,
     state: "completed",
   });
-  expect(await outputText(run.id)).toEqual(["before", "after"]);
+  expect(await outputText(run.id), await endHookSaid(unit)).toEqual([
+    "before",
+    "after",
+  ]);
   await page.goto(`/services/schedules?schedule=${id}`);
   await expect(page.getByText(/^success · next /)).toBeVisible({
     timeout: 15_000,
@@ -281,7 +288,9 @@ test("a run whose journal lines are gone keeps its record and output, and the Lo
   await waitForIdle(unit);
   // The output is saved from the journal when the run ends, so the line the
   // vacuum took is not in it.
-  expect(await outputText(second.id)).toEqual(["after"]);
+  expect(await outputText(second.id), await endHookSaid(unit)).toEqual([
+    "after",
+  ]);
 
   // 6. The schedule, and the records and output of its runs, go.
   await removeSchedule(page, name, id);

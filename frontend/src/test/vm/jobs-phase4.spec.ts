@@ -12,6 +12,7 @@ import {
   runsOf,
   SCHEDULED_SCRIPT,
   type ScheduledRecord,
+  endHookSaid,
   scheduledOutput,
   scheduledRecords,
   signIn,
@@ -250,8 +251,11 @@ test("the last line before the exit is saved, run after run", async ({
   }
   const runs = await runsOf(id);
   expect(runs).toHaveLength(10);
+  const said = await endHookSaid(unitOf(id));
   for (const run of runs) {
-    expect((await outputLines(run.id)).at(-1), run.id).toMatch(/: last$/);
+    expect((await outputLines(run.id)).at(-1), `${run.id}; ${said}`).toMatch(
+      /: last$/,
+    );
   }
 });
 
