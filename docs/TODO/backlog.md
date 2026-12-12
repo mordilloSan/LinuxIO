@@ -136,6 +136,19 @@ after a change that issues ioctls).
   is normalised, and whether a later check or a Compose file compares the
   two forms.
 
+- **not verified**: a scheduled run can end completed with no saved output,
+  though the journal had its lines: under Past runs the run then shows
+  none. Seen in three full VM runs with eight VMs at work (Debian
+  `jobs-phase4.spec.ts`, Ubuntu and Fedora `jobs-journal.spec.ts`,
+  2026-12-11 and 12), in a first run and in one whose live view had just
+  shown the line; not repeated on a single VM, quiet or with its cores and
+  disk kept busy, where `journalctl --sync` took 0.3 s at most under a log
+  flood and the read 6 ms. The end hook's `journalOutput`
+  (`backend/common/scheduledrun/output.go`) does not read at all when the
+  sync fails, and a read that finds no lines saves no file and says
+  nothing ([Jobs](../jobs.md#scheduled-runs)). The two specs now print what
+  the hook said (`endHookSaid`), so the next failure names the step.
+
 ## Tests that are missing
 
 ## Needs the owner
