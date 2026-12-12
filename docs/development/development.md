@@ -1155,7 +1155,8 @@ second after a new interface is up, and a page that lost a script that way
 stays on its loader ([backlog](../TODO/backlog.md)). With several VMs
 reverted between spec files this happens to some page in a run, so the
 `context` of `./vm` loads such a page again once its load has ended and
-prints a line that it did. A document lost the same way fails its `goto`,
+prints a line that it did, unless the test has made a `goto` since, which
+the reload would interrupt. A document lost the same way fails its `goto`,
 which is made again, twice at most, with the same line, once the browser
 shows its own error page (a `goto` made before is interrupted by that
 page): with two lanes of VMs starting and stopping (`make test-vm-all`) it
@@ -1187,11 +1188,13 @@ beside it:
 test.use({ allowedJournal: /apparmor="DENIED".* profile="\/usr\/bin\/wsdd" / });
 ```
 
-A distribution's own profile refusing its own program, with LinuxIO not
-involved, is in `DISTRIBUTION_NOISE` in `vm.ts`: on Ubuntu 26.04 `who`, which
-needrestart runs after every dpkg run, and `systemd-detect-virt`; on Fedora
-45 the console at boot, the rig's SSH connection early in a boot, and
-`rpcbind`, which asks at its start for a port its policy refuses and which
+A distribution's own profile refusing its own program, or its own service
+crashing, with LinuxIO not involved, is in `DISTRIBUTION_NOISE` in `vm.ts`:
+on Ubuntu 26.04 `who`, which needrestart runs after every dpkg run,
+`systemd-detect-virt`, and `fwupd-refresh`, whose timer catches up at the
+boot each spec file starts from and which sometimes aborts; on Fedora 45 the
+console at boot, the rig's SSH connection early in a boot, and `rpcbind`,
+which asks at its start for a port its policy refuses and which
 `storage-mounts.spec.ts` leaves enabled. Nothing else goes there.
 
 #### Routes a run completed

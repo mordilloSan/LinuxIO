@@ -111,9 +111,11 @@ true
 // rig's own SSH connection early in a boot, when /home still reads as
 // unlabeled (seen once, in jobs-update.spec.ts's reboot), and rpcbind, which
 // asks at its start for a port its policy refuses it; storage-mounts.spec.ts
-// leaves it enabled, so every later boot of that VM logs the line.
+// leaves it enabled, so every later boot of that VM logs the line. On Ubuntu
+// 26.04, fwupd-refresh, whose timer catches up at a boot and sometimes aborts
+// (seen in virtual-machines.spec.ts, and more often once every file booted).
 const DISTRIBUTION_NOISE =
-  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:|avc:\s+denied\s+\{ name_bind \} .* comm="rpcbind" .* scontext=\S+:rpcbind_t:/;
+  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:|avc:\s+denied\s+\{ name_bind \} .* comm="rpcbind" .* scontext=\S+:rpcbind_t:|systemd\[1\]: fwupd-refresh\.service: Main process exited, code=dumped/;
 
 /**
  * Fedora: the job host runs with NoNewPrivileges, under which SELinux refuses
@@ -134,6 +136,10 @@ export const PASSWD_NNP_DENIAL =
  */
 export function reloadOnNetworkChange(context: BrowserContext) {
   const reloading = new WeakSet<Page>();
+  // A reload after a goto the test made since would abort that goto
+  // (ERR_ABORTED, jobs-phase5b.spec.ts, 2026-12-12), and the goto loads the
+  // page anew anyway.
+  const gotos = new WeakMap<Page, number>();
   context.on("requestfailed", (request) => {
     if (
       request.failure()?.errorText !== "net::ERR_NETWORK_CHANGED" ||
@@ -143,12 +149,16 @@ export function reloadOnNetworkChange(context: BrowserContext) {
     const page = request.frame().page();
     if (reloading.has(page)) return;
     reloading.add(page);
-    console.log(
-      `loading ${page.url()} again: the host's network changed while it loaded`,
-    );
+    const since = gotos.get(page);
     void page
       .waitForLoadState("load")
-      .then(() => page.reload())
+      .then(() => {
+        if (gotos.get(page) !== since) return;
+        console.log(
+          `loading ${page.url()} again: the host's network changed while it loaded`,
+        );
+        return page.reload();
+      })
       .catch(() => undefined) // the test may have ended, and its page with it
       .finally(() => reloading.delete(page));
   });
@@ -161,6 +171,7 @@ export function reloadOnNetworkChange(context: BrowserContext) {
     const goto = page.goto.bind(page);
     page.goto = async (url, options) => {
       for (let tries = 1; ; tries++) {
+        gotos.set(page, (gotos.get(page) ?? 0) + 1);
         try {
           return await goto(url, options);
         } catch (error) {
@@ -421,7 +432,9 @@ export async function signIn(page: Page, login?: Login) {
   await page.locator('input[autocomplete="username"]').fill(username);
   await page.locator('input[autocomplete="current-password"]').fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page).not.toHaveURL(/\/sign-in/);
+  // The first sign-in after the boot each file starts from passed 5 s with
+  // eight VMs at work: /auth/login had not answered (2026-12-12).
+  await expect(page).not.toHaveURL(/\/sign-in/, { timeout: 30_000 });
 }
 
 /**

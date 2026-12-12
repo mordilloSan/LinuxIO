@@ -264,13 +264,16 @@ test("subvolumes are created, limited, compressed, made read-only and the defaul
     "compression=zlib\n",
   );
 
+  // The host first, so a failure says whether the change or the page lagged
+  // (the chip stayed after "Make writable" with no error, 2026-12-12).
   const readOnly = () => vmSsh(`sudo btrfs property get ${MOUNT}/docs ro`);
+  const onHost = { message: "the subvolume's ro on the host", timeout: 20_000 };
   await docs.getByRole("button", { name: "Make read-only" }).click();
-  await expect(docs.getByText("Read-only")).toBeVisible();
-  expect(await readOnly()).toBe("ro=true\n");
+  await expect.poll(readOnly, onHost).toBe("ro=true\n");
+  await expect(docs.getByText("Read-only")).toBeVisible({ timeout: 20_000 });
   await docs.getByRole("button", { name: "Make writable" }).click();
-  await expect(docs.getByText("Read-only")).toBeHidden();
-  expect(await readOnly()).toBe("ro=false\n");
+  await expect.poll(readOnly, onHost).toBe("ro=false\n");
+  await expect(docs.getByText("Read-only")).toBeHidden({ timeout: 20_000 });
 
   await docs.getByRole("button", { name: "Set default" }).click();
   await said(page, "Default subvolume updated");
