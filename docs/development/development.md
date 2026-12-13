@@ -1234,8 +1234,15 @@ it returns about 10 s in. `reboot` first waits until the
 boot is 40 s old, and `power-cut` and `off-for` keep the domain off for what is
 missing: libvirt's DHCP server offers an address without its 3 s ping when it
 pinged it in the last 30 s, which is fast enough for the initrd's DHCP client
-to take the VM's address, and the system then gets another, where no spec looks
-for it.
+to take the VM's address, and the system then gets another. That wait did not
+keep a VM on its address in a full run (2026-12-12, a `reboot` in
+`docker-host-ip-wait.spec.ts` with two lanes of VMs booting; why is not
+known), so neither side counts on it: the wait for the next boot looks at
+every address the VM was leased and keeps the one that answers, and each
+test's `baseURL` is the address the rig finds then (`linuxio-vm.sh ip`), not
+the one the run began with. A change of address costs the test it happens in.
+Before any of the three, the rig reads the ID of the boot it is about to end,
+for up to a minute: a VM busy with a balance did not give it in 10 s.
 
 Each returns once the new boot answers SSH, before the boot has ended: the root
 job host starts only after `linuxio-btrfs-degraded.service`, which takes 12 s

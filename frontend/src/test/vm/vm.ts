@@ -216,6 +216,14 @@ export const test = base.extend<
   ],
   /** Journal lines a spec causes on purpose: test.use({ allowedJournal: /.../ }). */
   allowedJournal: [undefined, { option: true }],
+  // The VM's address as the rig finds it now, not as the run began with it: a
+  // boot can leave a VM on another address, and every later test on it then
+  // failed at its first page (40 of them, 2026-12-12).
+  baseURL: async ({ baseURL }, provide) => {
+    const url = new URL(baseURL ?? "");
+    url.hostname = (await rig(["ip"])).trim();
+    await provide(url.origin);
+  },
   // "provide", since the React lint rule takes a call of use(value) for a Hook.
   context: async ({ context }, provide) => {
     reloadOnNetworkChange(context);

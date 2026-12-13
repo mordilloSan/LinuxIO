@@ -127,7 +127,10 @@ test("the Edit dialog changes the full name and the shell, and Change Password g
   await edit.getByRole("button", { name: "Save", exact: true }).click();
   await expect(edit).toBeHidden(WAIT);
   await expect
-    .poll(async () => (await passwdEntry()).split(":").filter((_, i) => i > 3))
+    .poll(
+      async () => (await passwdEntry()).split(":").filter((_, i) => i > 3),
+      WAIT,
+    )
     .toEqual(["E2E Renamed", `/home/${USER}`, "/bin/sh"]);
 
   const before = await shadowHash();

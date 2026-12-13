@@ -1446,10 +1446,30 @@ suite_indexer() {
 # checks (45 s), long into the new boot.
 boot_id() { timeout 10 ssh "${SSH_OPTS[@]}" "${VM_USER}@${IP}" cat /proc/sys/kernel/random/boot_id </dev/null; }
 
-# Waits until the VM answers SSH from a boot other than $1.
+# The ID of the boot the VM is in, before that boot is ended. A VM busy with a
+# balance did not give it within boot_id's 10 s (2026-12-12), and the timeout
+# ends without a word, so this asks for a minute and says so.
+current_boot() {
+	local deadline=$((SECONDS + 60)) boot=""
+	until boot="$(boot_id 2>/dev/null)" && [[ -n $boot ]]; do
+		((SECONDS < deadline)) || die "${DOMAIN} did not give its boot ID within 60 seconds"
+		sleep 1
+	done
+	echo "$boot"
+}
+
+# Waits until the VM answers SSH from a boot other than $1, at any address it
+# was leased, and sets IP to that one: a boot can leave the VM on another
+# address (boot_age_left), and the wait would end on the old one.
 wait_for_boot() {
 	local deadline=$((SECONDS + 300)) boot=""
-	until boot="$(boot_id 2>/dev/null)" && [[ -n $boot && $boot != "$1" ]]; do
+	while true; do
+		for IP in $(lease_ips); do
+			if boot="$(boot_id 2>/dev/null)" && [[ -n $boot && $boot != "$1" ]]; then
+				echo "$IP" >"${STATE}/ip"
+				return
+			fi
+		done
 		((SECONDS < deadline)) || die "${DOMAIN} did not boot again within 300 seconds"
 		sleep 3
 	done
@@ -1474,7 +1494,7 @@ reboot_vm() {
 	local boot left
 	left="$(boot_age_left)"
 	sleep "$left"
-	boot="$(boot_id)"
+	boot="$(current_boot)"
 	v reboot "$DOMAIN" >/dev/null
 	wait_for_boot "$boot"
 }
@@ -1484,7 +1504,7 @@ reboot_vm() {
 power_cut() {
 	connect
 	local boot left
-	boot="$(boot_id)"
+	boot="$(current_boot)"
 	left="$(boot_age_left)"
 	v destroy "$DOMAIN" >/dev/null
 	sleep "$left"
@@ -1500,7 +1520,7 @@ off_for() {
 	[[ $seconds =~ ^[0-9]+$ ]] || die "usage: off-for SECONDS"
 	connect
 	local boot left
-	boot="$(boot_id)"
+	boot="$(current_boot)"
 	left="$(boot_age_left)"
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180

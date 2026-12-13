@@ -69,7 +69,9 @@ async function setWatched(page: Page, name: string, on: boolean) {
   if ((await condition.isChecked()) === on) return;
   await condition.setChecked(on, { force: true });
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Notification settings saved")).toBeVisible();
+  await expect(page.getByText("Notification settings saved")).toBeVisible({
+    timeout: 20_000,
+  });
 }
 
 test.beforeAll(cleanUp);

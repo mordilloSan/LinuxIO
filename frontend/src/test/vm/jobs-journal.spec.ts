@@ -171,14 +171,15 @@ async function removeSchedule(page: Page, name: string, id: string) {
 test("a run whose journal lines are gone keeps its record and output, and the Logs page shows none", async ({
   page,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(420_000);
   await signIn(page);
   const name = uniqueName("journal");
-  // Long enough for the second run to be vacuumed while it runs.
+  // Long enough for the second run to be vacuumed while it runs: with 20 s
+  // a busy Fedora VM's run had ended by then (2026-12-12).
   const id = await createSchedule(
     page,
     name,
-    "echo before; sleep 20; echo after",
+    "echo before; sleep 45; echo after",
   );
   made = { name, id };
   const unit = unitOf(id);
@@ -278,7 +279,7 @@ test("a run whose journal lines are gone keeps its record and output, and the Lo
     (await runsOf(id)).at(-1),
     "the run once the journal was vacuumed",
   ).toMatchObject({ id: second.id, state: "running" });
-  await expect(live).toContainText(/: after\b/, { timeout: 40_000 });
+  await expect(live).toContainText(/: after\b/, { timeout: 60_000 });
   await expect(live).toContainText(/: before\b/);
   const ended = await waitForRun(id, "completed", {
     count: 2,
