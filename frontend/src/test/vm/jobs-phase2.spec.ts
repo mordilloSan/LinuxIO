@@ -192,7 +192,9 @@ test("a package update whose job host is killed is picked up from PackageKit and
 test("the update list holds every update when many are waiting", async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  // A busy Debian VM took 159 s to install the 150 packages and was still
+  // removing them at 240 s (2026-12-12).
+  test.setTimeout(480_000);
   const script = await readFile(fixture("many-updates.sh"));
   await vmSsh("sudo bash -s", script);
   try {

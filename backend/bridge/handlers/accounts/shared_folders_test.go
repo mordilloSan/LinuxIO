@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	osuser "os/user"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
+	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
 
 // accountSeams stands in for the account tools and for the shared-folder
@@ -17,6 +19,10 @@ import (
 type accountSeams struct {
 	calls []string
 	fail  map[string]error
+	// sessions is how many login sessions every user has, and active the
+	// units that run.
+	sessions int
+	active   []string
 }
 
 func setupAccountSeams(t *testing.T) *accountSeams {
@@ -24,10 +30,26 @@ func setupAccountSeams(t *testing.T) *accountSeams {
 	seams := &accountSeams{fail: map[string]error{}}
 	origLookup, origRun, origSet := lookupUser, runAccountTool, setPassword
 	origSync, origRemove, origReapply, origEnable := syncSambaPassword, removeSambaUser, reapplyShareAccess, setSambaUserEnabled
+	origSessions, origStates, origStop := userSessions, unitStates, stopUnit
 	t.Cleanup(func() {
+		userSessions, unitStates, stopUnit = origSessions, origStates, origStop
 		lookupUser, runAccountTool, setPassword = origLookup, origRun, origSet
 		syncSambaPassword, removeSambaUser, reapplyShareAccess, setSambaUserEnabled = origSync, origRemove, origReapply, origEnable
 	})
+	userSessions = func(context.Context, string) []apischema.AccountActiveSession {
+		return make([]apischema.AccountActiveSession, seams.sessions)
+	}
+	unitStates = func(_ context.Context, names []string) (map[string]systemd.UnitState, error) {
+		states := map[string]systemd.UnitState{}
+		for _, name := range names {
+			states[name] = systemd.UnitState{ActiveState: map[bool]string{true: "active", false: "inactive"}[slices.Contains(seams.active, name)]}
+		}
+		return states, seams.fail["unit-states"]
+	}
+	stopUnit = func(_ context.Context, name string) error {
+		seams.calls = append(seams.calls, "stop "+name)
+		return seams.fail["stop"]
+	}
 	setSambaUserEnabled = func(_ context.Context, username string, enabled bool) error {
 		seams.calls = append(seams.calls, map[bool]string{true: "samba-enable ", false: "samba-disable "}[enabled]+username)
 		return seams.fail["samba-enable"]
@@ -124,6 +146,30 @@ func TestDeleteUserLeavesNothingBehindInSharedFolders(t *testing.T) {
 	seams.fail["samba-remove"] = errors.New("boom")
 	require.Error(t, DeleteUser(t.Context(), "alice"))
 	require.Equal(t, []string{"samba-remove alice"}, seams.calls, "the user stays while Samba still lets them in")
+}
+
+// userdel refuses while a process of the user runs: with no session left, the
+// user's job host and user manager are stopped first, the ones that run. A
+// user with a session keeps both, and a stop that fails is left to userdel.
+func TestDeleteUserStopsWhatAnIdleUserStillRuns(t *testing.T) {
+	seams := setupAccountSeams(t)
+	seams.active = []string{"linuxio-jobs@1000.service", "user@1000.service"}
+	require.NoError(t, DeleteUser(t.Context(), "alice"))
+	require.Equal(t, []string{"stop linuxio-jobs@1000.service", "stop user@1000.service", "samba-remove alice", "userdel -r alice", "reapply"}, seams.calls)
+
+	seams.calls, seams.active = nil, []string{"linuxio-jobs@1000.service"}
+	seams.fail["stop"] = errors.New("boom")
+	require.NoError(t, DeleteUser(t.Context(), "alice"))
+	require.Equal(t, []string{"stop linuxio-jobs@1000.service", "samba-remove alice", "userdel -r alice", "reapply"}, seams.calls)
+
+	seams.calls, seams.sessions = nil, 1
+	require.NoError(t, DeleteUser(t.Context(), "alice"))
+	require.Equal(t, []string{"samba-remove alice", "userdel -r alice", "reapply"}, seams.calls, "a signed-in user's job host is not stopped")
+
+	seams.calls, seams.sessions, seams.active = nil, 0, []string{"linuxio-jobs@0.service", "user@0.service"}
+	lookupUser = func(name string) (*osuser.User, error) { return &osuser.User{Username: name, Uid: "0"}, nil }
+	require.NoError(t, DeleteUser(t.Context(), "toor"))
+	require.Equal(t, []string{"samba-remove toor", "userdel -r toor", "reapply"}, seams.calls, "root's own units stay for a second name of its ID")
 }
 
 // A failure to apply the folders' access again does not undo the account

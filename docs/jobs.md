@@ -258,6 +258,13 @@ one.
   its binary, since it then refuses every new bridge ([Updates](#updates)).
   Deciding to exit closes it to new bridges under the same lock, so none can
   join and start a job meanwhile.
+- **Is stopped** by a delete of its user on the Accounts page, when the user
+  has no login session left (`stopIdleUserServices` in
+  `backend/bridge/handlers/accounts/user_commands.go`), together with
+  systemd's user manager, which logind keeps for 10 s after the last session:
+  `userdel` refuses while a process of the user runs, so a delete in the
+  minute after the user's last session failed. A user with a session keeps
+  both, and `userdel` refuses the delete with its own message.
 - **Stops** on SIGTERM (`systemctl stop`, shutdown): it interrupts the running
   jobs ([Shutdown](#shutdown-and-interrupt)), lets the open job streams write
   their terminal frame for up to 5 s, then exits. The whole shutdown is

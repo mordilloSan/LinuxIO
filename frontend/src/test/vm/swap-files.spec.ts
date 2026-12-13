@@ -470,9 +470,11 @@ test.describe
   }) => {
     test.setTimeout(120_000);
     // 64 MiB of random data, which zswap cannot compress, under a 32 MiB
-    // limit: the kernel keeps the rest in swap, on LinuxIO's file.
+    // limit: the kernel keeps the rest in swap, on LinuxIO's file. The soft
+    // limit below it makes the kernel slow the program while it swaps: with
+    // the hard one alone and the disk busy, it killed 8 of 10 (2026-12-13).
     await vmSsh(
-      `sudo systemd-run --quiet --collect --unit=${LIMITED_UNIT} -p MemoryMax=32M python3 -c 'import os, time; data = os.urandom(64 << 20); time.sleep(3600)'`,
+      `sudo systemd-run --quiet --collect --unit=${LIMITED_UNIT} -p MemoryHigh=24M -p MemoryMax=32M python3 -c 'import os, time; data = os.urandom(64 << 20); time.sleep(3600)'`,
     );
     try {
       const swapCurrent = `/sys/fs/cgroup/system.slice/${LIMITED_UNIT}/memory.swap.current`;
@@ -498,7 +500,8 @@ test.describe
       await step.getByRole("button", { name: "Back", exact: true }).click();
       await expect(overflowDialog(page)).toBeVisible();
     } finally {
-      await vmSsh(`sudo systemctl stop ${LIMITED_UNIT}`);
+      // "|| true": a unit that is gone must not hide why the step failed.
+      await vmSsh(`sudo systemctl stop ${LIMITED_UNIT} || true`);
     }
     expect(await procSwaps(), "nothing was turned off").toEqual({
       [OWN]: swapKiB(320),

@@ -243,17 +243,12 @@ test("deleting the user removes its account and home, and deleting the group rem
   page,
 }) => {
   await signIn(page);
-  // userdel refuses while a process of the user runs: the ended session's
-  // bridge and user manager are given time to exit.
-  await expect
-    .poll(
-      async () =>
-        (
-          await vmSsh(`pgrep -u ${USER} >/dev/null && echo busy || echo idle`)
-        ).trim(),
-      { timeout: 60_000 },
-    )
-    .toBe("idle");
+  // No wait for the user's processes: userdel refuses while one runs, and
+  // the session the test before ended left the user's job host, for a
+  // minute, and systemd's user manager, for 10 s. Delete stops both.
+  console.log(
+    `still running as the user: ${(await vmSsh(`ps -u ${USER} -o comm= | sort -u | tr '\\n' ' ' || true`)).trim() || "nothing"}`,
+  );
 
   await openUser(page);
   await page.getByRole("button", { name: "Edit", exact: true }).click();
