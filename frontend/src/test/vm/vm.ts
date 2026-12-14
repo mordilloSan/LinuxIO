@@ -175,17 +175,27 @@ export function reloadOnNetworkChange(context: BrowserContext) {
         try {
           return await goto(url, options);
         } catch (error) {
+          const text = String(error);
+          // The reload above, made a moment before this goto, aborts it
+          // (docker-host-ip-wait.spec.ts, 2026-12-14): the goto is made
+          // again once that reload has loaded.
+          const crossed =
+            reloading.has(page) && text.includes("net::ERR_ABORTED");
           if (
             tries === 3 ||
-            !/net::ERR_NETWORK_CHANGED|chrome-error:\/\//.test(String(error))
+            !(
+              crossed || /net::ERR_NETWORK_CHANGED|chrome-error:\/\//.test(text)
+            )
           )
             throw error;
           console.log(
             `loading ${url} again: the host's network changed while it loaded`,
           );
-          await page
-            .waitForURL(/^chrome-error:/, { timeout: 2_000 })
-            .catch(() => undefined);
+          await (
+            crossed
+              ? page.waitForLoadState("load")
+              : page.waitForURL(/^chrome-error:/, { timeout: 2_000 })
+          ).catch(() => undefined);
         }
       }
     };

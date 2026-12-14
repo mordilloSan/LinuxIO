@@ -150,9 +150,12 @@ readonly VM_PLAN_MARGIN_MIB=512
 # host 78 to 94% busy with a task waiting for a CPU 20 to 47% of the time and
 # each file 14% longer than on six; one run of that passed whole (Fedora,
 # 2026-12-10), and the next five failed 0, 1, 1, 7 and 4 tests, on waits and
-# timeouts that a quiet host meets in time (2026-12-11). Two for every three
-# threads, eight on 12, leaves the host room.
-readonly PLAN_VMS=2 PLAN_THREADS=3
+# timeouts that a quiet host meets in time (2026-12-11). Eight on 12 still
+# failed a different handful of waits in every full run (16, 5, 9 causes and
+# 9 tests, 2026-12-11 to 13), and the browser specs alone on four passed all
+# but one, which the rig caused (Fedora, 2026-12-14). One for every two
+# threads, six on 12, is the plan.
+readonly PLAN_VMS=1 PLAN_THREADS=2
 # The VMs of a release are numbered 1 to 9.
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
