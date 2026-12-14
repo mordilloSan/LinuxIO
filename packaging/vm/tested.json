@@ -1,35 +1,35 @@
 {
   "branch": "dev/v0.62.0",
-  "code": "d11852ca4b2e12c27c4b4251ea88bc8dc6715fe713b61e63bb7b947a4c7da25b",
+  "code": "7a8235c661d40498a91a59a1ca94fc7c23d4ce322912ca54621aa43bc16d0352",
   "runs": {
     "ubuntu-backend": {
-      "commit": "d16f48d0a0afb1ab2f12d145ef1a50e719e4d848",
-      "finished": "2026-12-14T10:40:12Z",
-      "seconds": 775
+      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
+      "finished": "2026-12-14T14:33:46Z",
+      "seconds": 768
     },
     "debian-backend": {
-      "commit": "d16f48d0a0afb1ab2f12d145ef1a50e719e4d848",
-      "finished": "2026-12-14T10:52:13Z",
-      "seconds": 721
-    },
-    "ubuntu-browser": {
-      "commit": "d16f48d0a0afb1ab2f12d145ef1a50e719e4d848",
-      "finished": "2026-12-14T10:59:51Z",
-      "seconds": 1955,
-      "specs": "149 passed, 5 skipped, 0 failed in 26m 33s",
-      "release-update": "5 passed, 1 skipped, 0 failed in 3m 25s"
+      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
+      "finished": "2026-12-14T14:45:49Z",
+      "seconds": 723
     },
     "fedora-backend": {
-      "commit": "d16f48d0a0afb1ab2f12d145ef1a50e719e4d848",
-      "finished": "2026-12-14T11:05:02Z",
-      "seconds": 770
+      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
+      "finished": "2026-12-14T14:58:58Z",
+      "seconds": 789
     },
     "debian-browser": {
-      "commit": "d16f48d0a0afb1ab2f12d145ef1a50e719e4d848",
-      "finished": "2026-12-14T11:28:41Z",
-      "seconds": 1730,
-      "specs": "148 passed, 6 skipped, 0 failed in 23m 53s",
-      "release-update": "5 passed, 1 skipped, 0 failed in 2m 55s"
+      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
+      "finished": "2026-12-14T15:18:39Z",
+      "seconds": 1765,
+      "specs": "148 passed, 6 skipped, 0 failed in 24m 24s",
+      "release-update": "5 passed, 1 skipped, 0 failed in 2m 52s"
+    },
+    "fedora-browser": {
+      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
+      "finished": "2026-12-14T17:06:36Z",
+      "seconds": 1597,
+      "specs": "152 passed, 2 skipped, 0 failed in 23m 53s",
+      "release-update": "6 passed, 0 skipped, 0 failed in 5m 16s"
     }
   }
 }

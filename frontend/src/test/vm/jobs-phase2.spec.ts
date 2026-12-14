@@ -553,14 +553,21 @@ test("after an orderly reboot the root job host is started at boot and resumes t
   await page.close();
 
   await rig(["reboot"]);
-  // It exits after a minute idle, so this asks whether it started, not whether it still runs.
-  expect(
-    Number(
-      await vmSsh(
-        "systemctl show -P ActiveEnterTimestampMonotonic linuxio-jobs@0.service",
-      ),
-    ),
-  ).toBeGreaterThan(0);
+  // It exits after a minute idle, so this asks whether it started, not
+  // whether it still runs. The reboot returns once the new boot answers SSH,
+  // and the host starts only after the btrfs boot check, 12 s in some boots
+  // of a VM with a pool: asked once, it had not started yet (2026-12-14).
+  await expect
+    .poll(
+      async () =>
+        Number(
+          await vmSsh(
+            "systemctl show -P ActiveEnterTimestampMonotonic linuxio-jobs@0.service",
+          ),
+        ),
+      { message: "the root job host started at boot", timeout: 60_000 },
+    )
+    .toBeGreaterThan(0);
   // Phase 3: a scrub is resumable. The shutdown marked it interrupted/shutdown
   // with each device's offset, and the host the boot started resumed it.
   const done = await waitForJob(SCRUB, before, "completed", {
