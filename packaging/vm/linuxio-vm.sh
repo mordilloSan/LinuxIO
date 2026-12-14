@@ -1801,8 +1801,10 @@ lock_vms() {
 # order. WANT is a number, or plan for as many
 # as the host's threads allow (plan:MAX for MAX at most): PLAN_VMS for every
 # PLAN_THREADS, less one VM for each test VM that runs or that another target holds,
-# and one at least. It says on stderr what it took, why no more and the
-# threads and memory it counted, and fails when it took none.
+# and one at least. Either way it takes no more than leaves the host with as
+# many test VMs as it has threads, those that run or are held counted, and
+# none when they are that many already. It says on stderr what it took, why
+# no more and the threads and memory it counted, and fails when it took none.
 pick() {
 	local want=${1:-} threads others=0 room vm_kib plan_kib reserve_kib avail_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
 	local -a busy=() plain=() built=() missing=() got=() new=() reverted=()
@@ -1837,14 +1839,22 @@ pick() {
 			fds[$n]=$fd plain+=("$n")
 		fi
 	done
+	threads="$(nproc)"
 	if [[ $want == plan* ]]; then
-		threads="$(nproc)"
 		room=$((threads * PLAN_VMS / PLAN_THREADS - others))
 		cpus="; CPUs: ${threads} threads, ${PLAN_VMS} VMs for every ${PLAN_THREADS}, ${others} other test VMs"
 		[[ $want != plan:* ]] || room=$((${want#plan:} < room ? ${want#plan:} : room))
 		want=$room
 	fi
 	((want >= 1)) || want=1
+	# The ceiling for every run, a number asked for included: no more test
+	# VMs on the host than it has threads.
+	room=$((threads - others))
+	((room >= 1)) || die "no VM for this run: ${others} other test VMs run or are held, and the host has ${threads} threads"
+	if ((want > room)); then
+		cpus+="; ${want} asked, ${room} at most: no more test VMs than the host's ${threads} threads, and ${others} others run or are held"
+		want=$room
+	fi
 	for n in "${plain[@]}" "${built[@]}" "${missing[@]}"; do
 		((${#got[@]} < want)) || break
 		left_kib=$((avail_kib - others_kib - reserve_kib - ${#got[@]} * plan_kib))

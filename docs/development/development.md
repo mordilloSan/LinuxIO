@@ -512,9 +512,13 @@ So a host with 12 threads runs six with 29 GiB free and three with 15 GiB;
 nine is the most, the numbers a release has, and `test-vm-backend` takes no
 more than it has suites. A test VM that already runs, or that another target
 holds, takes one from the count, so runs side by side divide the threads.
-`VMS=2` asks for two, and `VMS` is taken as given, with only the memory
-checked. Both work from a host with no VM yet; the first run waits for each
-VM's first boot.
+`VMS=2` asks for two and overrides the plan, with the memory checked and one
+ceiling: a run takes no more VMs than leave the host with as many test VMs
+as it has threads, those that run or that another target holds counted. A
+run that asked for more takes what is left and says so in its first line,
+and one that finds the host at that number already takes none and fails.
+`VM=` names VMs a run already used and is not counted against it. Both work
+from a host with no VM yet; the first run waits for each VM's first boot.
 
 The specs wait on reboots, throttled disks and timers, so more CPUs for a VM
 gain nothing and more VMs do, until the host's threads are busy. Nine VMs on
