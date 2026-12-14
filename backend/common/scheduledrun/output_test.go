@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/jobs"
 )
@@ -128,5 +131,33 @@ func TestEndSavesWhatItReadWhenTheOutputFails(t *testing.T) {
 	data, readErr := os.ReadFile(h.Store.OutputPath(testRunID))
 	if readErr != nil || string(data) != "first\n" {
 		t.Errorf("output = %q, %v; want first", data, readErr)
+	}
+}
+
+// A sync that a busy disk holds up must not cost the run its output: the
+// lines are read all the same, and the sync's failure is reported with them.
+func TestJournalOutputReadsWhenTheSyncHangs(t *testing.T) {
+	dir := t.TempDir()
+	// exec, so the kill at the sync's limit reaches the sleep itself.
+	script := "#!/bin/sh\ncase \"$1\" in --sync) exec sleep 30 ;; esac\necho \"line of $6\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "journalctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	limit := syncTimeout
+	syncTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { syncTimeout = limit })
+
+	var out bytes.Buffer
+	start := time.Now()
+	err := journalOutput(t.Context(), testInvocation, &out)
+	if want := "line of _SYSTEMD_INVOCATION_ID=" + testInvocation + "\n"; out.String() != want {
+		t.Fatalf("read %q, want %q", out.String(), want)
+	}
+	if err == nil || !strings.Contains(err.Error(), "journalctl --sync") || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want the sync's deadline", err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("took %s, want the sync cut at its limit", took)
 	}
 }

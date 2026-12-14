@@ -755,7 +755,10 @@ The reasons that document does not give:
 - `end` writes the outcome, then prunes the unit's older runs, then saves the
   output under its own 5 s limit, then raises the alerts: a slow journal cannot
   starve the prune, and a slow alert delivery cannot keep the output from
-  being saved.
+  being saved. The journal sync before the read has 2 s of those 5 s, and
+  the lines are read whatever it did, its error returned with the read's: a
+  sync that failed or took the whole limit used to leave nothing read, and
+  runs ended with no saved output on busy hosts.
 - Scheduled runs have a store of their own so they have their own limit, the
   newest 50 ended runs per unit and none older than 30 days, and every run is
   kept, a run shorter than a second included.

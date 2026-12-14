@@ -156,7 +156,8 @@ test("a pool on a blank disk is renamed, and its quotas, compression and scrub s
   const rename = page.getByRole("dialog", { name: "Rename pool" });
   await rename.getByLabel("Name").fill(RENAMED);
   await rename.getByRole("button", { name: "Rename" }).click();
-  await expect(rename).toBeHidden();
+  // 5 s passed with the dialog still open in a full run (2026-12-13).
+  await expect(rename).toBeHidden({ timeout: 20_000 });
   expect(await vmSsh(`sudo btrfs filesystem label ${MOUNT}`)).toBe(
     `${RENAMED}\n`,
   );

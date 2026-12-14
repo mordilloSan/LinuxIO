@@ -421,18 +421,24 @@ export async function scheduledOutput(id: string): Promise<Buffer> {
   const out = await vmSsh(
     `sudo sh -c 'base64 -w0 ${SCHEDULED_STORE}/${id}.log 2>/dev/null' || true`,
   );
-  return Buffer.from(out.trim(), "base64");
+  const output = Buffer.from(out.trim(), "base64");
+  // Said for every check of a saved output, whichever spec makes it: the
+  // two that came back empty next had no word of the hook (2026-12-13).
+  if (output.length === 0)
+    console.log(`run ${id} saved no output; ${await endHookSaid()}`);
+  return output;
 }
 
 /**
- * Why the runs of unit saved no output or less than they wrote, as their end
- * hook said in the unit's journal, for the message of a check on that
- * output: the next file's revert erases the journal. A run saved empty in
- * full runs only (2026-12), and no quiet or loaded single VM repeated it.
+ * Why the runs of unit, or with none every run of the last 15 minutes, saved
+ * no output or less than they wrote, as their end hook said in the journal,
+ * for the message of a check on that output: the next file's revert erases
+ * the journal. A run saved empty in full runs only (2026-12), and no quiet or
+ * loaded single VM repeated it.
  */
-export async function endHookSaid(unit: string) {
+export async function endHookSaid(unit?: string) {
   const said = await vmSsh(
-    `sudo journalctl -q --no-pager -o cat -u ${unit} | grep -F 'Failed to record scheduled run' || true`,
+    `sudo journalctl -q --no-pager -o cat ${unit ? `-u ${unit}` : "--since -15min"} | grep -F 'Failed to record scheduled run' || true`,
   );
   return `the end hook said: ${said.trim() || "nothing"}`;
 }

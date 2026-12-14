@@ -143,11 +143,15 @@ after a change that issues ioctls).
   2026-12-11 and 12), in a first run and in one whose live view had just
   shown the line; not repeated on a single VM, quiet or with its cores and
   disk kept busy, where `journalctl --sync` took 0.3 s at most under a log
-  flood and the read 6 ms. The end hook's `journalOutput`
-  (`backend/common/scheduledrun/output.go`) does not read at all when the
-  sync fails, and a read that finds no lines saves no file and says
-  nothing ([Jobs](../jobs.md#scheduled-runs)). The two specs now print what
-  the hook said (`endHookSaid`), so the next failure names the step.
+  flood and the read 6 ms. Seen twice more on 2026-12-13 (Ubuntu
+  `jobs-phase4b.spec.ts`, Debian `jobs-phase4.spec.ts`). The end hook's
+  `journalOutput` (`backend/common/scheduledrun/output.go`) did not read at
+  all when the sync failed or took the whole limit, which a disk busy with
+  eight VMs may explain; it now reads whatever the sync did. Whether that
+  was the cause is not known: a read that finds no lines still saves no
+  file and says nothing ([Jobs](../jobs.md#scheduled-runs)). Every check of
+  a saved output now prints what the hook said when it is empty
+  (`scheduledOutput`), so the next full run confirms it or names the step.
 
 ## Tests that are missing
 

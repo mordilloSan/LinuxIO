@@ -3,10 +3,12 @@ package scheduledrun
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/common/jobs"
 )
@@ -54,15 +56,22 @@ func (w *headTailWriter) Bytes() []byte {
 	return append(out, w.tail...)
 }
 
+// syncTimeout bounds the journal sync within the limit of the whole copy, so
+// a sync that a busy disk holds up leaves time to read. Tests shorten it.
+var syncTimeout = 2 * time.Second
+
 // journalOutput writes the journal lines of one invocation, in the journal's
 // short-iso format, to w. --sync makes sure the lines the unit has just
 // written are readable; --all keeps lines with carriage returns, colour codes
-// or invalid UTF-8 instead of replacing them with "[N blob data]".
+// or invalid UTF-8 instead of replacing them with "[N blob data]". The lines
+// are read whatever the sync did, and its error is returned with the read's:
+// a run that ended with no saved output at all was seen on busy hosts, and a
+// sync that failed or took the whole limit left nothing read.
 func journalOutput(ctx context.Context, invocationID string, w io.Writer) error {
-	if err := runJournalctl(ctx, io.Discard, "--sync"); err != nil {
-		return err
-	}
-	return runJournalctl(ctx, w, "--no-pager", "--quiet", "--all", "-o", "short-iso", "_SYSTEMD_INVOCATION_ID="+invocationID)
+	syncCtx, cancel := context.WithTimeout(ctx, syncTimeout)
+	syncErr := runJournalctl(syncCtx, io.Discard, "--sync")
+	cancel()
+	return errors.Join(syncErr, runJournalctl(ctx, w, "--no-pager", "--quiet", "--all", "-o", "short-iso", "_SYSTEMD_INVOCATION_ID="+invocationID))
 }
 
 func runJournalctl(ctx context.Context, stdout io.Writer, args ...string) error {
