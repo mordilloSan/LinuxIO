@@ -30,6 +30,13 @@
       "seconds": 1597,
       "specs": "152 passed, 2 skipped, 0 failed in 23m 53s",
       "release-update": "6 passed, 0 skipped, 0 failed in 5m 16s"
+    },
+    "ubuntu-browser": {
+      "commit": "c552ac66777b74e9442ce9cbcdb782e2ae5bf887",
+      "finished": "2026-12-14T17:43:46Z",
+      "seconds": 1446,
+      "specs": "149 passed, 5 skipped, 0 failed in 21m 51s",
+      "release-update": "5 passed, 1 skipped, 0 failed in 4m 19s"
     }
   }
 }
