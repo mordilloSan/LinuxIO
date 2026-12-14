@@ -287,6 +287,14 @@ Query only when no other loader or mounted observer still needs it. Background
 freshness keeps that registration until its revalidation settles, even though
 the loader itself returns cached data immediately.
 
+The other way round, a loader that joined a fetch a mounted page started is
+asked to wait on that page: Query ends a fetch when its last observer goes,
+and the page goes as the navigation replaces it. A loader whose fetch was
+cancelled that way, with its own navigation still wanted, asks again, twice
+at most (`queryUnlessCancelled`). Without it the Updates page, opened while
+the dashboard's card was still loading the update list, showed the route
+error page with `CancelledError`.
+
 If one required query rejects, `Promise.all` fails the route immediately but
 does not cancel its siblings. Those requests finish and warm the shared cache,
 so a route retry need not repeat successful members. Router cancellation still

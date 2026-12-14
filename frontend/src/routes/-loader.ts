@@ -5,6 +5,7 @@
  */
 
 import {
+  CancelledError,
   hashKey,
   noop,
   type AnyUseQueryOptions,
@@ -200,31 +201,51 @@ async function loadRouteQuery(
     // Close the registration/start gap if a navigation was canceled while
     // this query joined an existing loader batch.
     throwIfAborted(signal);
-    let request: Promise<unknown>;
-    switch (freshness) {
-      case LOADER_FRESHNESS.PRESENCE:
-        request = queryClient.query({ ...prepared, staleTime: "static" });
-        break;
-      case LOADER_FRESHNESS.BACKGROUND:
-        if (existing?.state.data !== undefined) {
-          // query(...).catch(noop) exposes the lifetime of stale revalidation
-          // while preserving the policy's immediate cached-data return. Keep
-          // this loader registered so a later navigation abort can still
-          // cancel an orphaned refresh.
-          void queryClient.query(prepared).catch(noop).finally(release);
-          backgroundRetainsConsumer = true;
-          throwIfAborted(signal);
-          return;
-        }
-        request = queryClient.query(prepared);
-        break;
-      case LOADER_FRESHNESS.BLOCKING:
-        request = queryClient.query(prepared);
-        break;
+    if (
+      freshness === LOADER_FRESHNESS.BACKGROUND &&
+      existing?.state.data !== undefined
+    ) {
+      // query(...).catch(noop) exposes the lifetime of stale revalidation
+      // while preserving the policy's immediate cached-data return. Keep
+      // this loader registered so a later navigation abort can still
+      // cancel an orphaned refresh.
+      void queryClient.query(prepared).catch(noop).finally(release);
+      backgroundRetainsConsumer = true;
+      throwIfAborted(signal);
+      return;
     }
-    await rejectOnAbort(request, signal);
+    const request =
+      freshness === LOADER_FRESHNESS.PRESENCE
+        ? { ...prepared, staleTime: "static" as const }
+        : prepared;
+    await rejectOnAbort(
+      queryUnlessCancelled(() => queryClient.query(request), signal),
+      signal,
+    );
   } finally {
     if (!backgroundRetainsConsumer) release();
+  }
+}
+
+/**
+ * A query of the loader, asked again when the fetch was cancelled by someone
+ * else. A loader that joins a fetch a mounted page started depends on that
+ * page: Query ends a fetch whose last observer goes, and the page goes as
+ * this navigation replaces it. The dashboard's card watching the update list
+ * made the Updates page show "500 CancelledError" that way. Twice at most,
+ * and not for a navigation that was itself cancelled.
+ */
+async function queryUnlessCancelled(
+  query: () => Promise<unknown>,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await query();
+    } catch (error) {
+      if (tries === 3 || signal?.aborted || !(error instanceof CancelledError))
+        throw error;
+    }
   }
 }
 

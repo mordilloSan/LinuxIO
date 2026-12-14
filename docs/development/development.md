@@ -1205,7 +1205,8 @@ crashing, with LinuxIO not involved, is in `DISTRIBUTION_NOISE` in `vm.ts`:
 on Ubuntu 26.04 `who`, which needrestart runs after every dpkg run,
 `systemd-detect-virt`, and `fwupd-refresh`, whose timer catches up at the
 boot each spec file starts from and which sometimes aborts; on Fedora 45 the
-console at boot, the rig's SSH connection early in a boot, and `rpcbind`,
+console at boot, the rig's SSH connection early in a boot (`/home` still
+unlabeled, or `/run/issue` not yet labeled), and `rpcbind`,
 which asks at its start for a port its policy refuses and which
 `storage-mounts.spec.ts` leaves enabled. Nothing else goes there.
 

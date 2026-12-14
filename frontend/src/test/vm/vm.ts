@@ -109,13 +109,15 @@ true
 // run, and systemd-detect-virt, which runs at a start of the time service.
 // On Fedora 45: kmscon, the console at boot, reading /run/issue, and the
 // rig's own SSH connection early in a boot, when /home still reads as
-// unlabeled (seen once, in jobs-update.spec.ts's reboot), and rpcbind, which
+// unlabeled (seen once, in jobs-update.spec.ts's reboot) or when it reads
+// /run/issue before that file has its label (jobs-phase4b.spec.ts), and
+// rpcbind, which
 // asks at its start for a port its policy refuses it; storage-mounts.spec.ts
 // leaves it enabled, so every later boot of that VM logs the line. On Ubuntu
 // 26.04, fwupd-refresh, whose timer catches up at a boot and sometimes aborts
 // (seen in virtual-machines.spec.ts, and more often once every file booted).
 const DISTRIBUTION_NOISE =
-  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:|avc:\s+denied\s+\{ name_bind \} .* comm="rpcbind" .* scontext=\S+:rpcbind_t:|systemd\[1\]: fwupd-refresh\.service: Main process exited, code=dumped/;
+  /apparmor="DENIED".* profile="(who|systemd-detect-virt)" |avc:\s+denied .* scontext=\S+:kmscon_t:|avc:\s+denied .* comm="sshd-session" .* tcontext=\S+:unlabeled_t:|avc:\s+denied\s+\{ read \} .* comm="sshd-session" name="issue" .* tcontext=\S+:var_run_t:|avc:\s+denied\s+\{ name_bind \} .* comm="rpcbind" .* scontext=\S+:rpcbind_t:|systemd\[1\]: fwupd-refresh\.service: Main process exited, code=dumped/;
 
 /**
  * Fedora: the job host runs with NoNewPrivileges, under which SELinux refuses

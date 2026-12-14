@@ -2,6 +2,7 @@ import {
   QueryCache,
   QueryClient,
   QueryClientProvider,
+  QueryObserver,
   useQuery,
 } from "@tanstack/react-query";
 import {
@@ -362,6 +363,41 @@ describe("loadRouteQueries", () => {
     controller.abort(new DOMException("superseded", "AbortError"));
 
     await waitFor(() => expect(querySignal?.aborted).toBe(true));
+  });
+
+  // The dashboard's card watches the update list while it loads; opening
+  // Updates then, the query library ended the request with the card, and
+  // the page showed "500 CancelledError" (jobs-update.spec.ts, 2026-12-14).
+  it("asks again when the page that watched the query closes while the loader waits", async () => {
+    const resolvers: ((value: string) => void)[] = [];
+    const queryFn = vi.fn(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise<string>((resolve, reject) => {
+          resolvers.push(resolve);
+          signal.addEventListener(
+            "abort",
+            () => reject(signal.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        }),
+    );
+    const queryOptions = { queryKey: ["watched-elsewhere"], queryFn };
+    const queryClient = createClient();
+    const context = createRouterContext(queryClient);
+    const closePage = new QueryObserver(queryClient, queryOptions).subscribe(
+      () => undefined,
+    );
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+
+    const loaded = loadRouteQueries(createLoaderArgs(context), [queryOptions]);
+    // Past the loader's own awaits, so it waits on the page's request.
+    await new Promise((resolve) => setTimeout(resolve));
+    closePage();
+
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+    resolvers[1]("fresh");
+    await expect(loaded).resolves.toBeUndefined();
+    expect(queryClient.getQueryData(queryOptions.queryKey)).toBe("fresh");
   });
 
   it("starts deferred prefetch work without awaiting it", async () => {
