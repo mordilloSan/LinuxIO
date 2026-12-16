@@ -25,10 +25,10 @@ require (
 	github.com/vishvananda/netlink v1.3.1
 	github.com/vishvananda/netns v0.0.5
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
 	gopkg.in/ini.v1 v1.68.0
-	libvirt.org/go/libvirtxml v1.12008.0
+	libvirt.org/go/libvirtxml v1.12010.0
 )
 
 require (
