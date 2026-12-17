@@ -420,6 +420,25 @@ device's peers, the listed peers, the links and the named namespaces are what
 they were.
 `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=wireguard.spec.ts`.
 
+`frontend/src/test/vm/wireguard-peers.spec.ts` presses the page's controls
+for an interface that exists, on Ubuntu, Debian and Fedora, and reads each
+result on the VM. A device added from the card's Add peer gets the next
+address of the subnet, a `[Peer]` section in the config and a peer on the
+running device; its edit dialog changes the networks behind it and its
+keepalive in both; its switch takes it out of both, keeping its exported
+file, and puts it back; Download Config hands over that file without
+LinuxIO's own lines; Delete removes the section, the device's peer and the
+file. An edit of the interface's address, DNS, MTU and port in one save
+leaves the new values in the config and on a new link, the NAT lines and
+the host's masquerade rule on the new source with none left for the old
+one, and the device renumbered in the config, on the link and in its
+exported file, which also carries the new DNS and, where it names an
+endpoint, the new port. Start at boot, turned on and off from the card,
+enables and disables the unit and leaves the interface up. The spec compares
+public keys and addresses, and the download by its digest, so no private or
+preshared key is in its output.
+`make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=wireguard-peers.spec.ts`.
+
 The warning for a NIC that became a port has unit tests only
 (`wireguardEgressNICs.test.ts`, `WireguardInterfaceCard.test.tsx`,
 `WireguardMutationFeedback.test.tsx`, in `make check-frontend`); no VM spec

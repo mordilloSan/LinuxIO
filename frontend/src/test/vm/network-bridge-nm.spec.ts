@@ -4,13 +4,19 @@ import {
   expect,
   type Page,
   test,
+  ARP_AS_BEFORE,
   type BridgeResult,
+  SECOND_CARD,
+  SECOND_CARD_LINK_FILE,
+  answerArpPerCard,
   bridgeCall,
   rig,
-  signIn,
+  secondCardLinkFile,
+  signInWhenReady,
   signOutIfSignedIn,
   vmDistro,
   vmSsh,
+  writeRootFile,
 } from "./vm";
 
 // LinuxIO's NetworkManager bridge flows on a real NetworkManager
@@ -31,17 +37,12 @@ const ADDRESS = "192.0.2.20";
 const GATEWAY = "192.0.2.1";
 const ROUTE = "198.51.100.0/24";
 const STATIC_ROUTES = [`${ROUTE} via ${GATEWAY}`, `default via ${GATEWAY}`];
-const CARD = "e2e-lan";
+const CARD = SECOND_CARD;
 const BRIDGE = "e2e-br";
 const PORT = `${BRIDGE}-${CARD}`;
 const MGMT_BRIDGE = "e2e-mgmt";
-// Fedora names a card by its slot; a .link file gives the second card a name.
-const LINK_FILE = "/etc/systemd/network/10-e2e-lan.link";
 const PROFILE_FILE =
   "/etc/NetworkManager/system-connections/e2e-lan.nmconnection";
-// Both cards are on one network: only the card that holds an address answers
-// ARP for it (docker-host-ip-wait.spec.ts says why).
-const ARP_FILE = "/etc/sysctl.d/60-e2e-arp.conf";
 // hostbridge.BridgeHandoffConfirmationTimeout, NetworkManager's checkpoint.
 const ROLLBACK_SECONDS = 90;
 
@@ -58,9 +59,6 @@ route-metric=2000
 [ipv6]
 method=disabled
 `;
-
-const writeRootFile = (file: string, text: string) =>
-  vmSsh(`sudo sh -c 'umask 077 && cat > ${file}'`, text);
 
 const out = async (command: string) => (await vmSsh(command)).trim();
 
@@ -158,8 +156,8 @@ async function cleanUp() {
   await rig(["nic-detach"]);
   await removeBridge();
   await vmSsh(
-    `sudo nmcli connection delete ${CARD} >/dev/null 2>&1; sudo rm -f ${PROFILE_FILE} ${LINK_FILE} ${ARP_FILE}; ` +
-      "sudo sysctl -q -w net.ipv4.conf.all.arp_ignore=0 net.ipv4.conf.all.arp_announce=0; " +
+    `sudo nmcli connection delete ${CARD} >/dev/null 2>&1; sudo rm -f ${PROFILE_FILE} ${SECOND_CARD_LINK_FILE}; ` +
+      `${ARP_AS_BEFORE}; ` +
       "sudo udevadm control --reload && sudo nmcli connection reload",
   );
 }
@@ -186,16 +184,10 @@ async function cardWithAddress() {
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   await cleanUp();
-  await writeRootFile(
-    ARP_FILE,
-    "net.ipv4.conf.all.arp_ignore = 1\nnet.ipv4.conf.all.arp_announce = 2\n",
-  );
-  await vmSsh(`sudo sysctl -q -p ${ARP_FILE}`);
+  // Both cards are on one network.
+  await answerArpPerCard();
   const mac = (await rig(["nic-mac"])).trim();
-  await writeRootFile(
-    LINK_FILE,
-    `[Match]\nMACAddress=${mac}\n[Link]\nName=${CARD}\n`,
-  );
+  await writeRootFile(SECOND_CARD_LINK_FILE, secondCardLinkFile(mac));
   await vmSsh("sudo udevadm control --reload");
 });
 
@@ -205,20 +197,6 @@ test.afterAll(async () => {
 });
 
 test.afterEach(async ({ page }) => signOutIfSignedIn(page));
-
-/**
- * Signs in, again until it works: attaching or detaching the card adds or
- * removes a tap device on this host, which makes the browser fail the
- * requests in flight with ERR_NETWORK_CHANGED, and LinuxIO may still be
- * starting after a boot.
- */
-async function signInWhenReady(page: Page) {
-  page.setDefaultTimeout(15_000);
-  await expect(async () => {
-    await signIn(page);
-  }).toPass({ timeout: 90_000 });
-  page.setDefaultTimeout(0);
-}
 
 const handoffData = (result: BridgeResult) =>
   result.data as { state?: string; backend?: string; deadline?: string };

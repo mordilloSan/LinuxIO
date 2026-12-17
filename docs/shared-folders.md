@@ -379,7 +379,11 @@ until a restart (Fedora 45, nfs-utils 2.9.2, 2026-12-10: after the
 capability's Install, `showmount` was refused and both mounts hung). The
 table is there once `exportfs -ra` has run, so the daemon stays up. systemd
 showed the ended daemon as inactive in some runs and as failed in others. A
-server that does not run is left as it is. The start waits for its job, so a
+server that does not run is left as it is, and that is what a
+`systemctl stop` of the daemon leaves: the server's unit requires the
+daemon's (`Requires=nfs-mountd.service` on Ubuntu 26.04, Debian 13 and
+Fedora 45), so it stopped with it (Ubuntu, 2026-12-15), where a daemon that
+ended by itself left the server active. The start waits for its job, so a
 daemon that ends again is a warning in the log and not a success.
 
 ## SELinux
@@ -460,11 +464,44 @@ ACLs and recycle bins, and Samba's user list are the administrator's setup,
 work without LinuxIO and stay, as does an SELinux boolean turned on with the
 [button](#selinux).
 
+## Tests
+
+- The Go tests of `backend/bridge/handlers/shares` cover the access rule and
+  its two writings, the edits of `smb.conf` and `/etc/exports`, Samba's user
+  list, the SMB settings, the SELinux status and the start of the mount
+  daemon, against temporary files and stand-ins for the commands
+  (`make check-backend-quiet`); the dialogs have component tests beside them
+  (`make check-frontend-quiet`).
+- `TestBtrfsSharedFolderIntegration` checks against a real kernel that it
+  decides by the folder's ACL, that the snapshots' folders are root's until
+  opened, and what the recycle bin's sweep keeps and removes
+  (`make test-vm-btrfs`).
+- `shared-folders.spec.ts` works a shared folder in a test VM against a real
+  `smbd`: the access table over SMB and on the host, lock and unlock,
+  earlier versions, the recycle bin and its timer, Time Machine's
+  announcement, the SMB settings, a stale password, a deleted user, and on
+  Fedora the refusal before **Allow Samba** and the access after it.
+- `shares.spec.ts` works the plain shares from the page, reading each result
+  on the VM: an NFS export made, given a second client and made read-only,
+  and removed (`/etc/exports`, `exportfs -s`, `showmount`), on a server whose
+  mount daemon the spec ended first, which the save starts again; an SMB
+  share made, renamed and opened to guests, and removed (`testparm`, and
+  `smbclient -L` for what `smbd` offers after its reload); on Fedora
+  **Allow Samba** (`getsebool` and the policy store), a test that skips
+  itself on Ubuntu and Debian, which have no SELinux; and **Turn off without
+  changing the password** (`pdbedit -L`, with `/etc/shadow` unchanged).
+
+Both specs run on one VM with
+`make test-vm-browser VMS=1 PLAYWRIGHT_ARGS='shared-folders.spec.ts shares.spec.ts'`,
+and `DISTRO=debian` or `DISTRO=fedora` for the other two
+([Development](./development/development.md#browser-specs)).
+
 ## Known limits
 
-- An administrator who stops or masks `nfs-mountd.service` beside a running
+- An administrator who ends or masks `nfs-mountd.service` beside a running
   NFS server has it started again, or a warning in the log, at the next
-  change of an export ([The NFS service](#the-nfs-service)).
+  change of an export ([The NFS service](#the-nfs-service)); one who stops
+  it stops the server too, which is then left as it is.
 - NFS trusts the user and group IDs its clients send, so over NFS the
   access table protects a folder only as well as those machines do.
 - A membership changed outside LinuxIO (`usermod`, `gpasswd` in a terminal)

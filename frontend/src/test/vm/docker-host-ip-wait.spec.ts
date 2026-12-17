@@ -4,13 +4,19 @@ import {
   expect,
   type Page,
   test,
+  ARP_AS_BEFORE,
+  SECOND_CARD,
+  SECOND_CARD_LINK_FILE,
+  answerArpPerCard,
   bridgeCall,
   rig,
-  signIn,
+  secondCardLinkFile,
+  signInWhenReady,
   signOut,
   signOutIfSignedIn,
   vmDistro,
   vmSsh,
+  writeRootFile,
 } from "./vm";
 
 // Docker's wait for published host IPs at a real boot (docs/config-storage.md,
@@ -24,16 +30,13 @@ import {
 const CONTAINER = "e2e-host-ip-wait";
 // TEST-NET-1: nothing on the VMs' network uses it, and no DHCP is involved.
 const ADDRESS = "192.0.2.10";
-const CARD = "e2e-lan";
+const CARD = SECOND_CARD;
 const BRIDGE = "e2e-br";
 const DROP_IN = "linuxio-wait-host-ips.conf";
 const fedora = vmDistro === "fedora";
 
 const NETPLAN_FILE = "/etc/netplan/60-e2e-lan.yaml";
 const HANDOFF_FILE = `/etc/netplan/90-linuxio-handoff-${BRIDGE}.yaml`;
-// Fedora names a card by its slot; a .link file names it as Netplan's
-// set-name does on Ubuntu.
-const LINK_FILE = "/etc/systemd/network/10-e2e-lan.link";
 const PROFILE_FILE =
   "/etc/NetworkManager/system-connections/e2e-lan.nmconnection";
 
@@ -47,12 +50,6 @@ const netplanFile = (mac: string) => `network:
       addresses: [${ADDRESS}/24]
 `;
 
-const linkFile = (mac: string) => `[Match]
-MACAddress=${mac}
-[Link]
-Name=${CARD}
-`;
-
 const profileFile = (mac: string) => `[connection]
 id=${CARD}
 type=ethernet
@@ -64,19 +61,6 @@ address1=${ADDRESS}/24
 [ipv6]
 method=disabled
 `;
-
-// The card is on the first card's network. With Linux's default the VM
-// answers ARP for its SSH address on both cards, the host may send its
-// traffic to this one, and loses the VM, through a whole boot, once the card
-// is gone. So only the card that holds an address answers for it.
-const ARP_FILE = "/etc/sysctl.d/60-e2e-arp.conf";
-const ARP_SETTINGS = `net.ipv4.conf.all.arp_ignore = 1
-net.ipv4.conf.all.arp_announce = 2
-`;
-
-/** Writes a root-only file in the VM. */
-const writeRootFile = (file: string, text: string) =>
-  vmSsh(`sudo sh -c 'umask 077 && cat > ${file}'`, text);
 
 // Loads the card's configuration without touching the first card, which
 // carries the VM's SSH connection: no netplan apply, no NetworkManager restart.
@@ -94,10 +78,9 @@ async function cleanUp() {
   await vmSsh(
     `sudo docker rm -f ${CONTAINER} >/dev/null 2>&1; ` +
       (fedora
-        ? `sudo nmcli connection delete ${BRIDGE} ${BRIDGE}-${CARD} ${CARD} >/dev/null 2>&1; sudo rm -f ${PROFILE_FILE} ${LINK_FILE}; `
+        ? `sudo nmcli connection delete ${BRIDGE} ${BRIDGE}-${CARD} ${CARD} >/dev/null 2>&1; sudo rm -f ${PROFILE_FILE} ${SECOND_CARD_LINK_FILE}; `
         : `sudo rm -f ${NETPLAN_FILE} ${HANDOFF_FILE}; `) +
-      `sudo ip link del ${BRIDGE} 2>/dev/null; sudo rm -f ${ARP_FILE}; ` +
-      "sudo sysctl -q -w net.ipv4.conf.all.arp_ignore=0 net.ipv4.conf.all.arp_announce=0",
+      `sudo ip link del ${BRIDGE} 2>/dev/null; ${ARP_AS_BEFORE}`,
   );
   await reloadNetwork();
 }
@@ -129,11 +112,10 @@ const runContainer = () =>
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   await cleanUp();
-  await writeRootFile(ARP_FILE, ARP_SETTINGS);
-  await vmSsh(`sudo sysctl -q -p ${ARP_FILE}`);
+  await answerArpPerCard();
   const mac = (await rig(["nic-mac"])).trim();
   if (fedora) {
-    await writeRootFile(LINK_FILE, linkFile(mac));
+    await writeRootFile(SECOND_CARD_LINK_FILE, secondCardLinkFile(mac));
     await writeRootFile(PROFILE_FILE, profileFile(mac));
   } else {
     await writeRootFile(NETPLAN_FILE, netplanFile(mac));
@@ -233,21 +215,6 @@ async function dockerStart() {
 
 const blame = () =>
   vmSsh("systemd-analyze blame | grep -E ' docker.service$' || true");
-
-/**
- * Signs in, again until it works: LinuxIO may still be starting after a boot,
- * and attaching or detaching the card adds or removes a tap device on this
- * host, which makes the browser fail the requests in flight about a second
- * later with ERR_NETWORK_CHANGED. Each try is bounded, since one whose page
- * never loaded would wait for ever.
- */
-async function signInWhenReady(page: Page) {
-  page.setDefaultTimeout(15_000);
-  await expect(async () => {
-    await signIn(page);
-  }).toPass({ timeout: 90_000 });
-  page.setDefaultTimeout(0);
-}
 
 /** The "Wait for published host IPs" block of the Docker settings. */
 async function openSetting(page: Page) {

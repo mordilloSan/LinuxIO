@@ -152,6 +152,21 @@ after a change that issues ioctls).
   file and says nothing ([Jobs](../jobs.md#scheduled-runs)). Every check of
   a saved output now prints what the hook said when it is empty
   (`scheduledOutput`), so the next full run confirms it or names the step.
+- **checked**: on a host NetworkManager configures, a connection disabled
+  from the Network page cannot be enabled there again. The switch calls
+  `nmcli device disconnect`, which leaves the card's link up, and the page's
+  state of a card is read from the link alone (`interfaceState` in
+  `backend/bridge/handlers/network/network.go`: up and running is 100,
+  "Connected"), never from NetworkManager. So the card shows as connected
+  with no address, its switch stays on "Enabled", and a second press
+  disables again; `nmcli connection up` at the console is the way back. Seen
+  on Fedora 45 in `network-interfaces.spec.ts` (2026-12-15): after the
+  press, `nmcli` gives the device as `30 (disconnected)`, `ip` gives
+  `UP,LOWER_UP`, and the switch still reads "Connection: Enabled" 15 s
+  later; the test that enables from the page skips itself there. Netplan
+  hosts are not affected, since there the switch takes the link down. The
+  fix asks NetworkManager for the device's state where it manages the card,
+  on a route every network page polls each second.
 
 ## Tests that are missing
 

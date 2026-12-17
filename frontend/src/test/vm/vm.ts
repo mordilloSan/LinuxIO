@@ -323,6 +323,20 @@ export async function stopAptRuns() {
     .not.toMatch(/^(active|activating|deactivating|reloading)$/m);
 }
 
+/** Installs wireguard-tools where the VM has no wg-quick. It stays installed. */
+export async function installWireguardTools() {
+  if (vmDistro === "fedora") {
+    await vmSsh(
+      "command -v wg-quick >/dev/null || sudo dnf install -y -q wireguard-tools",
+    );
+  } else {
+    await stopAptRuns();
+    await vmSsh(
+      "command -v wg-quick >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard-tools >/dev/null",
+    );
+  }
+}
+
 export interface JobRecord {
   id: string;
   route: string;
@@ -488,6 +502,56 @@ export async function signInSettled(page: Page, login?: Login) {
   await page.waitForTimeout(2_000);
 }
 
+/**
+ * Signs in, again until it works: attaching or detaching the second card adds
+ * or removes a tap device on this host, which makes the browser fail the
+ * requests in flight about a second later with ERR_NETWORK_CHANGED, and
+ * LinuxIO may still be starting after a boot. Each try is bounded, since one
+ * whose page never loaded would wait for ever.
+ */
+export async function signInWhenReady(page: Page) {
+  page.setDefaultTimeout(15_000);
+  await expect(async () => {
+    await signIn(page);
+  }).toPass({ timeout: 90_000 });
+  page.setDefaultTimeout(0);
+}
+
+/** Writes a root-only file in the VM. */
+export const writeRootFile = (file: string, text: string) =>
+  vmSsh(`sudo sh -c 'umask 077 && cat > ${file}'`, text);
+
+/** The name the specs give the second network card (the rig's nic-attach). */
+export const SECOND_CARD = "e2e-lan";
+// Fedora names a card by its slot; a .link file names it as Netplan's
+// set-name does on Ubuntu and Debian.
+export const SECOND_CARD_LINK_FILE = "/etc/systemd/network/10-e2e-lan.link";
+export const secondCardLinkFile = (mac: string) => `[Match]
+MACAddress=${mac}
+[Link]
+Name=${SECOND_CARD}
+`;
+
+const ARP_FILE = "/etc/sysctl.d/60-e2e-arp.conf";
+
+/**
+ * For before nic-attach. The second card is on the first card's network.
+ * With Linux's default the VM answers ARP for its SSH address on both cards,
+ * the host may send its traffic to the second, and loses the VM, through a
+ * whole boot, once that card is gone. So only the card that holds an address
+ * answers for it.
+ */
+export async function answerArpPerCard() {
+  await writeRootFile(
+    ARP_FILE,
+    "net.ipv4.conf.all.arp_ignore = 1\nnet.ipv4.conf.all.arp_announce = 2\n",
+  );
+  await vmSsh(`sudo sysctl -q -p ${ARP_FILE}`);
+}
+
+/** The VM's command that undoes answerArpPerCard, for a spec's clean-up. */
+export const ARP_AS_BEFORE = `sudo rm -f ${ARP_FILE}; sudo sysctl -q -w net.ipv4.conf.all.arp_ignore=0 net.ipv4.conf.all.arp_announce=0`;
+
 /** Signs out unless the page is closed or already on the sign-in page. */
 export async function signOutIfSignedIn(page: Page) {
   const url = page.isClosed() ? "" : page.url();
@@ -629,6 +693,42 @@ export const trayJob = (tray: Locator, text: string | RegExp) =>
     .filter({
       hasNot: tray.page().getByRole("button", { name: "Dismiss alert" }),
     });
+
+// The dashboard's Memory overflow dialog (docs/memory.md, "The dialog"), for
+// swap-files.spec.ts and memory-swap.spec.ts.
+export const overflowDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Memory overflow" });
+
+export const swapFiles = (page: Page) =>
+  overflowDialog(page).getByRole("list", { name: "Swap files" });
+
+/** Signs in and opens the dialog from the Swap row of the dashboard's Memory card. */
+export async function openOverflowDialog(page: Page) {
+  await signIn(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit Swap", exact: true }).click();
+  await expect(overflowDialog(page)).toBeVisible();
+  // The rows show once the status is read.
+  await expect(swapFiles(page)).toBeVisible({ timeout: 30_000 });
+}
+
+/** The VM's swap areas by path, each with its size in KiB as /proc/swaps gives it. */
+export async function procSwaps(): Promise<Record<string, number>> {
+  const out = await vmSsh("tail -n +2 /proc/swaps");
+  return Object.fromEntries(
+    out
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const fields = line.trim().split(/\s+/);
+        return [fields[0], Number(fields[2])];
+      }),
+  );
+}
+
+/** The swap lines of the VM's /etc/fstab, as written. */
+export const fstabSwapLines = async () =>
+  (await vmSsh(`awk '$3 == "swap"' /etc/fstab`)).split("\n").filter(Boolean);
 
 // Root scripts for capability-install.spec.ts and swap-files.spec.ts.
 // Fedora's clean image has zram-generator and zram-generator-defaults, whose

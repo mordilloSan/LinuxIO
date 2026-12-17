@@ -383,6 +383,14 @@ Automated coverage includes:
 - NetworkManager dynamic-IPv6 pinning, IPv4-only handoff verification, the
   ifupdown recipe in both flows, and hook-aware firewall warnings.
 
+In the test VMs, `network-interfaces.spec.ts` presses the Network page's
+Create bridge on a second card with no address, through Netplan on Ubuntu
+and Debian and NetworkManager on Fedora, and reads the port and the saved
+configuration (`netplan get`, `nmcli`); it then deletes the libvirt hook on a
+host whose firewall drops bridged traffic and presses Restore in that dialog,
+and reads the file's mode, owner and content. Those VMs have no libvirt, so
+the daemons' restart is not checked there.
+
 Runtime verification still pending on representative hosts (unit tests,
 browser fixtures and WSL do not establish host-IP migration or guest LAN
 connectivity):

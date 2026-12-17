@@ -1116,10 +1116,10 @@ that says so. A change made and undone before a run ends is not seen.
 ### What skips, and why
 
 A test that a distribution cannot run skips itself there and says why, and a
-run's totals count it. Every skip today is for something the distribution or
-its kernel does not have (Ubuntu 26.04, Debian 13, Fedora 45, 2026-12-08); a
-skip for a test nobody has written for a distribution yet goes in
-[the plan](../TODO/e2e-testing.md) as well.
+run's totals count it. Every skip today but the last below is for something
+the distribution or its kernel does not have (Ubuntu 26.04, Debian 13, Fedora
+45, 2026-12-08); a skip for a test nobody has written for a distribution yet
+goes in [the plan](../TODO/e2e-testing.md) as well.
 
 Three specs take a Fedora difference into the test so that they run there:
 `jobs-phase2.spec.ts` builds its packages as signed RPMs (Fedora's rpm
@@ -1127,7 +1127,10 @@ installs nothing unsigned), `swap-files.spec.ts` first takes away Fedora's
 default zram and works on its btrfs root, and the copy of
 `jobs-phase5a.spec.ts` is of random data onto a filesystem of its own, since
 on Fedora's btrfs a copy within one filesystem is a clone and zeros compress
-to nothing, and either ends too soon to leave a record.
+to nothing, and either ends too soon to leave a record. One does it for the
+other two: `memory-swap.spec.ts` moves a swap file, which LinuxIO offers only
+on btrfs, so on Ubuntu and Debian it makes a btrfs filesystem on a data disk
+and mounts a subvolume of it on LinuxIO's swap folder, and skips nothing.
 
 The thing under test does not exist there:
 
@@ -1136,6 +1139,8 @@ The thing under test does not exist there:
 | Ubuntu, Debian | The five tests of `network-bridge-nm.spec.ts` | They are LinuxIO's bridge handoff through NetworkManager, which owns the network on Fedora. Ubuntu and Debian render theirs with Netplan, and that path is the fourth test of `docker-host-ip-wait.spec.ts` |
 | Ubuntu, Debian | The last step of `jobs-update.spec.ts` | It checks that an update loads the package's SELinux module. The DEB carries none: those two run AppArmor |
 | Fedora | `jobs-needrestart.spec.ts` | needrestart is a Debian and Ubuntu tool that apt runs after an install; Fedora has neither it nor the hook |
+| Ubuntu, Debian | "Allow Samba turns the SELinux boolean on, now and for the next boot" in `shares.spec.ts` | SELinux is Fedora's. Ubuntu and Debian run AppArmor, so the Shares page has no notice and no button to press |
+| Fedora | "Optional at boot is written for the card and taken back" in `network-interfaces.spec.ts` | The setting is Netplan's `optional`. A NetworkManager profile has none, and the page shows no switch for a card it configures |
 | Fedora | The cancel test of `capability-install.spec.ts` | Fedora's PackageKit backend (dnf5) does nothing on a cancel and runs the install to its end, so there is no cancelled install to check ([Jobs](../jobs.md), Known limits) |
 | Ubuntu, Debian | `TestSwapFileMoveIntegration`, and the compressed-folder case of `TestSwapFileBlocksIntegration` | Both are about a swap file on btrfs, and those two have an ext4 root |
 
@@ -1145,6 +1150,12 @@ The kernel does not do it:
 |---|---|---|
 | Debian | "a scrub in a frozen job host goes on by itself" in `jobs-phase3b.spec.ts` | Before kernel 6.19 a frozen job host does not interrupt a scrub, so there is nothing to recover from; Debian 13 has 6.12 |
 | Fedora | `TestBtrfsReplaceReadOnlyIntegration` | It needs the kernel to force a pool read-only when the new disk of a replace goes. Fedora's 7.3 marks the disk missing and keeps the pool writable, which the suite's SCSI legs cover |
+
+A bug of LinuxIO's stands in the way, and the skip goes when it is fixed:
+
+| Where | What skips | Why |
+|---|---|---|
+| Fedora | "the connection switch brings the card back" in `network-interfaces.spec.ts` | The page shows a card that NetworkManager disconnected as enabled, so its switch only disables again ([Backlog](../TODO/backlog.md#visible-bugs)). The test before it disables the card from the page and connects it again with `nmcli` |
 
 ### Browser specs
 
@@ -1321,6 +1332,23 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   transient unit. Each case reads the address, the bridge port, the profiles
   and NetworkManager's checkpoints with `ip`, `nmcli` and `busctl`. It detaches
   the card and removes its files and profiles.
+- `network-interfaces.spec.ts` presses the Network page's own controls on the
+  same second card, which starts with the address `192.0.2.30`: Automatic
+  (the card takes a lease on the first card's network), Manual with
+  `192.0.2.31`, a gateway, a DNS server and an MTU of 1400, "Optional at
+  boot", the connection switch, Create bridge on the card left with no
+  address (`e2e-br`), and the Restore of the libvirt hook in that dialog
+  ([VM Bridge Networking](../vm-bridge-networking.md#tests)). It reads each
+  result with `ip` and with `netplan get` or `nmcli`. While the card is
+  attached an iptables rule in the guest drops SSH that comes in on it: on
+  DHCP the card holds an address the rig would otherwise take for the VM's
+  when the first one missed an answer, and lose with the card. On Ubuntu and
+  Debian each save is a `netplan apply`, which has the first card ask for its
+  lease again, as above; the spec does not reboot. The VM's Docker does not
+  load `br_netfilter`, without which the dialog says nothing of the hook, so
+  the hook's test loads it and unloads it; the VM has no libvirt, so the
+  restart of its daemons is not seen there. The spec detaches the card and
+  removes its files, the bridge and its profiles and the rule.
 - `docker-shutdown.spec.ts` is the reboot test of stopping containers before
   shutdown ([Docker Shutdown](../docker-shutdown.md)). It turns live restore and
   the setting on from the page, runs three busybox containers (an
@@ -1346,6 +1374,16 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   page's button turn it on ([SELinux](../shared-folders.md#selinux)). The
   shared folder's users and folder are removed; the packages, the boolean and
   the stopped rsync module's configuration stay until the VM is reverted.
+- `shares.spec.ts` makes, changes and removes a plain NFS export and a plain
+  SMB share of two folders it makes in `/srv`, from the Shares page's
+  **Share an existing folder**, and reads each on the VM
+  ([Shared Folders](../shared-folders.md#tests)). It installs the NFS and
+  Samba servers, which stay, with `rpcbind`, `nfs-server` and Samba running,
+  and ends the NFS mount daemon with `systemctl kill` before the first save,
+  which starts it again. On Fedora it turns `samba_export_all_rw` off, has
+  **Allow Samba** turn it on, and turns it off again when it ends. A user it
+  adds to Samba's list is taken out from the Accounts page; the user and the
+  folders go when it ends.
 - `accounts.spec.ts` creates a group and a user from the Accounts page,
   edits the user and changes its password, locks and unlocks it, takes it
   out of the group and puts it back, ends the session of the user signed in
@@ -1369,6 +1407,17 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   Ubuntu and Debian it leaves the VM with no swap and no zram tool; on Fedora
   it first takes the default zram away and at the end puts it back, as the
   clean image has it.
+- `memory-swap.spec.ts` sets the eagerness slider, drains and moves a swap
+  file from the same dialog ([Memory overflow](../memory.md#tests)). It
+  makes a 256 MiB swap file with a line in `/etc/fstab`: `/swap.img` on
+  Fedora, where it also turns the default zram off, and on Ubuntu and Debian
+  on a btrfs filesystem it makes on `vdb`, mounted on `/srv/e2e-memory-swap`
+  with a subvolume of it on `/var/lib/linuxio/swap`, since Move is offered
+  only on btrfs. A transient unit, `linuxio-e2e-parked.service`, holds 64 MiB
+  of data that the tests park in swap. At the end it removes the swap files
+  and their lines, unmounts and wipes the disk, puts `vm.swappiness` and
+  `/etc/sysctl.d/90-linuxio-memory.conf` back as they were, and starts
+  Fedora's zram again.
 - `indexer.spec.ts` presses Index filesystem and follows the scan unit
   (`linuxio-indexer-index.service`) to its result, which is the one path from
   the page through the bridge and systemd to the scanner and the daemon
@@ -1402,6 +1451,19 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   units for the reboot, enabling them again after it (their names are kept in
   `/var/tmp/wge2e-docker-disabled` meanwhile, for the clean-up of the next run
   after one that was cut short); forwarding is on when it ends.
+- `wireguard-peers.spec.ts` presses the WireGuard page's controls for an
+  interface that exists ([WireGuard Interfaces](../wireguard.md#tests)). It
+  makes an interface `wgpeers` with one device through the route (port
+  51997, `10.96.0.1/24`), then from the page adds a device, edits it, turns
+  it off and on, downloads its configuration and deletes it; changes the
+  interface's address, DNS, MTU and port in its edit dialog, which restarts
+  it; and turns start at boot on and off. It reads the `[Peer]` sections of
+  `/etc/wireguard/wgpeers.conf` and the exported files as root and prints
+  public keys and addresses only, with `wg show`, `ip`, `iptables -S` and
+  `systemctl`. It does not reboot. It installs `wireguard-tools`, which
+  stays, and removes the interface, its unit's state, its files, its
+  firewall rules and `/etc/sysctl.d/90-linuxio-wireguard.conf`; IPv4
+  forwarding stays on, as LinuxIO left it.
 - `docker-actions.spec.ts` has the Docker routes the other Docker specs
   leave out ([Docker Updates](../docker-updates.md#tests)). From the page: a
   container's command edited in its details, which recreates it; a container

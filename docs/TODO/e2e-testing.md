@@ -12,8 +12,8 @@ This file is the plan for the rest. An item is deleted when it lands.
 A run writes the routes no spec completed so far to
 `.cache/vm-routes/<distribution>/never-completed.txt`
 ([Development](../development/development.md#routes-a-run-completed)). On
-Ubuntu, on 2026-12-10, the specs completed 167 of the 219 mutation routes, 7
-of the 13 duplex routes and 109 of the 140 call routes. The root suites call
+Ubuntu, on 2026-12-15, the specs completed 190 of the 219 mutation routes, 7
+of the 13 duplex routes and 112 of the 140 call routes. The root suites call
 the Go code of many of the others (btrfs above all) and count for nothing
 there: what is missing is the route as a page calls it, with its privilege
 check, its job and its record.
@@ -22,36 +22,23 @@ The mutation routes left, by area, in the order to write their specs. Each
 spec presses the page's own control where there is one, reads the result on
 the VM itself, and puts back what it changed.
 
-1. **Network, 9.** On the second card the rig attaches (`nic-attach`), never
-   on the card the browser reaches the VM through: `set_ipv4`,
-   `set_ipv4_manual`, `set_ipv6`, `set_mtu`, `set_optional`,
-   `enable_connection`, `disable_connection`, `create_bridge`,
-   `restore_bridge_hook`.
-2. **Shares, 8.** The NFS and Samba shares outside a shared folder
-   (`create_`, `update_` and `delete_` of each), `remove_samba_user`, and
-   `allow_selinux`, which `shared-folders.spec.ts` presses on Fedora only.
-   The NFS share's spec stops `nfs-mountd.service` beside a running server
-   first, to check that the save starts it again
-   ([Shared Folders](../shared-folders.md#the-nfs-service)).
-3. **WireGuard, 5.** `add_peer`, `update_peer`, `remove_peer`,
-   `update_interface`, `disable_interface`.
-4. **Memory, 3.** `set_swappiness`, `drain_swap`, `move_swap_file` (the
-   root suite covers their Go code).
-5. **The rest, 27.** `alerts.dismiss`, `alerts.mark_seen`,
+1. **Network, 1.** `set_ipv6`, which no page calls: the interface card has
+   no IPv6 control, so there is nothing to press, and a spec waits for one
+   (`network-interfaces.spec.ts` completes the other eight on the second
+   card). On Fedora `enable_connection` is left too: the test skips itself
+   there until the page stops showing a card NetworkManager disconnected as
+   enabled ([Backlog](./backlog.md#visible-bugs)).
+2. **The rest, 17.** `alerts.dismiss`, `alerts.mark_seen`,
    `alerts.test_notifications`; `monitoring.set_config`,
    `monitoring.restart`, `monitoring.refresh_smart`,
    `monitoring.maintain_database`; `power.set_profile`, `power.start`,
    `power.disable`; `indexer.set_config`, `indexer.set_timer_interval`;
    `system.dismiss_failed_login_alert`, `system.dismiss_unclean_shutdown`;
-   `config.set_ui`; `schedules.disable`; `updates.apply_offline_updates`;
-   `virt.reboot` and `virt.shutdown`, which need a guest that answers ACPI,
-   and `virt.template_download` and `virt.template_delete`, which download
-   an image; and the six `assistant.*` plugin and marketplace routes, which
-   need the Claude CLI signed in and stay the owner's to run.
+   `config.set_ui`; `schedules.disable`; `updates.apply_offline_updates`.
 
 The duplex routes left are the log followers (`docker.logs.follow_all`,
-`logs.general.follow`), `container.open`, `virt.console_open`,
-`filebrowser.download_stream` and `assistant.open`.
+`logs.general.follow`), `container.open`, `virt.console_open` and
+`filebrowser.download_stream`.
 
 ## The journal check reads no LinuxIO error
 
@@ -61,15 +48,18 @@ one on purpose (a refused request, a killed job host). To add it, each such
 spec first needs its expected lines in `allowedJournal`; then the check
 can read priority 3 of the `linuxio-*` identifiers.
 
-## Nothing runs the VM suites on a schedule
-
-`make test-vm-all` is run by hand. GitHub's hosted runners have no nested
-KVM to count on, so a scheduled run needs a self-hosted runner on a machine
-with libvirt, or a systemd timer on the owner's machine that runs the target
-and reports its recap. Not decided.
-
 ## Not planned
 
+- Ten mutation routes and one duplex route stay out of the specs, so the
+  count of routes completed stops short of them (owner, 2026-12-15): the six
+  `assistant.*` plugin and marketplace routes and `assistant.open`, which
+  need the Claude CLI signed in; `virt.reboot` and `virt.shutdown`, which
+  need a guest that answers ACPI; and `virt.template_download` and
+  `virt.template_delete`, which download an image.
+- A scheduled run of the VM suites: `make test-vm-all` stays run by hand. A
+  release merges only with its six runs on record
+  ([Releases](../development/releases.md#the-vm-test-record)), which is
+  enough (owner, 2026-12-15).
 - A second browser suite that signs in on the developer's own host: the VM
   specs sign in for real, on a machine that can be thrown away.
 - More distributions, and Cockpit's test framework: see

@@ -4,9 +4,13 @@ import {
   test,
   FEDORA_ZRAM_REMOVE,
   FEDORA_ZRAM_RESTORE,
-  signIn,
+  fstabSwapLines,
+  openOverflowDialog,
+  overflowDialog,
+  procSwaps,
   signOutIfSignedIn,
   stopAptRuns,
+  swapFiles,
   vmDistro,
   vmSsh,
 } from "./vm";
@@ -110,24 +114,6 @@ fi
 systemctl disable --now zramswap.service 2>/dev/null
 `;
 
-/** The VM's swap areas by path, each with its size in KiB as /proc/swaps gives it. */
-async function procSwaps(): Promise<Record<string, number>> {
-  const out = await vmSsh("tail -n +2 /proc/swaps");
-  return Object.fromEntries(
-    out
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const fields = line.trim().split(/\s+/);
-        return [fields[0], Number(fields[2])];
-      }),
-  );
-}
-
-/** The swap lines of the VM's /etc/fstab, as written. */
-const fstabSwapLines = async () =>
-  (await vmSsh(`awk '$3 == "swap"' /etc/fstab`)).split("\n").filter(Boolean);
-
 const fstabSum = async () =>
   (await vmSsh("sha256sum /etc/fstab")).split(" ")[0];
 
@@ -150,27 +136,11 @@ const swapJournal = async (since: string) =>
 
 const vmClock = async () => (await vmSsh("date +%s")).trim();
 
-const overflowDialog = (page: Page) =>
-  page.getByRole("dialog", { name: "Memory overflow" });
-
-const swapFiles = (page: Page) =>
-  overflowDialog(page).getByRole("list", { name: "Swap files" });
-
 const ownRow = (page: Page) =>
   swapFiles(page).getByRole("listitem").filter({ hasText: OWN });
 
 const toastOf = (page: Page, text: string | RegExp) =>
   page.locator("[data-sonner-toast]").filter({ hasText: text });
-
-/** Signs in and opens the dialog from the Swap row of the dashboard's Memory card. */
-async function openOverflowDialog(page: Page) {
-  await signIn(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "Edit Swap", exact: true }).click();
-  await expect(overflowDialog(page)).toBeVisible();
-  // The rows show once the status is read.
-  await expect(swapFiles(page)).toBeVisible({ timeout: 30_000 });
-}
 
 /**
  * Keeps every name the task tray's peek gives its running job from now on.

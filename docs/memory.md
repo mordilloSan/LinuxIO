@@ -1831,7 +1831,30 @@ a row with Resize and Remove.
   the same steps run on a btrfs root, and puts it back at the end. Run it
   with `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=swap-files.spec.ts`. A
   cancel from the tray, a resize with data parked on
-  the file, Move and a session without sudo are not in it.
+  the file and a session without sudo are not in it.
+- `frontend/src/test/vm/memory-swap.spec.ts` presses the dialog's other
+  three controls, on a 256 MiB swap file on btrfs that `/etc/fstab` names,
+  and reads each result in the VM. Three arrow keys on the slider are one
+  save: `/proc/sys/vm/swappiness` and the drop-in hold the new value, and
+  `sysctl --system` brings it back after the live value was set to the old
+  one. Bring back to memory, with a transient unit's 64 MiB of random data
+  parked on the file (about 50 MiB of it, the unit's limits lifted so that
+  the dialog does not ask first): the file still swaps at its size with
+  nothing in use, the unit runs with none of its data in swap, and
+  `/etc/fstab` is as it was. Move, with the data parked again: the step's
+  two lines, then LinuxIO's file at 256 MiB, `0600`, in a folder whose inode
+  is a subvolume's, alone in `/proc/swaps` and in the swap lines of
+  `/etc/fstab`, the old file gone and the unit still running with its data.
+  On Fedora the file is `/swap.img` on the btrfs root, with the default zram
+  turned off for the tests, since with both on the banner offers the choice
+  between them and no drain. On Ubuntu and Debian, whose root is ext4, the
+  first data disk is a btrfs filesystem with a subvolume mounted on
+  `/var/lib/linuxio/swap`, where LinuxIO makes its file (the kind of the
+  filesystem is read on the folder itself, `openOwnSwapDir`), and its top
+  level beside it holds the old file, so Move is offered there too. Run it
+  with `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=memory-swap.spec.ts`. The
+  drain's step for a cgroup at risk, a drain that is refused and a failed
+  Move are not in it.
 
 ## Known limits
 

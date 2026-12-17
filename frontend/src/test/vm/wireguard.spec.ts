@@ -5,10 +5,10 @@ import {
   type Page,
   test,
   bridgeCall,
+  installWireguardTools,
   rig,
   signIn,
   signOutIfSignedIn,
-  stopAptRuns,
   vmDistro,
   vmSsh,
 } from "./vm";
@@ -222,16 +222,7 @@ const cleanUp = async () => {
 
 test.beforeAll(async () => {
   test.setTimeout(600_000);
-  if (vmDistro === "fedora") {
-    await vmSsh(
-      "command -v wg-quick >/dev/null || sudo dnf install -y -q wireguard-tools",
-    );
-  } else {
-    await stopAptRuns();
-    await vmSsh(
-      "command -v wg-quick >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard-tools >/dev/null",
-    );
-  }
+  await installWireguardTools();
   await cleanUp();
 });
 
