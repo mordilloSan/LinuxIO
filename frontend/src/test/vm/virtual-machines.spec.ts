@@ -27,7 +27,8 @@ import {
 // untouched.
 //
 // The tests build on each other: create (left shut off), start, suspend,
-// resume and force off, autostart and edit, then delete keeping the disk and
+// resume and force off, the console of the VM started again
+// (virt.console_open), autostart and edit, then delete keeping the disk and
 // delete the disk from the Disks tab. After each step the spec asks libvirt on
 // the VM (virsh domstate, dominfo, list) and not only the page.
 //
@@ -230,6 +231,50 @@ test("starts the VM, suspends and resumes it, and forces it off", async ({
   await stateIs("shut off");
   await expect(button("Start")).toBeEnabled(WAIT);
   await expect(button("Edit")).toBeEnabled(WAIT);
+});
+
+test("the console attaches to the running VM's screen and lets go when it is closed", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  // The clients of the VNC server QEMU runs for the guest's screen.
+  const vncClients = async () =>
+    Number(
+      await vmSsh(
+        `sudo virsh qemu-monitor-command ${NAME} '{"execute":"query-vnc"}' | jq '.return.clients | length'`,
+      ),
+    );
+  await signIn(page);
+  await page.goto(`/vm/machines/${NAME}`);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+
+  await button("Start").click();
+  await stateIs("running");
+  expect(await vncClients()).toBe(0);
+
+  await button("Console").click(WAIT);
+  const dialog = page.getByRole("dialog").filter({ hasText: NAME });
+  // noVNC says Connected once QEMU and it have agreed on a version and a
+  // security type and QEMU has sent the screen's size: bytes both ways. The
+  // guest sits in its firmware and reads no keys, so none are sent.
+  await expect(dialog.getByText("Connected", { exact: true })).toBeVisible(
+    WAIT,
+  );
+  await expect.poll(vncClients, WAIT).toBe(1);
+  await expect(dialog.locator("canvas")).toBeVisible();
+
+  // In a window under 1800 px wide, the test's 1280 included, the dialog's
+  // right side is off the screen, its Close button with it
+  // (docs/TODO/backlog.md, Visible bugs). Escape closes it as long as the
+  // guest's screen has not been clicked and taken the keyboard.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect.poll(vncClients, WAIT).toBe(0);
+
+  await button("Force off").click();
+  await stateIs("shut off");
+  await expect(button("Start")).toBeEnabled(WAIT);
 });
 
 test("turns autostart on and off and edits the shut-off VM", async ({

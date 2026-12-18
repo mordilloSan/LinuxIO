@@ -90,7 +90,9 @@ export const routesDir = path.resolve(
 // pattern it greps for. It reads up to now and no further: a spec that moved
 // the clock ahead and back leaves lines dated later, which the test running
 // when that time comes is shown. The second it runs in is the next check's,
-// so no line is read twice.
+// so no line is read twice. Last, the Error lines of LinuxIO's own programs,
+// as "<program>: <message>", which the check collects and does not fail on
+// yet (docs/TODO/e2e-testing.md).
 const JOURNAL_CHECK = String.raw`
 since=$1
 now=$(date +%s)
@@ -101,6 +103,9 @@ echo ---
 journalctl -q --since "@$since" --until "@$now" --no-pager -o short-iso -g 'avc:\s+denied|apparmor="DENIED"|code=dumped|dumped core|segfault at|^panic: |^fatal error: ' 2>/dev/null
 [ ! -r /var/log/audit/audit.log ] ||
   awk -F'[(.]' -v t="$since" -v n="$now" '/^type=(USER_)?AVC / && /denied/ && $2 >= t && $2 < n' /var/log/audit/audit.log
+echo ===
+journalctl -q --since "@$since" --until "@$now" -p 3 -o json --output-fields=SYSLOG_IDENTIFIER,MESSAGE 2>/dev/null |
+  jq -r 'select((.SYSLOG_IDENTIFIER // "") | startswith("linuxio")) | "\(.SYSLOG_IDENTIFIER): \(.MESSAGE | tostring)"'
 true
 `;
 
@@ -264,7 +269,8 @@ export const test = base.extend<
         if (failed) return; // the VM a failed test left may not answer
         throw error;
       }
-      const [head, tail = ""] = out.split("\n---\n");
+      const [head, rest = ""] = out.split("\n---\n");
+      const [tail = "", errors = ""] = rest.split(/^===\n/m);
       const [now, ...routes] = head.trim().split("\n");
       journalMark.since = now;
       // A file's afterAll runs after its last check, so what it logs is read
@@ -278,15 +284,22 @@ export const test = base.extend<
         path.join(folder, `${testInfo.testId}.txt`),
         routes.join("\n"),
       );
-      const trouble = tail
-        .split("\n")
-        .filter(
-          (line) =>
-            line.trim() &&
-            !DISTRIBUTION_NOISE.test(line) &&
-            !allowedJournal?.test(line) &&
-            !before?.test(line),
-        );
+      const unexpected = (lines: string) =>
+        lines
+          .split("\n")
+          .filter(
+            (line) =>
+              line.trim() &&
+              !DISTRIBUTION_NOISE.test(line) &&
+              !allowedJournal?.test(line) &&
+              !before?.test(line),
+          );
+      // Written also when empty, so a test run again takes its old lines away.
+      await writeFile(
+        path.join(folder, `${testInfo.testId}.errors`),
+        unexpected(errors).join("\n"),
+      );
+      const trouble = unexpected(tail);
       if (trouble.length === 0) return;
       if (failed) {
         // Beside the failure, not in place of it.

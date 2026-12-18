@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
 import {
   expect,
   test,
@@ -8,7 +11,9 @@ import {
 } from "./vm";
 
 // The file browser's file operations, driven the way a person does and
-// checked on the VM: Compress (filebrowser.compress) as ZIP and as TAR.GZ,
+// checked on the VM: Download of one file, which the bridge streams as it is
+// (filebrowser.download_stream; a folder's archive is in jobs-phase2),
+// Compress (filebrowser.compress) as ZIP and as TAR.GZ,
 // "Extract to new folder" (filebrowser.extract), Cut and Paste into another
 // folder (filebrowser.move_batch), Delete permanently
 // (filebrowser.delete_batch; the plain Delete is filebrowser.trash_batch,
@@ -28,6 +33,9 @@ const ALPHA = `alpha-${ID}.txt`;
 const BETA = `beta-${ID}.txt`;
 const GAMMA = `gamma-${ID}.txt`;
 const INNER = `inner-${ID}.txt`;
+// Larger than one frame of the download stream, so its frames must arrive
+// whole and in order.
+const BIG = `big-${ID}.bin`;
 
 const hashes: Record<string, string> = {};
 
@@ -56,9 +64,11 @@ test.beforeAll(async () => {
       `printf 'alpha %s\\n' ${ID} > ${FOLDER}/${ALPHA} && ` +
       `printf 'beta %s\\n' ${ID} > ${FOLDER}/${BETA} && ` +
       `printf 'gamma %s\\n' ${ID} > ${FOLDER}/${GAMMA} && ` +
-      `printf 'inner %s\\n' ${ID} > ${FOLDER}/sub/${INNER}`,
+      `printf 'inner %s\\n' ${ID} > ${FOLDER}/sub/${INNER} && ` +
+      `head -c 5000000 /dev/urandom > ${FOLDER}/${BIG}`,
   );
   for (const [name, file] of [
+    [BIG, `${FOLDER}/${BIG}`],
     [ALPHA, `${FOLDER}/${ALPHA}`],
     [BETA, `${FOLDER}/${BETA}`],
     [GAMMA, `${FOLDER}/${GAMMA}`],
@@ -77,6 +87,22 @@ test.afterAll(async () => {
 
 test.afterEach(async ({ page }) => {
   await signOutIfSignedIn(page);
+});
+
+test("one file is downloaded with the content it has on the VM", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openFolder(page);
+
+  await entry(page, BIG).click({ button: "right" });
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe(BIG);
+  const content = await readFile(await download.path());
+  expect(content).toHaveLength(5_000_000);
+  expect(createHash("sha256").update(content).digest("hex")).toBe(hashes[BIG]);
 });
 
 test("two selected files are compressed into a ZIP that lists both", async ({

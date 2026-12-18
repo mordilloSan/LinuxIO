@@ -12,8 +12,8 @@ This file is the plan for the rest. An item is deleted when it lands.
 A run writes the routes no spec completed so far to
 `.cache/vm-routes/<distribution>/never-completed.txt`
 ([Development](../development/development.md#routes-a-run-completed)). On
-Ubuntu, on 2026-12-15, the specs completed 190 of the 219 mutation routes, 7
-of the 13 duplex routes and 112 of the 140 call routes. The root suites call
+Ubuntu, on 2026-12-18, the specs completed 203 of the 219 mutation routes, 11
+of the 13 duplex routes and 117 of the 140 call routes. The root suites call
 the Go code of many of the others (btrfs above all) and count for nothing
 there: what is missing is the route as a page calls it, with its privilege
 check, its job and its record.
@@ -28,27 +28,35 @@ the VM itself, and puts back what it changed.
    card). On Fedora `enable_connection` is left too: the test skips itself
    there until the page stops showing a card NetworkManager disconnected as
    enabled ([Backlog](./backlog.md#visible-bugs)).
-2. **The rest, 7.** `power.set_profile`, `power.start`, `power.disable`;
-   `indexer.set_config`, `indexer.set_timer_interval`; `schedules.disable`;
-   `updates.apply_offline_updates`.
-3. **Nothing to press, 3.** `alerts.mark_seen`: the bell marks with
+2. **Nothing to press, 4.** `alerts.mark_seen`: the bell marks with
    `alerts.mark_all_seen`, and no page calls the route with IDs.
    `monitoring.maintain_database`: no page calls it, nor
    `monitoring.check_database`. `monitoring.refresh_smart`: the page calls
    it only when a SMART self-test has completed, and the rig's disks have no
    SMART; it waits for a rig disk that has (an emulated SATA or NVMe one).
+   `updates.apply_offline_updates`: no page calls it; the Updates page
+   installs with `packages.update`.
 
-The duplex routes left are the log followers (`docker.logs.follow_all`,
-`logs.general.follow`), `container.open`, `virt.console_open` and
-`filebrowser.download_stream`.
+The duplex route left is `docker.logs.follow_all`. `docker-objects.spec.ts`
+reads on the Logs tab a line a container writes while the tab follows, but
+the route ends as failed more often than not when the page closes it
+([Backlog](./backlog.md#visible-bugs)), and a run counts it only when it
+ends as completed. It is in the count for good once that is fixed.
 
-## The journal check reads no LinuxIO error
+## The journal check does not fail on a LinuxIO error
 
 The check after every test fails on a denial, a crash or a panic. It does
 not fail on an Error line of a LinuxIO program, because many specs cause
-one on purpose (a refused request, a killed job host). To add it, each such
-spec first needs its expected lines in `allowedJournal`; then the check
-can read priority 3 of the `linuxio-*` identifiers.
+one on purpose (a refused request, a killed job host). It collects them
+([Development](../development/development.md#routes-a-run-completed)), each
+test's in a `.errors` file under `.cache/vm-routes/<distribution>/`. What is
+left, after a full run on each distribution has filled those files: each
+line a spec causes on purpose goes in that spec's `allowedJournal` with its
+reason, a line nothing explains is a bug to look at, and then the check
+fails on what is left (`journalCheck` in `vm.ts`). The run's last lines can
+count them only once `frontend/config/vm-reporter.ts` changes, which the
+[VM test record](../development/releases.md#the-vm-test-record) counts as
+the product.
 
 ## Not planned
 

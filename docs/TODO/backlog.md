@@ -167,6 +167,58 @@ after a change that issues ioctls).
   hosts are not affected, since there the switch takes the link down. The
   fix asks NetworkManager for the device's state where it manages the card,
   on a route every network page polls each second.
+- **checked**: an interval saved in Settings > Indexer leaves the index
+  timer with nothing to wait for. The drop-in `indexer.set_timer_interval`
+  writes (`backend/bridge/handlers/indexer/timer.go`) resets
+  `OnUnitActiveSec` with an empty assignment before it sets the interval, and
+  in a timer unit an empty assignment to any of the `On...Sec=` settings
+  clears the whole list (systemd.timer(5)), the unit's `OnActiveSec=15min`
+  with it. `OnUnitActiveSec` alone counts from the last start of the scan, so
+  after the save, and after every boot, the timer is active with no next run,
+  and no index runs until someone starts one by hand; it then repeats at the
+  interval until the next boot. Seen on Ubuntu 26.04 (systemd 259) while
+  writing `indexer.spec.ts` (2026-12-18): after a save of `6h`,
+  `systemctl show -P TimersMonotonic` gives `{ OnUnitActiveUSec=6h ;
+  next_elapse=0 }` and nothing else, and after a reboot with that drop-in
+  `systemctl list-timers` shows no NEXT for the timer until
+  `linuxio-indexer-index.service` is started by hand. A host that never saved
+  an interval has no drop-in and is not affected. The fix writes the first
+  run's line again after the reset (`timer.go`, its test, the sentence in
+  [Indexer](../indexer.md#fixed-policy-and-configuration) and one assertion
+  of the spec); a drop-in already saved stays as it is until the interval is
+  saved again, unless the package's post-install step rewrites it.
+- **checked**: leaving the Docker Logs tab, or turning its Live switch off,
+  writes an Error line to the journal more often than not: `route failed:
+  write frame: i/o deadline reached` for `docker.logs.follow_all`. Nothing
+  shows on the page. When the page closes the stream the bridge sets the
+  stream's write deadline to now, to wake a writer held by backpressure
+  (`cancelForClientEnd` in `backend/bridge/internal/bridgeipc/query_context.go`),
+  and `streamDockerLogsFollowAllChannel`
+  (`backend/bridge/handlers/docker/logs_follow_all.go`) then returns the
+  error of the close frame it writes back, which go-yamux refuses once a
+  deadline has passed. The other followers end through
+  `streamrelay.WriteErrorUnlessCanceled`, which drops that error. Seen on
+  Ubuntu 26.04 while writing the Logs test of `docker-objects.spec.ts`
+  (2026-12-18): four of five closes ended as failed, at priority 3, and one
+  as completed. The fix drops the close frame's error as the helper does
+  (`logs_follow_all.go` and its test); the spec's assertion then takes
+  `route completed` alone, and the route counts in every run
+  ([the plan](./e2e-testing.md#mutations-no-spec-completes)).
+- **checked**: a VM's console opens right of centre, and in a window under
+  1800 px wide its right side is off the screen, the Close button with it.
+  `ConsoleDialog` (`routes/_authenticated/vm/-components/ConsoleDialog.tsx`)
+  asks for no size class (`maxWidth={false}`) and gives the paper a width of
+  up to 1200 px, but the dialog box around it keeps the 600 px `max-width`
+  of the base `.app-dialog` rule (`components/ui/app-dialog.css`), stays
+  centred, and the paper overflows it to the right. Seen in
+  `virtual-machines.spec.ts` (2026-12-18, a 1280 px window): the dialog
+  starts at 340 px, and a click on *Close console* waited four minutes for a
+  button "outside of the viewport". Escape closes the dialog until the
+  guest's screen is clicked and takes the keyboard; after that only a click
+  on the backdrop does. The fix gives the box the paper's width
+  (`ConsoleDialog.tsx`, through the dialog's `style`, as the developer
+  tools' dialog does); the spec then presses *Close console* in place of
+  Escape.
 - **checked**: on a stock Ubuntu 26.04 or Debian 13 the dashboard never says
   *Unclean shutdown*. `FetchPreviousUncleanBoot`
   (`backend/bridge/internal/loginhistory/loginhistory.go`) reads the boots

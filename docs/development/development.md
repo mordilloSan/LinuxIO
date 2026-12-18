@@ -1238,6 +1238,14 @@ routes, so they count for nothing here. A route in that list has no spec
 that completes it; [the plan](../TODO/e2e-testing.md) says which are still
 to write.
 
+The same check collects the Error lines (priority 3 and worse) that
+LinuxIO's own programs logged during a test, as `<program>: <message>`, less
+those the spec's `allowedJournal` or `DISTRIBUTION_NOISE` match. It does not
+fail on them yet. Each test leaves its lines in a `.errors` file beside its
+routes, written also when empty, so a test run again takes its old lines
+away. `grep -r . --include='*.errors' .cache/vm-routes/<distribution>` lists
+them with the spec and the test they came from.
+
 #### What the specs leave behind
 
 The specs leave their schedules behind, and the Schedules table renders only
@@ -1394,14 +1402,20 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   masks, unmasks and resets two units of its own in
   `/usr/local/lib/systemd/system`, which it removes. `docker-objects.spec.ts`
   creates a network, a volume and a container, connects and disconnects the
-  network, restarts, pauses, stops, kills and removes the container, and
+  network, reads on the Logs tab a line the container writes while the tab
+  follows, runs a command in the shell its card's Terminal button opens,
+  restarts, pauses, stops, kills and removes the container, and
   deletes the network, the volume and an image. `file-operations.spec.ts`
-  compresses, extracts, moves, deletes and restores from the Trash in a
-  folder of the test user's home. None leaves anything behind.
+  downloads a 5 MB file and compares its digest, and compresses, extracts,
+  moves, deletes and restores from the Trash in a folder of the test user's
+  home. `logs.spec.ts` writes one line to the journal with `logger` and reads
+  it on the Logs page while that follows. None leaves anything behind but
+  that line.
 - `virtual-machines.spec.ts` installs libvirt from Settings > Capabilities,
   creates a VM from an empty disk image it imports, starts, suspends, resumes
-  and forces it off, sets autostart, edits it and deletes it with and without
-  its disk. libvirt stays installed until the VM is reverted.
+  and forces it off, opens its console and counts the page among the clients
+  of QEMU's VNC server, sets autostart, edits it and deletes it with and
+  without its disk. libvirt stays installed until the VM is reverted.
 - `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file from
   the Memory overflow dialog and then switches to compressed memory. On
   Ubuntu and Debian it leaves the VM with no swap and no zram tool; on Fedora
@@ -1426,7 +1440,21 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   through LinuxIO. It scans the whole VM, and creates and removes
   `/srv/e2e-indexer`. It also checks that a file made and one deleted in the VM
   appear and go in an open folder without a reload ([File Browser Live
-  Listing](../filebrowser-live-listing.md)).
+  Listing](../filebrowser-live-listing.md)). Its last test saves Settings >
+  Indexer twice ([Filesystem Indexer](../indexer.md#tests)): a scan policy
+  with the interval `0`, which disables and stops
+  `linuxio-indexer-index.timer`, then the policy taken back with `6h`, which
+  writes the timer's drop-in and starts it again. It puts
+  `/etc/linuxio/indexer/config.yaml` back, removes the drop-in and restarts
+  the timer, enabled as the package leaves it.
+- `power.spec.ts` works the Power tab of Settings, which is TuneD's. The test
+  VMs have no TuneD, and the tab shows only where it is installed, so the
+  file installs `tuned` with the distribution's package manager and stops
+  `tuned.service`. From the page it starts TuneD, applies another profile
+  (`balanced`), turns TuneD off, which ends the tunings and leaves the daemon
+  running, and starts it again, which takes the recommended profile. It reads
+  each with `tuned-adm active` and `systemctl`, and removes the package when
+  it ends, since TuneD sets `vm.swappiness` and other sysctls while it runs.
 - `trash-size.spec.ts` moves a folder of the test user's home to the Trash
   through the page and follows what the Trash takes on disk, which is read
   from the index and so needs the daemon: the question and the toast name the

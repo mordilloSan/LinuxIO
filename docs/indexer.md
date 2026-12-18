@@ -173,10 +173,14 @@ database path (`storage.DefaultDBPath`) and SQLite options live in
 
 Both configuration fields apply to the next scan without a daemon restart. The
 recurring interval is a systemd timer setting, not a YAML field. LinuxIO writes
-it through `indexer.set_timer_interval`, as a drop-in that sets only
-`OnUnitActiveSec`; how soon the first index runs after the timer starts stays
-what the unit says. A drop-in saved before v0.57 also sets `OnActiveSec` to
-the interval and keeps doing so until the interval is saved again.
+it through `indexer.set_timer_interval`, as a drop-in that resets
+`OnUnitActiveSec` and sets it to the interval. It is meant to leave how soon
+the first index runs after the timer starts to the unit, and does not: the
+reset clears the unit's `OnActiveSec` with it, so with a saved interval no
+index runs until one is started by hand
+([Backlog](./TODO/backlog.md#visible-bugs)). A drop-in saved before v0.57 also
+sets `OnActiveSec` to the interval and keeps doing so until the interval is
+saved again.
 
 The default is a day because a full index rewrites the whole database: on a
 host with 1.85 million entries one run wrote 9.2 GB.
@@ -890,6 +894,23 @@ sudo LINUXIO_SYSTEMD_SMOKE=1 \
 `make test-indexer-systemd-integration` runs the same script with the
 variables of its environment. Without `LINUXIO_SYSTEMD_SMOKE=1`, the script
 exits without changing the host.
+
+### Browser spec in the test VM
+
+`frontend/src/test/vm/indexer.spec.ts`
+(`make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=indexer.spec.ts`) presses Index
+filesystem and follows the scan unit to its result, finds a file made outside
+LinuxIO once its folder is opened and again after a rename through LinuxIO,
+and finds one in a subfolder never opened by a search inside a folder. Its
+last test saves Settings > Indexer twice. First an excluded path, network
+mounts and the interval `0`: the policy is read in
+`/etc/linuxio/indexer/config.yaml` and in the daemon's answer
+(`indexer.get_config`), and the timer is disabled and stopped. Then the policy
+taken back and `6h`: the drop-in holds the interval, and the timer is enabled
+and active again with `OnUnitActiveUSec=6h`. The first index after a start is
+not read, since a saved interval loses it
+([Backlog](./TODO/backlog.md#visible-bugs)). The file and the timer go back as
+the package installed them.
 
 ## Known limits
 
