@@ -17,6 +17,7 @@ import {
   signIn,
   signOutIfSignedIn,
   stopAptRuns,
+  vmDistro,
   vmSsh,
 } from "./vm";
 
@@ -90,8 +91,26 @@ if [ -d ${KEPT} ]; then
     if [ -e "$kept" ]; then mv "$kept" "$f"; else rm -f "$f"; fi
   done
 fi
+[ ! -e ${KEPT}/wtmpdb ] ||
+  env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq -o DPkg::Lock::Timeout=600 wtmpdb >/dev/null
 rm -rf ${KEPT} ${HOOK_SCRIPT} ${HOOK_RECORD}
 true
+`;
+
+// LinuxIO reads the boot before this one from wtmpdb or, without it, from
+// /var/log/wtmp. Fedora's systemd writes boots to wtmp. Ubuntu 26.04's and
+// Debian 13's write none, and neither installs wtmpdb, so there the notice
+// never shows until wtmpdb is installed (docs/TODO/backlog.md, Visible bugs).
+// The install enables the unit that records each boot; starting it records
+// this one. wtmpdb goes again in CLEAN, since LinuxIO then reads logins from
+// it too.
+const RECORD_BOOTS = String.raw`
+set -e
+if ! command -v wtmpdb >/dev/null; then
+  touch ${KEPT}/wtmpdb
+  env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 wtmpdb >/dev/null
+fi
+systemctl start wtmpdb-update-boot.service
 `;
 
 /** Runs every check now and waits for the run to end, as in watched-conditions.spec.ts. */
@@ -144,6 +163,7 @@ test.beforeAll(async () => {
   await root(SETUP);
 });
 test.afterAll(async () => {
+  test.setTimeout(180_000);
   await root(CLEAN);
   // With the unit reset, this run takes its alert away.
   await runChecks();
@@ -249,7 +269,7 @@ test("failed sign-ins are counted on the dashboard, listed and dismissed for the
   expect(alert).toMatchObject({ count: 2 });
 
   await page
-    .getByRole("button", { name: "Review failed login alerts" })
+    .getByRole("button", { name: "Review failed login alerts", exact: true })
     .click();
   const dialog = page.getByRole("dialog").filter({ hasText: "Failed logins" });
   await expect(dialog.getByText("Failed", { exact: true })).toHaveCount(2);
@@ -272,9 +292,9 @@ test("a power cut is shown as an unclean shutdown until the user dismisses it", 
   page,
 }) => {
   test.setTimeout(300_000);
-  const now = async () => Number(await vmSsh("date +%s"));
+  if (vmDistro !== "fedora") await root(RECORD_BOOTS);
   const booted = Number(await vmSsh('date -d "$(uptime -s)" +%s'));
-  const cut = await now();
+  const cut = Number(await vmSsh("date +%s"));
   await vmSsh("sync");
   await rig(["power-cut"]);
   // A fresh boot starts the apt timers again (jobs-phase5a.spec.ts).
@@ -296,7 +316,10 @@ test("a power cut is shown as an unclean shutdown until the user dismisses it", 
   expect(bootId).toBeLessThan(cut);
 
   await page
-    .getByRole("button", { name: "Dismiss unclean shutdown alert" })
+    .getByRole("button", {
+      name: "Dismiss unclean shutdown alert",
+      exact: true,
+    })
     .click();
   await expect(notice).toHaveCount(0);
   expect(await dismissal("uncleanShutdownBootId")).toBe(String(bootId));

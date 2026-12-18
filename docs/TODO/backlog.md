@@ -167,6 +167,19 @@ after a change that issues ioctls).
   hosts are not affected, since there the switch takes the link down. The
   fix asks NetworkManager for the device's state where it manages the card,
   on a route every network page polls each second.
+- **checked**: on a stock Ubuntu 26.04 or Debian 13 the dashboard never says
+  *Unclean shutdown*. `FetchPreviousUncleanBoot`
+  (`backend/bridge/internal/loginhistory/loginhistory.go`) reads the boots
+  from `wtmpdb` or, without it, from `/var/log/wtmp`. The systemd of both has
+  no `systemd-update-utmp.service`, so `wtmp` gets no boot record, and
+  neither installs `wtmpdb`; the route then answers that all is well. Seen
+  in the test VMs: no notice 30 s after a power cut on Ubuntu, and the
+  notice after the same cut once `wtmpdb` was installed (`alerts.spec.ts`,
+  2026-12-17, which installs it for that test). To decide: read the end of
+  the boot before from the journal, which every supported host has
+  (`loginhistory.go`, its test, a doc), or have the DEB recommend `wtmpdb`
+  (the package's control data and a doc; it counts from the install on, and
+  LinuxIO then reads logins from it too).
 
 ## Tests that are missing
 

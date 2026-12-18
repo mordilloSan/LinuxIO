@@ -4,7 +4,7 @@
 // setting, which the daemon writes to its config file and applies as it
 // runs, and a listener, which serves only after Restart agent restarted the
 // daemon. Everything goes back as it was through the same controls, and the
-// daemon's file is compared with what it held before.
+// daemon's file at the end, since a save writes its lists in another style.
 import {
   expect,
   test,
@@ -21,23 +21,24 @@ const CONFIG = "/etc/linuxio/monitoring/config.yaml";
 const KEPT = "/var/tmp/e2e-settings-monitoring.yaml";
 // What Add listener fills in by itself: the name "monitor" on this port.
 const PORT = 45876;
+const NO_LISTENER = /^listeners: \[\]$/m;
 const WAIT = { timeout: 30_000 };
 // The daemon answers again only after a first full collection.
 const RESTART = { timeout: 90_000 };
 
 const configFile = () => vmSsh(`sudo cat ${CONFIG}`);
 
-/** The user's saved theme, undefined while nothing was saved. */
+/** The user's saved theme. The file holds only what differs from the defaults. */
 const savedTheme = async () =>
   /^theme: "?(\w+)"?$/m.exec(
-    await vmSsh("cat ~/.config/linuxio/ui.yaml 2>/dev/null || true"),
-  )?.[1];
+    await vmSsh("cat ~/.config/linuxio/ui.yaml"),
+  )?.[1] ?? "DARK";
 
 /** What the running daemon says of itself, over its control socket. */
 async function daemonStatus(page: Page) {
   const answer = await bridgeCall(page, "monitoring.get_status", {});
   expect(answer.status, answer.error).toBe("ok");
-  return answer.data as { smart_refresh_interval: string };
+  return answer.data as { collector_interval: string };
 }
 
 const listening = async () =>
@@ -85,27 +86,25 @@ test("Theme mode is saved in the user's ui.yaml and read from it", async ({
 test("a collector setting is written to the daemon's file and applied without a restart", async ({
   page,
 }) => {
-  const before = await configFile();
   const since = await activeSince(UNIT);
   await signIn(page);
   await page.goto("/settings?tab=monitoring");
-  const smart = page.getByRole("textbox", { name: "SMART refresh" });
-  await expect(smart).toBeVisible(WAIT);
-  const was = await smart.inputValue();
-  expect(was).not.toBe("2h0m0s");
+  const interval = page.getByRole("textbox", { name: "Collector interval" });
+  await expect(interval).toHaveValue("1m", WAIT);
+  expect(await configFile()).toMatch(/^ +interval: 1m0s$/m);
 
-  await smart.fill("2h");
+  await interval.fill("2m");
   await save(page);
   await expect(page.getByText("Monitoring settings saved")).toBeVisible(WAIT);
-  expect(await configFile()).toMatch(/^\s+smart_refresh_interval: 2h0m0s$/m);
-  expect((await daemonStatus(page)).smart_refresh_interval).toBe("2h0m0s");
+  expect(await configFile()).toMatch(/^ +interval: 2m0s$/m);
+  expect((await daemonStatus(page)).collector_interval).toBe("2m0s");
 
-  await smart.fill(was);
+  await interval.fill("1m");
   await save(page);
   await expect
-    .poll(configFile, { message: "the file as it was", ...WAIT })
-    .toBe(before);
-  expect((await daemonStatus(page)).smart_refresh_interval).toBe(was);
+    .poll(configFile, { message: "the interval as it was", ...WAIT })
+    .toMatch(/^ +interval: 1m0s$/m);
+  expect((await daemonStatus(page)).collector_interval).toBe("1m0s");
   expect(await activeSince(UNIT), "the daemon was not restarted").toBe(since);
 });
 
@@ -113,7 +112,7 @@ test("a listener serves once Restart agent restarted the daemon, and is gone the
   page,
 }) => {
   test.setTimeout(300_000);
-  const before = await configFile();
+  expect(await configFile()).toMatch(NO_LISTENER);
   expect(await listening()).toBe(false);
   await signIn(page);
   await page.goto("/settings?tab=monitoring");
@@ -143,8 +142,8 @@ test("a listener serves once Restart agent restarted the daemon, and is gone the
   await page.getByRole("button", { name: "Remove listener" }).click();
   await save(page);
   await expect
-    .poll(configFile, { message: "the file as it was", ...WAIT })
-    .toBe(before);
+    .poll(configFile, { message: "the listener is gone", ...WAIT })
+    .toMatch(NO_LISTENER);
   since = await activeSince(UNIT);
   await restart.click();
   await expect(page.getByText("Restart required")).toHaveCount(0, RESTART);

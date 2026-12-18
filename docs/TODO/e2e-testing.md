@@ -28,13 +28,15 @@ the VM itself, and puts back what it changed.
    card). On Fedora `enable_connection` is left too: the test skips itself
    there until the page stops showing a card NetworkManager disconnected as
    enabled ([Backlog](./backlog.md#visible-bugs)).
-2. **The rest, 17.** `alerts.dismiss`, `alerts.mark_seen`,
-   `alerts.test_notifications`; `monitoring.set_config`,
-   `monitoring.restart`, `monitoring.refresh_smart`,
-   `monitoring.maintain_database`; `power.set_profile`, `power.start`,
-   `power.disable`; `indexer.set_config`, `indexer.set_timer_interval`;
-   `system.dismiss_failed_login_alert`, `system.dismiss_unclean_shutdown`;
-   `config.set_ui`; `schedules.disable`; `updates.apply_offline_updates`.
+2. **The rest, 7.** `power.set_profile`, `power.start`, `power.disable`;
+   `indexer.set_config`, `indexer.set_timer_interval`; `schedules.disable`;
+   `updates.apply_offline_updates`.
+3. **Nothing to press, 3.** `alerts.mark_seen`: the bell marks with
+   `alerts.mark_all_seen`, and no page calls the route with IDs.
+   `monitoring.maintain_database`: no page calls it, nor
+   `monitoring.check_database`. `monitoring.refresh_smart`: the page calls
+   it only when a SMART self-test has completed, and the rig's disks have no
+   SMART; it waits for a rig disk that has (an emulated SATA or NVMe one).
 
 The duplex routes left are the log followers (`docker.logs.follow_all`,
 `logs.general.follow`), `container.open`, `virt.console_open` and

@@ -554,6 +554,24 @@ says once what happened while the user was away:
   reconnect, an invalidation of every `tasks.history` query), since a later
   answer is no longer news. An empty answer stays on for the update wait.
 
+## Tests
+
+- `backend/common/alerts` and `backend/bridge/handlers/alerts`: the store,
+  the settings, delivery and the routes. `make test-go` covers them.
+- `frontend/src/test/vm/alerts.spec.ts`, in the test VM on Ubuntu, Debian and
+  Fedora: an alert of a unit that failed, dismissed in the bell, has
+  `dismissed_at` in `alerts.json`, is still dismissed after the check that
+  raised it ran again, and is gone once the unit is reset. *Send test* is
+  held while the webhook URL is not saved, then posts one JSON body to a
+  listener in the VM and records no alert. The two notices of the dashboard's
+  System Health card, which are not alerts of this store but are dismissed
+  for one user in `dismissals` of their `config.yaml`: two wrong passwords on
+  the sign-in page are counted and listed, and a power cut is shown as an
+  unclean shutdown; each stays away after a reload once dismissed. Run it
+  with `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=alerts.spec.ts`.
+- `jobs-phase5b.spec.ts` there: the levels, the bell's badge and the
+  deliveries of scheduled scripts and jobs.
+
 ## Not in this slice
 
 - Per-route settings for jobs started in the browser (they are one line), and

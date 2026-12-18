@@ -1485,6 +1485,23 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   not change running as it was. It makes `~/docker`, which Create Stack
   offers a folder under and a clean VM does not have, and removes its
   containers, stack, network and the two images.
+- `alerts.spec.ts` raises what a person dismisses and dismisses it
+  ([Alerts](../alerts.md#tests)): a transient unit left failed, two wrong
+  passwords on the sign-in page, and one power cut, after which the VM stays
+  booted. A listener in the VM (`e2e-alerts-hook.service`, on
+  `127.0.0.1:18090`) takes the post of Send test. It puts
+  `/var/lib/linuxio/notifications.json` and the test user's `config.yaml`
+  back and removes the listener and the unit. For the power cut it installs
+  `wtmpdb` on Ubuntu and Debian, without which neither keeps a record of its
+  boots ([Backlog](../TODO/backlog.md#visible-bugs)), and purges it when it
+  ends.
+- `settings.spec.ts` works two tabs of the Settings page: Theme mode, read
+  in the user's `ui.yaml`, and Monitoring
+  ([Monitoring](../monitoring.md#tests)), where it changes the collector
+  interval and adds and removes a listener on port 45876, which restarts
+  `linuxio-monitoring` twice. It puts
+  `/etc/linuxio/monitoring/config.yaml` back as it was, with one restart
+  more.
 - `storage-pools.spec.ts` works a pool of its own, `e2e-store`, on data disks
   the shared `e2e` pool does not hold ([Btrfs](../btrfs.md#tests)): it renames
   it, sets its quotas, compression and scrub schedule, creates, limits and
