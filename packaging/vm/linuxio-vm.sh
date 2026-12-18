@@ -736,9 +736,14 @@ install() {
 	local build_dir=${1:-}
 	[[ -n $build_dir && -x "${build_dir}/linuxio" ]] || die "no LinuxIO build in '${build_dir}'"
 	connect
-	# A build put here outside a browser run's prepare is not the installed
-	# snapshot's: fresh leaves the VM alone until prepare takes it again.
-	rm -f "$FRESH_FILE"
+	# A build put here outside a browser run is not the installed snapshot's:
+	# fresh leaves the VM alone until prepare takes it again. Inside one
+	# (LINUXIO_VM_FRESH) the file stays: prepare empties it once the snapshot
+	# is taken, and a spec that installs a build (jobs-needrestart.spec.ts)
+	# must not end the reverts of every file after it on its VM, which then
+	# ran on what the others left (memory-swap.spec.ts met another spec's pool
+	# on its disk, 2026-12-18).
+	[[ ${LINUXIO_VM_FRESH:-} == 1 ]] || rm -f "$FRESH_FILE"
 	push_checkout "$build_dir"
 	install_package
 	: >"${STATE}/installed"

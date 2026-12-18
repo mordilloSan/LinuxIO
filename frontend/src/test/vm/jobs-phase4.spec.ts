@@ -302,8 +302,14 @@ test("a broken hook does not stop the run", async ({ page }) => {
   }
   // systemd unloads a script's unit once it stops, and a unit loaded again
   // reads Result=success whatever happened, so its journal tells the outcome.
+  // Read by the UNIT field as well as by the unit: the line about a hook
+  // comes from the short-lived process systemd forks for it, and journald
+  // names the unit of a sender only while it can still read its cgroup, so
+  // -u alone missed one of the two under load (Debian and Fedora, 2026-12-18).
   const journal = () =>
-    vmSsh(`sudo journalctl -b -o cat --no-pager -u ${unitOf(id)}`);
+    vmSsh(
+      `sudo journalctl -b -o cat --no-pager _SYSTEMD_UNIT=${unitOf(id)} + UNIT=${unitOf(id)}`,
+    );
   await expect
     .poll(journal, { message: "the run's end in the journal" })
     .toMatch(/Deactivated successfully|Failed with result/);

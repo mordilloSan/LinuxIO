@@ -555,7 +555,12 @@ skipped for the first file after the snapshot, which finds the VM as it was
 taken, and for a file that started on this VM last: Playwright goes on with a
 file in a new worker after a failure, and that file's later tests build on
 its earlier ones. The VM's state folder keeps the file that last started, in
-`spec-file`. A revert and a boot cost about 30 to 40 seconds a file, some
+`spec-file`. A build installed outside a browser run (`make vm-install`)
+removes that file, so the rig leaves such a VM alone; inside a run it stays.
+Until 2026-12-18 it went there too, and `jobs-needrestart.spec.ts`, which
+installs a build, ended the reverts of every file after it on its VM: on
+Ubuntu `memory-swap.spec.ts` then met the pool of `jobs-phase4.spec.ts` on
+the disk it wanted blank. A revert and a boot cost about 30 to 40 seconds a file, some
 three minutes of a run of eight VMs. Before, a file started on whatever the
 file before it on that VM left: the resync check of `jobs-phase3c.spec.ts`
 met the pool `btrfs-rebuild.spec.ts` had rebuilt onto other disks, and

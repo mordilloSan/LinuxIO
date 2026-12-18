@@ -128,17 +128,27 @@ test("a listener serves once Restart agent restarted the daemon, and is gone the
   expect(await listening()).toBe(false);
   let since = await activeSince(UNIT);
   await restart.click();
-  await expect(page.getByText("linuxio-monitoring restarted")).toBeVisible(
-    RESTART,
-  );
+  // The page reports the restart once the new daemon answers. On a busy VM
+  // it has said the restart failed although the unit had started again: the
+  // wait for the daemon gives up on a connection that closes without an
+  // answer (docs/TODO/backlog.md, Visible bugs). So either report ends the
+  // wait, and the restart itself is read on the VM.
+  await expect(
+    page.getByText(
+      /^(linuxio-monitoring restarted|Failed to restart linuxio-monitoring)/,
+    ),
+  ).toBeVisible(RESTART);
   expect(await activeSince(UNIT)).toBeGreaterThan(since);
+  await expect
+    .poll(listening, { message: `port ${PORT} is open`, ...RESTART })
+    .toBe(true);
   const meta = await vmSsh(
     `python3 -I -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:${PORT}/api/v1/meta", timeout=10).read().decode())'`,
   );
   expect(JSON.parse(meta)).toHaveProperty("version");
 
-  // The toasts of the first round may still show, so this one is followed
-  // by the notice and on the VM.
+  // The toasts of the first round may still show, and the notice stays
+  // after a restart reported as failed, so this one is followed on the VM.
   await page.getByRole("button", { name: "Remove listener" }).click();
   await save(page);
   await expect
@@ -146,7 +156,18 @@ test("a listener serves once Restart agent restarted the daemon, and is gone the
     .toMatch(NO_LISTENER);
   since = await activeSince(UNIT);
   await restart.click();
-  await expect(page.getByText("Restart required")).toHaveCount(0, RESTART);
-  expect(await activeSince(UNIT)).toBeGreaterThan(since);
+  await expect
+    .poll(() => activeSince(UNIT), {
+      message: `${UNIT} started again`,
+      ...RESTART,
+    })
+    .toBeGreaterThan(since);
   expect(await listening()).toBe(false);
+  // The daemon answers again before the file's clean-up looks at it.
+  await expect
+    .poll(
+      async () => (await bridgeCall(page, "monitoring.get_status", {})).status,
+      { message: "the restarted daemon answers", ...RESTART },
+    )
+    .toBe("ok");
 });

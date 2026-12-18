@@ -3,40 +3,19 @@
   "code": "7a8235c661d40498a91a59a1ca94fc7c23d4ce322912ca54621aa43bc16d0352",
   "runs": {
     "ubuntu-backend": {
-      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
-      "finished": "2026-12-14T14:33:46Z",
-      "seconds": 768
+      "commit": "9aa9312c087e7fc3302957e9107d409df9cb2cef",
+      "finished": "2026-12-18T10:14:00Z",
+      "seconds": 771
     },
     "debian-backend": {
-      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
-      "finished": "2026-12-14T14:45:49Z",
-      "seconds": 723
+      "commit": "9aa9312c087e7fc3302957e9107d409df9cb2cef",
+      "finished": "2026-12-18T10:25:57Z",
+      "seconds": 718
     },
     "fedora-backend": {
-      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
-      "finished": "2026-12-14T14:58:58Z",
-      "seconds": 789
-    },
-    "debian-browser": {
-      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
-      "finished": "2026-12-14T15:18:39Z",
-      "seconds": 1765,
-      "specs": "148 passed, 6 skipped, 0 failed in 24m 24s",
-      "release-update": "5 passed, 1 skipped, 0 failed in 2m 52s"
-    },
-    "fedora-browser": {
-      "commit": "16b5d930ae524020c2b455ababac1b2492182614",
-      "finished": "2026-12-14T17:06:36Z",
-      "seconds": 1597,
-      "specs": "152 passed, 2 skipped, 0 failed in 23m 53s",
-      "release-update": "6 passed, 0 skipped, 0 failed in 5m 16s"
-    },
-    "ubuntu-browser": {
-      "commit": "c552ac66777b74e9442ce9cbcdb782e2ae5bf887",
-      "finished": "2026-12-14T17:43:46Z",
-      "seconds": 1446,
-      "specs": "149 passed, 5 skipped, 0 failed in 21m 51s",
-      "release-update": "5 passed, 1 skipped, 0 failed in 4m 19s"
+      "commit": "9aa9312c087e7fc3302957e9107d409df9cb2cef",
+      "finished": "2026-12-18T10:38:46Z",
+      "seconds": 769
     }
   }
 }

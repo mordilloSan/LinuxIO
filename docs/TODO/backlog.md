@@ -167,6 +167,20 @@ after a change that issues ioctls).
   hosts are not affected, since there the switch takes the link down. The
   fix asks NetworkManager for the device's state where it manages the card,
   on a route every network page polls each second.
+- **checked**: *Restart agent* on the Monitoring settings can say "Failed to
+  restart linuxio-monitoring" although the daemon was restarted, and then
+  keeps its "Restart required" notice. `RestartAgent`
+  (`backend/bridge/handlers/monitoring/restart.go`) restarts the unit and
+  asks the daemon for its status until it answers; the wait goes on only
+  after a refused or reset connection or a missing socket
+  (`isTransientCommandDialError`), and a connection that closes with no
+  answer ends it. Seen once, in a full run on Ubuntu with six VMs busy
+  (`settings.spec.ts`, 2026-12-18): the job logged `task failed: monitoring
+  command request: Post "http://unix/api/v1/command": EOF` and the page
+  showed no success for 90 s; alone on a VM the same test passed on all
+  three distributions. The spec now takes either report and reads the
+  restart on the VM. The fix lets the wait go on after such an end
+  (`restart.go` or `client.go`, and its test).
 - **checked**: an interval saved in Settings > Indexer leaves the index
   timer with nothing to wait for. The drop-in `indexer.set_timer_interval`
   writes (`backend/bridge/handlers/indexer/timer.go`) resets
