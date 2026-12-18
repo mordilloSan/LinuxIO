@@ -16,6 +16,13 @@
       "commit": "9aa9312c087e7fc3302957e9107d409df9cb2cef",
       "finished": "2026-12-18T10:38:46Z",
       "seconds": 769
+    },
+    "debian-browser": {
+      "commit": "fd8b731bf2ec96839c8a57206b6c96966b1b7cf5",
+      "finished": "2026-12-18T13:00:17Z",
+      "seconds": 1450,
+      "specs": "180 passed, 7 skipped, 0 failed in 22m 18s",
+      "release-update": "5 passed, 1 skipped, 0 failed in 3m 24s"
     }
   }
 }

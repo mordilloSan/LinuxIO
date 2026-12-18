@@ -802,6 +802,13 @@ pkg=$1 version=$2
 file="$(echo ~/linuxio/packages/*)"
 case $pkg in
 apt)
+	# The package index of the clean snapshot names versions the archive
+	# drops when a security update replaces them, and a spec that installs a
+	# package then meets a 404 (libarchive, in three specs, 2026-12-18). A
+	# browser run takes its installed snapshot after this, so every spec file
+	# starts with today's index. Without a network the index stays as it was.
+	sudo apt-get -o DPkg::Lock::Timeout=600 -qq update </dev/null ||
+		echo "apt-get update failed: the package index stays as the clean snapshot has it" >&2
 	# --reinstall replaces the programs when the version is the one
 	# installed; an administrator's change to a configuration file stays.
 	sudo env DEBIAN_FRONTEND=noninteractive apt-get install --reinstall --allow-downgrades -y \

@@ -353,7 +353,10 @@ test("with the wait and no card, Docker starts after 30 s and its unit has not f
   console.log(await blame());
   expect(wait.status).toBe(124);
   expect(wait.seconds).toBeGreaterThanOrEqual(29);
-  expect(wait.seconds).toBeLessThanOrEqual(31);
+  // systemd's two times are whole seconds and include starting the command
+  // and noticing its end, which a boot beside five other VMs stretched to
+  // 32 s (Fedora, 2026-12-18).
+  expect(wait.seconds).toBeLessThanOrEqual(35);
   expect(await dockerShow("Result")).toBe("success");
   expect(await containerState()).toMatch(cannotAssign);
 });

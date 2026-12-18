@@ -555,7 +555,11 @@ skipped for the first file after the snapshot, which finds the VM as it was
 taken, and for a file that started on this VM last: Playwright goes on with a
 file in a new worker after a failure, and that file's later tests build on
 its earlier ones. The VM's state folder keeps the file that last started, in
-`spec-file`. A build installed outside a browser run (`make vm-install`)
+`spec-file`. On Ubuntu and Debian the install of the build refreshes the
+package index first (`apt-get update`), so the `installed` snapshot holds
+today's: the clean snapshot's index names versions the archive drops when a
+security update replaces them, and three specs that install packages met a
+404 for one (2026-12-18). A build installed outside a browser run (`make vm-install`)
 removes that file, so the rig leaves such a VM alone; inside a run it stays.
 Until 2026-12-18 it went there too, and `jobs-needrestart.spec.ts`, which
 installs a build, ended the reverts of every file after it on its VM: on
