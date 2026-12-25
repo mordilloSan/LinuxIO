@@ -816,6 +816,13 @@ apt)
 		"$file" </dev/null
 	;;
 dnf)
+	# Fedora's own repositories set skip_if_unavailable=False, so a mirror
+	# that has not caught up with the metalink ("Usable URL not found",
+	# updates, 2026-12-25) fails every dnf and PackageKit (dnf5 backend)
+	# refresh the specs make. In the test VM they are skipped like every
+	# other repository; dnf5 reads the override over /usr/share/dnf5/repos.d.
+	printf '[fedora]\nskip_if_unavailable=True\n\n[updates]\nskip_if_unavailable=True\n' |
+		sudo tee /etc/dnf/repos.override.d/99-linuxio-e2e.repo >/dev/null
 	if [[ "$(rpm -q --qf '%{VERSION}' linuxio 2>/dev/null)" == "$version" ]]; then
 		sudo dnf reinstall -y "$file" </dev/null
 	else

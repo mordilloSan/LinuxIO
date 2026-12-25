@@ -559,7 +559,12 @@ its earlier ones. The VM's state folder keeps the file that last started, in
 package index first (`apt-get update`), so the `installed` snapshot holds
 today's: the clean snapshot's index names versions the archive drops when a
 security update replaces them, and three specs that install packages met a
-404 for one (2026-12-18). A build installed outside a browser run (`make vm-install`)
+404 for one (2026-12-18). On Fedora the install sets
+`skip_if_unavailable=True` for Fedora's own `fedora` and `updates`
+repositories, which turn it off, in
+`/etc/dnf/repos.override.d/99-linuxio-e2e.repo`: a mirror behind the metalink failed the dnf and PackageKit refreshes of
+three specs (2026-12-25), where the VM now goes on without that repository,
+as it does for every other one. A build installed outside a browser run (`make vm-install`)
 removes that file, so the rig leaves such a VM alone; inside a run it stays.
 Until 2026-12-18 it went there too, and `jobs-needrestart.spec.ts`, which
 installs a build, ended the reverts of every file after it on its VM: on
