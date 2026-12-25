@@ -72,7 +72,19 @@ test.beforeAll(async () => {
   await root(`${TOOLS}\n${CLEAN}`);
 });
 test.afterAll(() => root(CLEAN));
-test.afterEach(({ page }) => signOutIfSignedIn(page));
+// A failed test prints what the VM says about the array and its mount: the md
+// test lost both a moment after its Add dialog opened (Ubuntu, 2026-12-25),
+// and the next file's revert takes the journal that would say why.
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) {
+    console.log(
+      await vmSsh(
+        `findmnt ${MD_MOUNT}; cat /proc/mdstat; sudo journalctl -b --no-pager -o short-monotonic --since=-6min | grep -E 'md12|e2e.md|mnt-e2e|EXT4-fs|mdadm|Unmount' | tail -n 80; true`,
+      ),
+    );
+  }
+  await signOutIfSignedIn(page);
+});
 // A test that failed leaves the ones after it nothing to work on.
 test.describe.configure({ mode: "serial" });
 

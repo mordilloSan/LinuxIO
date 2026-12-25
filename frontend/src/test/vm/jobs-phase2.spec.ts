@@ -457,8 +457,14 @@ test("upload, batch upload and archive download complete with matching files", a
   const downloading = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Download" }).click();
   const download = await downloading;
-  expect(download.suggestedFilename()).toBe("batch.zip");
-  const zip = await readFile(await download.path());
+  // Another name is the server's error answer (Ubuntu, 2026-12-25): the
+  // message says how the download ended and what it held.
+  const failure = await download.failure();
+  const zip = failure ? Buffer.alloc(0) : await readFile(await download.path());
+  expect(
+    download.suggestedFilename(),
+    `download failure: ${failure ?? "none"}; first bytes: ${zip.subarray(0, 200).toString()}`,
+  ).toBe("batch.zip");
   const unpacked = await vmSsh(
     "rm -rf /tmp/e2e-zip && mkdir /tmp/e2e-zip && cd /tmp/e2e-zip && cat > batch.zip && " +
       "python3 -m zipfile -e batch.zip out && cd out && find . -type f -printf '%f ' -exec sha256sum {} \\; | awk '{print $1, $2}' | sort",
