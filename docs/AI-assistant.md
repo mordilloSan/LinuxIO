@@ -373,12 +373,18 @@ advertises the matching capability.
   quotes still counts. This is presentation only and errs towards "acting";
   permissions stay with the agent.
 - **Turn footer.** A turn that ran in this page ends in a footer showing how
-  long it took (in hours and minutes from an hour on) and, when the agent's
-  `session/prompt` response carries `usage`, the output tokens
-  (`14 s · 2.1k tokens`), with input and cache counts in the tooltip. The
-  store appends a `turn` block when the prompt resolves; a failed prompt
-  gets none, and replayed history has no footer, since the agent does not
-  replay the numbers.
+  long it took (in hours and minutes from an hour on) and, when the agent
+  reports them, the output tokens (`14 s · 2.1k tokens`), with input and
+  cache counts in the tooltip; an agent that reports a total alone gets the
+  total. The page announces `session.tokenUsage`, so an agent that knows
+  the capability sends one `token_usage` update per model call
+  (`codex-acp` 2.18 does) and the store adds up those of the chat's own
+  session while the turn runs; a subagent's calls come on its own session
+  and are not counted. Without such updates the footer takes `usage` from
+  the `session/prompt` response, where the protocol had it before SDK 2.16
+  and `claude-agent-acp` 0.119 still puts it. The store appends a `turn`
+  block when the prompt resolves; a failed prompt gets none, and replayed
+  history has no footer, since the agent does not replay the numbers.
 - **Reading column.** The transcript's scroller, the permission card, the
   status line and the prompt share one centred 860 px column, so the
   scrollbar sits on the edge of the prompt's box and the margins stay free

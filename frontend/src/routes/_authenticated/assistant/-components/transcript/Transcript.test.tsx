@@ -183,6 +183,24 @@ describe("Transcript", () => {
       expect(stats).toHaveAttribute("title", "Output 2,100, input 12");
     });
 
+    it("shows the total when the agent reports no output count", () => {
+      render(
+        <Transcript
+          blocks={[
+            { kind: "agent", id: "1", text: "done" },
+            {
+              kind: "turn",
+              id: "t",
+              durationMs: 14_200,
+              usage: { totalTokens: 3400 },
+            },
+          ]}
+        />,
+      );
+      const stats = screen.getByText("14 s · 3.4k tokens");
+      expect(stats).toHaveAttribute("title", "Total 3,400");
+    });
+
     it("shows the time alone when the agent reports no usage", () => {
       render(
         <Transcript
