@@ -30,6 +30,13 @@
       "seconds": 1511,
       "specs": "181 passed, 6 skipped, 0 failed in 22m 51s",
       "release-update": "5 passed, 1 skipped, 0 failed in 4m 12s"
+    },
+    "fedora-browser": {
+      "commit": "a9a3f3b80daf3a6a9e12719a5fb4957f12dc4a50",
+      "finished": "2026-12-25T18:30:15Z",
+      "seconds": 1586,
+      "specs": "183 passed, 4 skipped, 0 failed in 23m 55s",
+      "release-update": "6 passed, 0 skipped, 0 failed in 5m 11s"
     }
   }
 }
