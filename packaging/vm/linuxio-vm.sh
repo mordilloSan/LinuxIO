@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Disposable LinuxIO test VM on qemu:///system, driven by mk/vm.mk
 # (docs/development/development.md, "Test VM"). It is hard-wired to the domain linuxio-e2e
-# and its linuxio-e2e-* volumes in the default pool and, for the data disks,
-# the linuxio-e2e-ram pool, and never changes or deletes any other domain,
+# and its linuxio-e2e-* volumes in the linuxio-e2e pool, and never changes or
+# deletes any other domain,
 # volume or network; it reads the names of the
 # running domains only to find the test VMs among them (check_memory). State
 # (image cache, SSH key, login) lives in ~/.cache/linuxio-vm.
@@ -32,7 +32,7 @@
 #        reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC |
 #        nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach |
 #        stop | reset | update | destroy | existing | locks N...|all |
-#        lock N:FD... | pick WANT N:FD... | running | host-check |
+#        lock N:FD... | pick WANT N:FD... | plan | fresh NAME | running | host-check |
 #        test DIR [SUITE...] | each VMS COMMAND [ARGS]
 set -euo pipefail
 
@@ -138,21 +138,35 @@ readonly VM_MEMORY_GIB=4 VM_VCPUS=4
 # What the host keeps when VMs are counted against its free memory: the
 # browsers of a run and whatever else grows while it lasts.
 readonly HOST_RESERVE_MIB=1536
-# What a run that plans its own VMs counts for each: two of the host's threads
-# (nproc: hyperthreads, not cores). The suites and the specs wait on reboots,
-# throttled disks and timers and hardly use the CPU, so a VM's 4 vCPUs, which
-# its boot and an install use for a moment, share threads with another's.
-readonly VM_HOST_THREADS=2
+# What a run counts for a VM it takes, beyond the VM's memory: a running VM
+# holds a little more than it was given, and the host's memory moves between
+# the pick and the starts. With none, six VMs planned with the memory exactly
+# there had the sixth refused at its start, 1.1 GiB short.
+readonly VM_PLAN_MARGIN_MIB=512
+# What a run that plans its own VMs takes of the host's threads (nproc:
+# hyperthreads, not cores): PLAN_VMS for every PLAN_THREADS. The suites and
+# the specs wait on reboots, throttled disks and timers, so a VM's 4 vCPUs
+# share threads with another's, up to a point. Nine VMs on 12 threads kept the
+# host 78 to 94% busy with a task waiting for a CPU 20 to 47% of the time and
+# each file 14% longer than on six; one run of that passed whole (Fedora,
+# 2026-12-10), and the next five failed 0, 1, 1, 7 and 4 tests, on waits and
+# timeouts that a quiet host meets in time (2026-12-11). Eight on 12 still
+# failed a different handful of waits in every full run (16, 5, 9 causes and
+# 9 tests, 2026-12-11 to 13), and the browser specs alone on four passed all
+# but one, which the rig caused (Fedora, 2026-12-14). One for every two
+# threads, six on 12, is the plan.
+readonly PLAN_VMS=1 PLAN_THREADS=2
 # The VMs of a release are numbered 1 to 9.
 readonly MOST_VMS=9
 readonly SNAPSHOT=clean
-readonly POOL=default
-# The pool of the data disks, a folder on a tmpfs that scripts/setup-vm.sh
-# mounts: what a RAID sync, a balance or a replace writes stays in the host's
-# memory, off its disk, and the tmpfs's size is the most the data disks of
-# every test VM hold together. A full one pauses the VM that wrote, and a
-# host reboot leaves them blank (start_domain).
-readonly RAM_POOL=linuxio-e2e-ram
+# The snapshot of the build a browser run installed, which each of its spec
+# files starts from (fresh).
+readonly INSTALLED_SNAPSHOT=installed
+# The pool of every disk of the test VMs, which scripts/setup-vm.sh defines on
+# the folder make setup-vm was given (VM_POOL_DIR), where a drive kept for them
+# is meant to be mounted: what a RAID sync, a balance or a replace writes stays
+# off the host's own disk, and a full one pauses only the test VM that wrote.
+readonly POOL=linuxio-e2e
 # The libvirt network of the VM's network cards.
 readonly NETWORK=default
 readonly BASE_VOL="${DOMAIN}-base.qcow2"
@@ -168,6 +182,8 @@ readonly SEED_URL="http://${HOST_IP}:${SEED_PORT}/"
 # there, the marker "installed".
 state_of() { echo "${HOME}/.cache/linuxio-vm${1#linuxio-e2e}"; }
 STATE="$(state_of "$DOMAIN")"
+# The spec file that last started from the installed snapshot (fresh).
+FRESH_FILE="${STATE}/spec-file"
 readonly STATE
 readonly IMAGE_DIR="${HOME}/.cache/linuxio-vm${FIRST_DOMAIN#linuxio-e2e}"
 # The locks of the test VMs, one for each domain, which mk/vm.mk opens and
@@ -189,6 +205,9 @@ readonly SSH_OPTS=(
 	-i "${STATE}/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes
 	-o UserKnownHostsFile="${STATE}/known_hosts" -o StrictHostKeyChecking=accept-new
 	-o ConnectTimeout=5 -o ServerAliveInterval=15 -o LogLevel=ERROR
+	# Fedora's sshd offers Kerberos, which a host's ssh_config may try first
+	# and which waits on the host's name servers before the key is sent.
+	-o PreferredAuthentications=publickey
 	# The host's ssh_config may send the developer's LC_* to a VM without that locale.
 	-o SetEnv=LC_ALL=C.UTF-8
 )
@@ -245,8 +264,8 @@ delete_vols() {
 make_data_vols() {
 	local vol made=1
 	for vol in "${DATA_VOLS[@]}"; do
-		if vol_exists "$RAM_POOL" "$vol"; then continue; fi
-		v vol-create-as "$RAM_POOL" "$vol" 8G --format qcow2 >/dev/null || die "cannot create ${vol} in the ${RAM_POOL} pool"
+		if vol_exists "$POOL" "$vol"; then continue; fi
+		v vol-create-as "$POOL" "$vol" 8G --format qcow2 >/dev/null || die "cannot create ${vol} in the ${POOL} pool"
 		made=0
 	done
 	return "$made"
@@ -322,6 +341,10 @@ wait_for_shut_off() {
 # running and so took no lock, it refuses to start one.
 connect() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
+	# QEMU pauses a domain whose write the host could not take, which here is
+	# a disk on a full pool; a start of it only says it is active.
+	[[ "$(domain_state)" != paused ]] ||
+		die "${DOMAIN} is $(v domstate "$DOMAIN" --reason 2>/dev/null | head -n 1): the drive of the ${POOL} pool ($(v pool-dumpxml "$POOL" 2>/dev/null | sed -n 's:.*<path>\(.*\)</path>.*:\1:p')) is likely full of what other test VMs hold; make vm-reset (with DISTRO= for theirs) makes their data disks new"
 	if [[ "$(domain_state)" != running ]]; then
 		[[ -z ${LINUXIO_VM_NO_START:-} ]] || die "${DOMAIN} stopped, and this command holds no lock to start it; run it again"
 		say "starting ${DOMAIN}"
@@ -340,18 +363,6 @@ available_kib() {
 	kib="$(awk '$1 == "MemAvailable:" { print $2 }' "$meminfo")"
 	[[ $kib =~ ^[0-9]+$ ]] || die "no MemAvailable in ${meminfo}"
 	echo "$kib"
-}
-
-# What the data disks of the test VMs may still take of the host's memory: the
-# room left on the tmpfs of RAM_POOL, which counts as spent since a suite may
-# fill it. Fails where the pool is missing or its folder is not a tmpfs, so no
-# data disk is ever written to the host's disk in its place.
-data_disks_left_kib() {
-	local dir
-	dir="$(v pool-dumpxml "$RAM_POOL" 2>/dev/null | sed -n 's|.*<path>\(.*\)</path>.*|\1|p')" || true
-	[[ -n $dir && "$(stat -f -c %T "$dir" 2>/dev/null)" == tmpfs ]] ||
-		die "the libvirt storage pool '${RAM_POOL}' of the data disks is missing or not on a tmpfs: run make setup-vm"
-	df -k --output=avail "$dir" | tail -n 1 | tr -d ' '
 }
 
 # The running test VMs, of every distribution and release, a "NAME KIB" line
@@ -381,10 +392,9 @@ untouched() {
 # check_memory [RESTART]: before a test VM starts, the host needs its memory
 # free and HOST_RESERVE_MIB more, or only its memory when RESTART is 1 (see
 # start_domain). Free is MemAvailable less what the running test VMs have not
-# touched yet (untouched) and what the data disks may still fill
-# (data_disks_left_kib).
+# touched yet (untouched).
 check_memory() {
-	local restart=${1:-0} vm_kib reserve_kib need_kib avail_kib given_kib=0 disks_kib free_kib vms name kib why
+	local restart=${1:-0} vm_kib reserve_kib need_kib avail_kib given_kib=0 free_kib vms name kib why
 	local -a running=()
 	vm_kib=$((VM_MEMORY_GIB * 1048576))
 	reserve_kib=$((restart ? 0 : HOST_RESERVE_MIB * 1024))
@@ -396,12 +406,11 @@ check_memory() {
 		running+=("$name")
 		given_kib=$((given_kib + kib))
 	done <<<"$vms"
-	disks_kib="$(data_disks_left_kib)"
-	free_kib=$((avail_kib - given_kib - disks_kib))
+	free_kib=$((avail_kib - given_kib))
 	if ((free_kib < need_kib)); then
 		why="${VM_MEMORY_GIB} GiB for the VM, $(gib "$reserve_kib") kept for the host"
 		((restart == 0)) || why="${VM_MEMORY_GIB} GiB for the VM, which this target started before"
-		die "not enough memory to start ${DOMAIN}: it needs $(gib "$need_kib") (${why}) and $(gib $((free_kib > 0 ? free_kib : 0))) is free ($(gib "$avail_kib") available less $(gib "$given_kib") that running test VMs were given and have not used yet and $(gib "$disks_kib") that the data disks may still fill); test VMs running: ${running[*]:-none}"
+		die "not enough memory to start ${DOMAIN}: it needs $(gib "$need_kib") (${why}) and $(gib $((free_kib > 0 ? free_kib : 0))) is free ($(gib "$avail_kib") available less $(gib "$given_kib") that running test VMs were given and have not used yet); test VMs running: ${running[*]:-none}"
 	fi
 }
 
@@ -422,12 +431,12 @@ start_domain() {
 	local restart=0
 	if [[ -n ${LINUXIO_VM_RUN:-} && "$(cat "${STATE}/run" 2>/dev/null)" == "$LINUXIO_VM_RUN" ]]; then restart=1; fi
 	mkdir -p "${START_LOCK%/*}"
-	# Not for a VM made when the data disks were in the default pool, which
-	# still has them there. The definition lacks one when a reset or a new
-	# snapshot was cut before it put them back.
+	# Not for a VM made when the data disks were in its clean snapshot. The
+	# definition lacks one when a reset or a new snapshot was cut before it put
+	# them back.
 	if has_clean_snapshot; then
 		if make_data_vols; then
-			say "${DOMAIN}: its data disks went with the host's memory and are blank again; make vm-reset when it kept a pool on them"
+			say "${DOMAIN}: data disks it lacked were made blank; make vm-reset when it kept a pool on them"
 		fi
 		attach_data_disks
 	fi
@@ -520,10 +529,10 @@ readonly OS_METADATA="<metadata><linuxio xmlns='https://linuxio.local/libvirt/v1
 
 # The definition of the data disk $1, 0 to 3. Zeroes written to it take no
 # room (detect_zeroes), so the first sync of a RAID over blank members does
-# not fill the tmpfs with them.
+# not fill the pool with them.
 data_disk_xml() {
 	local path
-	path="$(v vol-path --pool "$RAM_POOL" "${DATA_VOLS[$1]}")"
+	path="$(v vol-path --pool "$POOL" "${DATA_VOLS[$1]}")"
 	echo "<disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap' detect_zeroes='unmap'/><source file='${path}'/><target dev='${DATA_DEVS[$1]}' bus='virtio'/><serial>$(serial_of "${DATA_DEVS[$1]}")</serial></disk>"
 }
 
@@ -539,23 +548,36 @@ attach_data_disks() {
 	done
 }
 
-# take_snapshot DESCRIPTION takes the clean snapshot of the stopped domain, in
-# place of the one it has, with the data disks out of its definition, and
-# puts them back. A snapshot inside a data disk would go with the tmpfs at a
-# host reboot and the revert would fail for the lack of it, and libvirt takes
+# take_snapshot NAME DESCRIPTION takes the snapshot NAME of the stopped domain,
+# in place of the one it has, with the data disks out of its definition, and
+# puts them back. A snapshot inside a data disk would go when a reset makes
+# the disk new and the revert would fail for the lack of it, and libvirt takes
 # an internal snapshot of every disk of the definition or of none. A revert
-# therefore brings back a definition without them (reset). Between the delete
-# and the create the VM has no clean snapshot: if the create fails, make
-# vm-destroy and make vm-create bring one back. A run cut before the disks
-# are back leaves them to the next start (start_domain).
+# therefore brings back a definition without them (revert_to). Between the
+# delete and the create the VM has no such snapshot: if the create fails for
+# the clean one, make vm-destroy and make vm-create bring one back. A run cut
+# before the disks are back leaves them to the next start (start_domain).
 take_snapshot() {
 	local dev snapshots
 	for dev in "${DATA_DEVS[@]}"; do
 		v detach-disk "$DOMAIN" "$dev" --config >/dev/null
 	done
 	snapshots="$(v snapshot-list "$DOMAIN" --name)" || die "cannot list the snapshots of ${DOMAIN}"
-	if grep -qx "$SNAPSHOT" <<<"$snapshots"; then v snapshot-delete "$DOMAIN" "$SNAPSHOT" >/dev/null; fi
-	v snapshot-create-as "$DOMAIN" "$SNAPSHOT" --description "$1" >/dev/null
+	if grep -qx "$1" <<<"$snapshots"; then v snapshot-delete "$DOMAIN" "$1" >/dev/null; fi
+	v snapshot-create-as "$DOMAIN" "$1" --description "$2" >/dev/null
+	attach_data_disks
+}
+
+# revert_to NAME brings back the system disk of the snapshot NAME and a
+# definition without the data disks (take_snapshot), which are then made new
+# and put back: four blank disks, whatever the VM kept on them. The domain is
+# left shut off.
+revert_to() {
+	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
+	v snapshot-revert "$DOMAIN" "$1"
+	scsi_detach
+	delete_vols "$POOL" "${DATA_VOLS[@]}"
+	make_data_vols || true
 	attach_data_disks
 }
 
@@ -601,7 +623,7 @@ EOF
 create() {
 	if domain_exists; then die "${DOMAIN} already exists; run make vm-destroy first"; fi
 	for vol in "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}"; do
-		if vol_exists "$POOL" "$vol" || vol_exists "$RAM_POOL" "$vol"; then die "volume ${vol} already exists; run make vm-destroy first"; fi
+		if vol_exists "$POOL" "$vol"; then die "volume ${vol} already exists; run make vm-destroy first"; fi
 	done
 	# Before the download, so a host without room is told at once; the first
 	# boot checks again (start_domain).
@@ -642,27 +664,25 @@ create() {
 	vm_ssh 'sudo touch /etc/cloud/cloud-init.disabled && sync'
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
-	take_snapshot "cloud-init done, LinuxIO not installed"
+	take_snapshot "$SNAPSHOT" "cloud-init done, LinuxIO not installed"
 	say "${DOMAIN} is ready (snapshot ${SNAPSHOT}); next: make vm-install"
 }
 
 # A VM ready to use: nothing to do when it has its clean snapshot. Otherwise
 # what is left of it (volumes without a domain, a first boot that was cut, a
-# VM made when the data disks were in the default pool) goes, and it is
+# VM made when the data disks were in its clean snapshot) goes, and it is
 # created.
 ensure() {
 	if has_clean_snapshot; then return; fi
-	# Before anything goes: create would only then find no pool for the data
-	# disks or no memory.
+	# Before anything goes: create would only then find no memory.
 	check_memory
-	if domain_exists; then say "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks on the host's disk, so it is created again"; fi
+	if domain_exists; then say "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks in it, so it is created again"; fi
 	destroy
 	create
 }
 
 # Whether the domain has a clean snapshot taken without the data disks
-# (take_snapshot): one with them is of a VM made when they were in the
-# default pool.
+# (take_snapshot): one with them is of a VM made before the rig took them out.
 has_clean_snapshot() {
 	local snapshots xml
 	domain_exists || return 1
@@ -675,7 +695,11 @@ has_clean_snapshot() {
 # What make test-vm-browser and test-vm-backend do to each VM before their
 # tests: create it when it is missing or its first boot was cut, revert it to
 # clean and, given BUILD_DIR, install that build. test-vm-backend gives none:
-# its suites bring their own test binaries.
+# its suites bring their own test binaries. A VM whose number is in
+# LINUXIO_VM_CLEAN gets none either: a browser run keeps it for the
+# release-update spec, which installs LinuxIO itself. In make test-vm-browser
+# (LINUXIO_VM_FRESH) a VM given the build is then shut down and keeps it in
+# the installed snapshot, which each spec file starts from (fresh).
 prepare() {
 	local build_dir=${1:-}
 	[[ -z $build_dir || -x "${build_dir}/linuxio" ]] || die "no LinuxIO build in '${build_dir}'"
@@ -685,7 +709,20 @@ prepare() {
 		step created ensure
 	fi
 	step reset reset
-	[[ -z $build_dir ]] || step install install "$build_dir"
+	if [[ -n $build_dir && " ${LINUXIO_VM_CLEAN:-} " != *" ${INDEX} "* ]]; then
+		step install install "$build_dir"
+		if [[ ${LINUXIO_VM_FRESH:-} == 1 ]]; then step snapshot keep_installed; fi
+	fi
+}
+
+# The installed snapshot of the build install put in the VM: the VM is shut
+# down for it, as for the clean one, and the next start boots it. FRESH_FILE
+# is left empty: no spec file has started from it yet.
+keep_installed() {
+	v shutdown "$DOMAIN" >/dev/null
+	wait_for_shut_off 180
+	take_snapshot "$INSTALLED_SNAPSHOT" "LinuxIO installed by make test-vm-browser, which each spec file starts from"
+	: >"$FRESH_FILE"
 }
 
 # install BUILD_DIR installs the build in BUILD_DIR as a package: the VM
@@ -699,6 +736,14 @@ install() {
 	local build_dir=${1:-}
 	[[ -n $build_dir && -x "${build_dir}/linuxio" ]] || die "no LinuxIO build in '${build_dir}'"
 	connect
+	# A build put here outside a browser run is not the installed snapshot's:
+	# fresh leaves the VM alone until prepare takes it again. Inside one
+	# (LINUXIO_VM_FRESH) the file stays: prepare empties it once the snapshot
+	# is taken, and a spec that installs a build (jobs-needrestart.spec.ts)
+	# must not end the reverts of every file after it on its VM, which then
+	# ran on what the others left (memory-swap.spec.ts met another spec's pool
+	# on its disk, 2026-12-18).
+	[[ ${LINUXIO_VM_FRESH:-} == 1 ]] || rm -f "$FRESH_FILE"
 	push_checkout "$build_dir"
 	install_package
 	: >"${STATE}/installed"
@@ -757,6 +802,13 @@ pkg=$1 version=$2
 file="$(echo ~/linuxio/packages/*)"
 case $pkg in
 apt)
+	# The package index of the clean snapshot names versions the archive
+	# drops when a security update replaces them, and a spec that installs a
+	# package then meets a 404 (libarchive, in three specs, 2026-12-18). A
+	# browser run takes its installed snapshot after this, so every spec file
+	# starts with today's index. Without a network the index stays as it was.
+	sudo apt-get -o DPkg::Lock::Timeout=600 -qq update </dev/null ||
+		echo "apt-get update failed: the package index stays as the clean snapshot has it" >&2
 	# --reinstall replaces the programs when the version is the one
 	# installed; an administrator's change to a configuration file stays.
 	sudo env DEBIAN_FRONTEND=noninteractive apt-get install --reinstall --allow-downgrades -y \
@@ -764,6 +816,13 @@ apt)
 		"$file" </dev/null
 	;;
 dnf)
+	# Fedora's own repositories set skip_if_unavailable=False, so a mirror
+	# that has not caught up with the metalink ("Usable URL not found",
+	# updates, 2026-12-25) fails every dnf and PackageKit (dnf5 backend)
+	# refresh the specs make. In the test VM they are skipped like every
+	# other repository; dnf5 reads the override over /usr/share/dnf5/repos.d.
+	printf '[fedora]\nskip_if_unavailable=True\n\n[updates]\nskip_if_unavailable=True\n' |
+		sudo tee /etc/dnf/repos.override.d/99-linuxio-e2e.repo >/dev/null
 	if [[ "$(rpm -q --qf '%{VERSION}' linuxio 2>/dev/null)" == "$version" ]]; then
 		sudo dnf reinstall -y "$file" </dev/null
 	else
@@ -775,6 +834,9 @@ dnf)
 esac
 # The package restarts LinuxIO only if it ran; a test VM is left running it.
 sudo systemctl start linuxio.target
+# Verbose, so a bridge logs every route it completes: the specs count the
+# routes they reached from the journal (frontend/src/test/vm/vm.ts).
+sudo linuxio verbose enable >/dev/null
 INSTALL
 }
 
@@ -892,7 +954,9 @@ take_suite() {
 }
 
 # run_suite DIR SUITE boots the VM before its first suite, so a VM the queue
-# has nothing for never starts.
+# has nothing for never starts. SUITES_RUN counts the suites this VM has run
+# in this command, for a suite that needs the VM as clean left it.
+SUITES_RUN=0
 run_suite() {
 	local kernel
 	declare -F "suite_$2" >/dev/null || die "unknown suite '$2'"
@@ -902,6 +966,7 @@ run_suite() {
 		echo "VM kernel: ${kernel}"
 	fi
 	step "$2" "suite_$2" "$1"
+	SUITES_RUN=$((SUITES_RUN + 1))
 }
 
 # push_test DIR NAME copies DIR/NAME.test into the VM user's home. Where
@@ -1304,7 +1369,8 @@ suite_packagekit() {
 set -euo pipefail
 systemctl stop packagekit.service
 if [[ $1 == apt ]]; then
-	find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -delete
+	# rm, since Debian keeps a folder there (auxfiles) that -delete refuses.
+	find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -exec rm -rf {} +
 	rm -f /var/cache/apt/pkgcache.bin /var/cache/apt/srcpkgcache.bin
 else
 	find /var/cache/PackageKit -mindepth 1 -maxdepth 1 -exec rm -rf {} +
@@ -1379,9 +1445,18 @@ suite_userconfig() {
 # (packaging/scripts/tests/systemd-indexer-smoke.sh). The VM assembles the
 # package from the LinuxIO build make made, as install does; the script
 # installs it, removes it again, and refuses a VM that already has LinuxIO.
+# A suite before it on this VM leaves LinuxIO's state there (btrfs writes
+# /var/lib/linuxio), which happens whenever a run has fewer VMs than the queue
+# has suites ahead of this one: two VMs gave it the VM btrfs had used, on
+# Ubuntu and on Debian (2026-12-11). Such a VM is reverted to clean first.
 suite_indexer() {
 	local build=${LINUXIO_VM_BUILD_DIR:?mk/vm.mk sets it}
 	[[ -x "${build}/linuxio" ]] || die "no LinuxIO build in '${build}'"
+	if ((SUITES_RUN > 0)); then
+		say "${DOMAIN} ran another suite before this one; the indexer suite starts from clean"
+		reset
+		connect
+	fi
 	push_checkout "$build"
 	assemble_package "$(package_version)"
 	# shellcheck disable=SC2016 # expanded in the VM
@@ -1393,10 +1468,30 @@ suite_indexer() {
 # checks (45 s), long into the new boot.
 boot_id() { timeout 10 ssh "${SSH_OPTS[@]}" "${VM_USER}@${IP}" cat /proc/sys/kernel/random/boot_id </dev/null; }
 
-# Waits until the VM answers SSH from a boot other than $1.
+# The ID of the boot the VM is in, before that boot is ended. A VM busy with a
+# balance did not give it within boot_id's 10 s (2026-12-12), and the timeout
+# ends without a word, so this asks for a minute and says so.
+current_boot() {
+	local deadline=$((SECONDS + 60)) boot=""
+	until boot="$(boot_id 2>/dev/null)" && [[ -n $boot ]]; do
+		((SECONDS < deadline)) || die "${DOMAIN} did not give its boot ID within 60 seconds"
+		sleep 1
+	done
+	echo "$boot"
+}
+
+# Waits until the VM answers SSH from a boot other than $1, at any address it
+# was leased, and sets IP to that one: a boot can leave the VM on another
+# address (boot_age_left), and the wait would end on the old one.
 wait_for_boot() {
 	local deadline=$((SECONDS + 300)) boot=""
-	until boot="$(boot_id 2>/dev/null)" && [[ -n $boot && $boot != "$1" ]]; do
+	while true; do
+		for IP in $(lease_ips); do
+			if boot="$(boot_id 2>/dev/null)" && [[ -n $boot && $boot != "$1" ]]; then
+				echo "$IP" >"${STATE}/ip"
+				return
+			fi
+		done
 		((SECONDS < deadline)) || die "${DOMAIN} did not boot again within 300 seconds"
 		sleep 3
 	done
@@ -1421,7 +1516,7 @@ reboot_vm() {
 	local boot left
 	left="$(boot_age_left)"
 	sleep "$left"
-	boot="$(boot_id)"
+	boot="$(current_boot)"
 	v reboot "$DOMAIN" >/dev/null
 	wait_for_boot "$boot"
 }
@@ -1431,7 +1526,7 @@ reboot_vm() {
 power_cut() {
 	connect
 	local boot left
-	boot="$(boot_id)"
+	boot="$(current_boot)"
 	left="$(boot_age_left)"
 	v destroy "$DOMAIN" >/dev/null
 	sleep "$left"
@@ -1447,7 +1542,7 @@ off_for() {
 	[[ $seconds =~ ^[0-9]+$ ]] || die "usage: off-for SECONDS"
 	connect
 	local boot left
-	boot="$(boot_id)"
+	boot="$(current_boot)"
 	left="$(boot_age_left)"
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
@@ -1527,8 +1622,8 @@ scsi_attach() {
 	connect
 	v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<<"$SCSI_CONTROLLER"
 	for i in 1 2 3; do
-		v vol-create-as "$RAM_POOL" "${SCSI_VOLS[i - 1]}" 8G --format qcow2 >/dev/null
-		path="$(v vol-path --pool "$RAM_POOL" "${SCSI_VOLS[i - 1]}")"
+		v vol-create-as "$POOL" "${SCSI_VOLS[i - 1]}" 8G --format qcow2 >/dev/null
+		path="$(v vol-path --pool "$POOL" "${SCSI_VOLS[i - 1]}")"
 		v attach-device "$DOMAIN" /dev/stdin --live >/dev/null <<EOF
 <disk type='file' device='disk'><driver name='qemu' type='qcow2' discard='unmap' detect_zeroes='unmap'/><source file='${path}'/><target dev='${SCSI_DEVS[i - 1]}' bus='scsi'/><wwn>$(wwn_of "$i")</wwn><serial>linuxio-scsi${i}</serial><address type='drive' controller='0' bus='0' target='$((i - 1))' unit='0'/></disk>
 EOF
@@ -1558,7 +1653,7 @@ scsi_detach() {
 			done
 		fi
 	fi
-	delete_vols "$RAM_POOL" "${SCSI_VOLS[@]}"
+	delete_vols "$POOL" "${SCSI_VOLS[@]}"
 }
 
 # Shut the domain down in order when it runs, keeping its disks as they are:
@@ -1571,20 +1666,44 @@ stop() {
 	say "${DOMAIN} is stopped; the next VM target starts it"
 }
 
-# The revert brings back the system disk and a definition without the data
-# disks (take_snapshot), which are then made new and put back: four blank
-# disks, whatever the VM kept on them or a host reboot took.
+# Back to the clean snapshot, with no LinuxIO and four blank data disks
+# (revert_to). The installed snapshot of an earlier run stays until the next
+# one takes it again, and FRESH_FILE goes, so fresh leaves this VM alone.
 reset() {
 	domain_exists || die "${DOMAIN} does not exist; run make vm-create"
-	has_clean_snapshot || die "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks on the host's disk; run make vm-destroy, then make vm-create"
-	if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
-	v snapshot-revert "$DOMAIN" "$SNAPSHOT"
-	scsi_detach
-	delete_vols "$RAM_POOL" "${DATA_VOLS[@]}"
-	make_data_vols || true
-	attach_data_disks
-	rm -f "${STATE}/installed"
+	has_clean_snapshot || die "${DOMAIN} has no ${SNAPSHOT} snapshot or keeps its data disks in it; run make vm-destroy, then make vm-create"
+	revert_to "$SNAPSHOT"
+	rm -f "${STATE}/installed" "$FRESH_FILE"
 	say "${DOMAIN} reverted to ${SNAPSHOT} and stopped; the next VM target starts it"
+}
+
+# fresh NAME: what a browser run's spec file asks before its beforeAll, NAME
+# being its Playwright project (one a file, playwright.vm.config.ts). It
+# reverts the VM to the installed snapshot that prepare took for this run,
+# with blank data disks, and boots it, so a file never starts from what
+# another file left (the resync check started on the pool btrfs-rebuild.spec.ts
+# had rebuilt on other disks, 2026-12-11). FRESH_FILE holds the file that
+# last started: nothing is done for the same file again (Playwright goes on
+# with a file in a new worker after a failure), and the first file after the
+# snapshot is not reverted. Either way a new file starts once the VM's boot
+# has finished: a sign-in, a hostname or a Docker network made while it ran
+# took longer than their tests allow (2026-12-11). Without FRESH_FILE (no
+# snapshot of this run) or outside make test-vm-browser (LINUXIO_VM_FRESH),
+# it does nothing: test-vm-browser-rerun runs on the VMs as they are.
+fresh() {
+	local name=${1:-} last
+	[[ -n $name ]] || die "usage: fresh NAME"
+	[[ ${LINUXIO_VM_FRESH:-} == 1 && -f $FRESH_FILE ]] || return 0
+	last="$(<"$FRESH_FILE")"
+	[[ $last != "$name" ]] || return 0
+	if [[ -n $last ]]; then
+		say "${DOMAIN}: ${name} starts from the ${INSTALLED_SNAPSHOT} snapshot, after ${last}"
+		revert_to "$INSTALLED_SNAPSHOT"
+	fi
+	connect
+	# "degraded", for a failed unit, exits 1 and still means the boot has ended.
+	vm_ssh timeout 300 systemctl is-system-running --wait >/dev/null || true
+	echo "$name" >"$FRESH_FILE"
 }
 
 # Bring the clean snapshot up to date: revert to it, upgrade every package,
@@ -1623,7 +1742,7 @@ UPGRADE
 	esac
 	v shutdown "$DOMAIN" >/dev/null
 	wait_for_shut_off 180
-	take_snapshot "cloud-init done, packages upgraded $(date -u +%F), LinuxIO not installed"
+	take_snapshot "$SNAPSHOT" "cloud-init done, packages upgraded $(date -u +%F), LinuxIO not installed"
 	say "${DOMAIN} is upgraded and stopped (snapshot ${SNAPSHOT} taken again); next: make vm-install"
 }
 
@@ -1632,11 +1751,8 @@ destroy() {
 		if [[ "$(domain_state)" != "shut off" ]]; then v destroy "$DOMAIN" >/dev/null; fi
 		v undefine "$DOMAIN" --snapshots-metadata >/dev/null
 	fi
-	# Both pools for each: a VM made when the data disks were in the default
-	# pool has them there.
 	delete_vols "$POOL" "$BASE_VOL" "$SYSTEM_VOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"
-	delete_vols "$RAM_POOL" "${DATA_VOLS[@]}" "${SCSI_VOLS[@]}"
-	rm -f "${STATE}/known_hosts" "${STATE}/installed"
+	rm -f "${STATE}/known_hosts" "${STATE}/installed" "$FRESH_FILE"
 	say "${DOMAIN} and its volumes are gone; the image cache stays in ${IMAGE_DIR}"
 }
 
@@ -1697,25 +1813,27 @@ lock_vms() {
 # (untouched), and 4 GiB for one that is off or still being created, since
 # its target will start it. A VM that runs with no target holding it was left
 # up to look at (VM_KEEP=1), so it is left alone. Then, while the memory has
-# room for one more (4 GiB for each VM of the run, HOST_RESERVE_MIB for the
-# host and what the data disks may still fill), it takes the free VMs that
+# room for one more (4 GiB and VM_PLAN_MARGIN_MIB for each VM of the run,
+# HOST_RESERVE_MIB for the host), it takes the free VMs that
 # hold no build install put there, then those that do, which their reset
 # loses, then numbers that do not exist yet, which prepare creates; each in
 # order. WANT is a number, or plan for as many
-# as the host's threads allow (plan:MAX for MAX at most): VM_HOST_THREADS for
-# each, less one VM for each test VM that runs or that another target holds,
-# and one at least. It says on stderr what it took, why no more and the
-# threads and memory it counted, and fails when it took none.
+# as the host's threads allow (plan:MAX for MAX at most): PLAN_VMS for every
+# PLAN_THREADS, less one VM for each test VM that runs or that another target holds,
+# and one at least. Either way it takes no more than leaves the host with as
+# many test VMs as it has threads, those that run or are held counted, and
+# none when they are that many already. It says on stderr what it took, why
+# no more and the threads and memory it counted, and fails when it took none.
 pick() {
-	local want=${1:-} threads others=0 room vm_kib reserve_kib avail_kib disks_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
+	local want=${1:-} threads others=0 room vm_kib plan_kib reserve_kib avail_kib others_kib=0 vms pair n fd name kib left_kib short="" line memory cpus=""
 	local -a busy=() plain=() built=() missing=() got=() new=() reverted=()
 	local -A spent=() fds=()
 	shift
 	[[ $want =~ ^([0-9]+|plan(:[0-9]+)?)$ ]] || die "usage: pick WANT|plan[:MAX] N:FD..."
 	vm_kib=$((VM_MEMORY_GIB * 1048576)) reserve_kib=$((HOST_RESERVE_MIB * 1024))
+	plan_kib=$((vm_kib + VM_PLAN_MARGIN_MIB * 1024))
 	take_guard
 	avail_kib="$(available_kib)"
-	disks_kib="$(data_disks_left_kib)"
 	vms="$(untouched)"
 	while read -r name kib; do
 		[[ -n $name ]] || continue
@@ -1740,19 +1858,27 @@ pick() {
 			fds[$n]=$fd plain+=("$n")
 		fi
 	done
+	threads="$(nproc)"
 	if [[ $want == plan* ]]; then
-		threads="$(nproc)"
-		room=$((threads / VM_HOST_THREADS - others))
-		cpus="; CPUs: ${threads} threads, ${VM_HOST_THREADS} for each VM, ${others} other test VMs"
+		room=$((threads * PLAN_VMS / PLAN_THREADS - others))
+		cpus="; CPUs: ${threads} threads, ${PLAN_VMS} VMs for every ${PLAN_THREADS}, ${others} other test VMs"
 		[[ $want != plan:* ]] || room=$((${want#plan:} < room ? ${want#plan:} : room))
 		want=$room
 	fi
 	((want >= 1)) || want=1
+	# The ceiling for every run, a number asked for included: no more test
+	# VMs on the host than it has threads.
+	room=$((threads - others))
+	((room >= 1)) || die "no VM for this run: ${others} other test VMs run or are held, and the host has ${threads} threads"
+	if ((want > room)); then
+		cpus+="; ${want} asked, ${room} at most: no more test VMs than the host's ${threads} threads, and ${others} others run or are held"
+		want=$room
+	fi
 	for n in "${plain[@]}" "${built[@]}" "${missing[@]}"; do
 		((${#got[@]} < want)) || break
-		left_kib=$((avail_kib - others_kib - disks_kib - reserve_kib - ${#got[@]} * vm_kib))
-		if ((left_kib < vm_kib)); then
-			short="another VM needs $(gib "$vm_kib") and $(gib $((left_kib > 0 ? left_kib : 0))) is left"
+		left_kib=$((avail_kib - others_kib - reserve_kib - ${#got[@]} * plan_kib))
+		if ((left_kib < plan_kib)); then
+			short="another VM needs $(gib "$plan_kib") and $(gib $((left_kib > 0 ? left_kib : 0))) is left"
 			break
 		fi
 		got+=("$n")
@@ -1763,7 +1889,7 @@ pick() {
 		[[ " ${got[*]} " == *" $n "* ]] || flock -u "${fds[$n]}"
 	done
 	exec 6>&-
-	memory="$(gib "$avail_kib") available, less $(gib "$others_kib") for other test VMs, $(gib "$disks_kib") that the data disks may still fill and $(gib "$reserve_kib") kept for the host"
+	memory="$(gib "$avail_kib") available, less $(gib "$others_kib") for other test VMs and $(gib "$reserve_kib") kept for the host"
 	((${#got[@]} > 0)) || die "no VM for this run:${busy[*]:+ in use: ${busy[*]};}${short:+ ${short}} (${memory})"
 	line="VM ${got[*]} for this run${new[*]:+ (created first: ${new[*]})}${reverted[*]:+ (VM ${reverted[*]} held an installed build, which the revert removes)}"
 	((${#got[@]} == want)) || line+=", ${#got[@]} of ${want} wanted${short:+ (${short})}"
@@ -1772,6 +1898,25 @@ pick() {
 	if ((${#got[@]} == 1)); then line+="; VM=${got[0]} names it again"; else line+="; VM='${got[*]}' names them again"; fi
 	say "$line"
 	echo "${got[*]}"
+}
+
+# plan: how many VMs a run that started now would plan for itself, what pick
+# plan takes when every VM of the release is free: PLAN_VMS for every
+# PLAN_THREADS of the host less the test VMs that run, as many as the memory
+# has room for, and MOST_VMS at most. It takes nothing: make test-vm-all asks
+# it once and shares the VMs between its two lanes.
+plan() {
+	local vms name kib others=0 others_kib=0 room left
+	vms="$(untouched)"
+	while read -r name kib; do
+		[[ -n $name ]] || continue
+		others=$((others + 1)) others_kib=$((others_kib + kib))
+	done <<<"$vms"
+	room=$(($(nproc) * PLAN_VMS / PLAN_THREADS - others))
+	left=$((($(available_kib) - others_kib - HOST_RESERVE_MIB * 1024) / ((VM_MEMORY_GIB * 1024 + VM_PLAN_MARGIN_MIB) * 1024)))
+	((room <= left)) || room=$left
+	((room <= MOST_VMS)) || room=$MOST_VMS
+	echo $((room > 0 ? room : 0))
 }
 
 # Runs a command of this script for the VMs VMS ("2 3") side by side. Each VM's
@@ -1996,18 +2141,15 @@ host_unreachable() {
 # and the pool are looked up in the lists of active ones, which carry no
 # translated words.
 host_check() {
-	local lacks=0 pool pools
+	local lacks=0
 	if ! grep -qx -- "$NETWORK" <<<"$(v net-list --name)"; then
 		say "the libvirt network '${NETWORK}' is not active: run make setup-vm"
 		lacks=1
 	fi
-	pools="$(v pool-list --name)"
-	for pool in "$POOL" "$RAM_POOL"; do
-		if ! grep -qx -- "$pool" <<<"$pools"; then
-			say "the libvirt storage pool '${pool}' is not active: run make setup-vm"
-			lacks=1
-		fi
-	done
+	if ! grep -qx -- "$POOL" <<<"$(v pool-list --name)"; then
+		say "the libvirt storage pool '${POOL}' is not active: run make setup-vm"
+		lacks=1
+	fi
 	if [[ ! -e /dev/kvm ]]; then
 		say "no /dev/kvm: the VMs are KVM domains (on WSL: nestedVirtualization=true under [wsl2] in .wslconfig)"
 		lacks=1
@@ -2030,7 +2172,14 @@ repo-publish) repo_publish "${2:-}" "${3:-}" "${4:-}" ;;
 ssh)
 	connect
 	shift
-	vm_ssh "$@"
+	# Debian keeps /usr/sbin, where sysctl, swapon and smbd are, out of a
+	# user's PATH; a command of the specs finds them as on Ubuntu and Fedora.
+	if (($#)); then
+		# shellcheck disable=SC2016 # the VM's shell expands it
+		vm_ssh 'PATH=$PATH:/usr/sbin:/sbin;' "$@"
+	else
+		vm_ssh
+	fi
 	;;
 start) connect ;;
 ip)
@@ -2064,6 +2213,8 @@ pick)
 	shift
 	pick "$@"
 	;;
+plan) plan ;;
+fresh) fresh "${2:-}" ;;
 # Exits 0 when the VM is running: make vm-ssh VM_KEEP=1 locks one that is not.
 running) [[ "$(domain_state)" == running ]] ;;
 host-check) host_check ;;
@@ -2076,5 +2227,5 @@ each)
 	shift
 	each "$@"
 	;;
-*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
+*) die "usage: $(basename "$0") create | ensure | prepare [BUILD_DIR] | install BUILD_DIR | repo-publish BUILD_DIR VERSION [NOTE] | start | ssh [COMMAND] | ip | password | reboot | power-cut | off-for SECONDS | throttle DISK BYTES_PER_SEC | nic-attach | nic-detach | nic-mac | scsi-attach | scsi-detach | stop | reset | update | destroy | existing | locks N...|all | lock N:FD... | pick WANT N:FD... | plan | fresh NAME | running | host-check | test DIR [SUITE...] | each VMS COMMAND [ARGS]" ;;
 esac

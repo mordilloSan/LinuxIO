@@ -455,31 +455,43 @@ function Station({
  * draws itself; each stays for a while, then fades.
  */
 function Trail({ route }: { route: WorkSummary["route"] }) {
-  return route.slice(1).map((to, offset) => {
-    const k = offset + 1;
-    const { path, end } = leg(INDEX[route[k - 1].station], INDEX[to.station]);
-    const head = k === route.length - 1;
-    return (
-      <g
-        className="work-map__leg"
-        key={`${to.station}@${to.at}`}
-        style={
-          {
-            "--wm-leg": n1(0.12 + (0.5 * k) / (route.length - 1)),
-          } as CSSProperties
-        }
-      >
-        <path
-          className={`work-map__leg-line${head ? " work-map__leg-line--head" : ""}`}
-          d={path}
-          pathLength={1}
-        />
-        {head ? (
-          <circle className="work-map__leg-end" cx={end.x} cy={end.y} r={2.4} />
-        ) : null}
-      </g>
-    );
-  });
+  return (
+    <>
+      {route.slice(1).map((to, offset) => {
+        const k = offset + 1;
+        const { path, end } = leg(
+          INDEX[route[k - 1].station],
+          INDEX[to.station],
+        );
+        const head = k === route.length - 1;
+        return (
+          <g
+            className="work-map__leg"
+            key={`${to.station}@${to.at}`}
+            style={
+              {
+                "--wm-leg": n1(0.12 + (0.5 * k) / (route.length - 1)),
+              } as CSSProperties
+            }
+          >
+            <path
+              className={`work-map__leg-line${head ? " work-map__leg-line--head" : ""}`}
+              d={path}
+              pathLength={1}
+            />
+            {head ? (
+              <circle
+                className="work-map__leg-end"
+                cx={end.x}
+                cy={end.y}
+                r={2.4}
+              />
+            ) : null}
+          </g>
+        );
+      })}
+    </>
+  );
 }
 
 /**

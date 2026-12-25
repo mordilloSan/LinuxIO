@@ -71,7 +71,7 @@ jobs:
       - name: Read the build pins
         id: pins
         run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.pins.outputs.NODE_VERSION }}
           cache: npm
@@ -88,7 +88,7 @@ jobs:
       - name: Read the build pins
         id: pins
         run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.pins.outputs.NODE_VERSION }}
           cache: npm
@@ -106,7 +106,7 @@ jobs:
       - name: Read the build pins
         id: pins
         run: grep -E '^[A-Z][A-Z0-9_]*=' packaging/build/pins.env >>"$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.pins.outputs.NODE_VERSION }}
           cache: "npm"
@@ -156,6 +156,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ripgrep shellcheck
       - run: make check-docs check-make-vars check-actions check-systemd test-packaging-scripts
+
+  # No runner can run the test VMs, so a release pull request (dev/vX.Y.Z
+  # into main) carries the record of a full make test-vm-all run instead, and
+  # this fails unless the record is of that branch and of the code the merge
+  # gives. Another dev/v name is no release (the Release workflow tags
+  # nothing for it) and passes. See docs/development/releases.md, "The VM
+  # test record".
+  vm-tests:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'dev/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ ! $HEAD_REF =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$HEAD_REF is not a release branch: nothing to check"
+            exit 0
+          fi
+          scripts/vm-tested.sh check "$HEAD_REF"
 
   # The tests that need root or Docker and no test VM: a runner has both.
   host-tests:

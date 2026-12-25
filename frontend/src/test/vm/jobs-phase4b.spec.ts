@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  clickInScheduleRow,
   createSchedule,
   enableSchedule,
   noSessions,
@@ -20,8 +21,9 @@ import {
 
 // docs/scheduled-scripts.md, Testing: what a scheduled script does when its
 // timeout passes, when its time passed while the host was off, and when
-// LinuxIO's own processes restart while it runs. Like jobs-phase4.spec.ts,
-// each script is a schedule created on the Schedules page.
+// LinuxIO's own processes restart while it runs, and what Disable leaves of
+// an enabled schedule. Like jobs-phase4.spec.ts, each script is a schedule
+// created on the Schedules page.
 
 test.afterEach(({ page }) => signOutIfSignedIn(page));
 
@@ -184,4 +186,40 @@ test("a run keeps going and is recorded when the job host and the bridges restar
   expect(await outputText(run.id)).toEqual(["before", "after"]);
   expect(await alertOf(run.id)).toBeNull();
   await page.close();
+});
+
+test("Disable stops and disables the timer and keeps the schedule", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const name = uniqueName("disable");
+  await signIn(page);
+  const id = await createSchedule(page, name, "true");
+  await enableSchedule(page, name, id);
+  const timer = `linuxio-schedule-${id}.timer`;
+  const timerState = async () =>
+    (
+      await vmSsh(
+        `systemctl is-enabled ${timer}; systemctl is-active ${timer} || true`,
+      )
+    ).trim();
+  const definition = async () =>
+    (
+      await vmSsh(
+        `sudo jq -c '.definition | [.options.name, .enabled]' /etc/linuxio/schedules/definitions/${id}.json`,
+      )
+    ).trim();
+  expect(await timerState()).toBe("enabled\nactive");
+  expect(await definition()).toBe(JSON.stringify([name, true]));
+
+  await clickInScheduleRow(page, name, (row) =>
+    row.getByRole("button", { name: "Disable", exact: true }),
+  );
+  await expect(page.getByText("Task disabled")).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(await timerState()).toBe("disabled\ninactive");
+  // Its record and its units stay.
+  expect(await definition()).toBe(JSON.stringify([name, false]));
+  await vmSsh(`systemctl cat ${timer} ${unitOf(id)} >/dev/null`);
 });

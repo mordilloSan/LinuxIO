@@ -145,6 +145,23 @@ readline in vi mode); the Close button closes the dialog. When the shell ends
 the dialog says so and the terminal gives up the focus, so Escape closes the
 dialog again: `exit`, then Escape, is the way out with the keyboard alone.
 
+## Tests
+
+Two specs of the test VM work the terminals against a real bridge
+([Development](./development/development.md#browser-specs)):
+
+- `terminal.spec.ts` types into the Terminal page: the shell's groups,
+  `XDG_RUNTIME_DIR` and name against the VM's own, the same shell with its
+  output after a reload, a full-screen program drawn again, and Reset
+  terminal ending the old shell.
+- `docker-objects.spec.ts` opens the container shell from a container's card
+  (`container.open`): what is typed writes a file that `docker exec` then
+  reads, the shell's answer shows in the dialog, and after `exit` the dialog
+  says the shell has ended and no shell is left in the container.
+
+`make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=terminal.spec.ts` runs one of
+them on one VM.
+
 ## Known limits
 
 - The terminal draws with xterm's DOM renderer, not the WebGL one: its text is

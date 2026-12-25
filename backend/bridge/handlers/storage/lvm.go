@@ -223,7 +223,22 @@ func DeleteLogicalVolume(ctx context.Context, vgName, lvName string) (apischema.
 	return apischema.SuccessResponse{Success: true}, nil
 }
 
-// ResizeLogicalVolume resizes a logical volume (and its filesystem if mounted)
+// lvResizeCommand is the command that takes a volume to size. One that holds
+// a filesystem gets lvresize --resizefs, which resizes the filesystem with
+// it. lvresize refuses that option on a volume that holds none ("File system
+// not found for --resizefs"), such as one just created, and without it
+// shrinks such a volume without asking, whatever else is on it (a partition
+// table, a virtual machine's disk). So a volume with no filesystem is only
+// grown, by lvextend, which refuses a size that is not larger.
+func lvResizeCommand(hasFilesystem bool, size, path string) (string, []string) {
+	if hasFilesystem {
+		return "lvresize", []string{"-r", "-L", size, path}
+	}
+	return "lvextend", []string{"-L", size, path}
+}
+
+// ResizeLogicalVolume resizes a logical volume and its filesystem, or grows
+// one that holds no filesystem.
 func ResizeLogicalVolume(ctx context.Context, vgName, lvName, newSize string) (apischema.SuccessResponse, error) {
 	// Validate inputs
 	if !validVGName.MatchString(vgName) {
@@ -237,12 +252,18 @@ func ResizeLogicalVolume(ctx context.Context, vgName, lvName, newSize string) (a
 	}
 
 	lvPath := fmt.Sprintf("/dev/%s/%s", vgName, lvName)
-	// Use lvresize -r to also resize filesystem if present.
 	slog.Debug("resizing logical volume", "path", lvPath, "size", newSize)
-	cmd := exec.CommandContext(ctx, "lvresize", "-r", "-L", newSize, lvPath)
-	out, err := cmd.CombinedOutput()
+	// blkid exits 2 and prints nothing for a volume that holds no filesystem.
+	// Any other failure leaves it unknown whether a filesystem is to be
+	// resized with the volume, so nothing is resized.
+	fsType, err := lvmCommand(ctx, "blkid", "-p", "-s", "TYPE", "-o", "value", lvPath)
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); err != nil && (!ok || exitErr.ExitCode() != 2) {
+		return apischema.SuccessResponse{}, fmt.Errorf("read the filesystem of %s: %w", lvPath, err)
+	}
+	name, args := lvResizeCommand(strings.TrimSpace(string(fsType)) != "", newSize, lvPath)
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return apischema.SuccessResponse{}, fmt.Errorf("lvresize %s failed: %w: %s", lvPath, err, strings.TrimSpace(string(out)))
+		return apischema.SuccessResponse{}, fmt.Errorf("%s %s failed: %w: %s", name, lvPath, err, strings.TrimSpace(string(out)))
 	}
 	slog.Info("logical volume resized", "path", lvPath, "size", newSize)
 	return apischema.SuccessResponse{Success: true}, nil

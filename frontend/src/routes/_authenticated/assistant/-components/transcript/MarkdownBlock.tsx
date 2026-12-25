@@ -120,6 +120,12 @@ function CodeBlock({ children }: { children?: ReactNode }) {
                 onMouseDown={(event) => {
                   if (event.button === 1) event.preventDefault();
                 }}
+                // On Linux, Chromium pastes the selected text where the caret
+                // is (the composer, which kept the focus) when the middle
+                // button comes up off a link; auxclick still follows.
+                onMouseUp={(event) => {
+                  if (event.button === 1) event.preventDefault();
+                }}
                 size="small"
                 startIcon={<Icon icon="mdi:console" width={14} />}
               >
@@ -163,6 +169,15 @@ const components = {
     </ExternalLink>
   ),
   pre: CodeBlock,
+  // A wide table scrolls by itself: a transcript row clips what overflows it.
+  table: ({
+    node: _node,
+    ...props
+  }: ComponentProps<"table"> & { node?: unknown }) => (
+    <div className="assistant-markdown__table">
+      <table {...props} />
+    </div>
+  ),
 };
 
 /** Agent text as GitHub-flavoured Markdown; raw HTML is not rendered. */

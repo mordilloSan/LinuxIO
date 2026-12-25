@@ -695,6 +695,19 @@ moves a database SQLite reports as corrupt aside at start, as
 `metrics.db.corrupt-<time>`, and keeps only the newest copy it named that way;
 a copy given another name is left alone.
 
+## Tests
+
+- `backend/monitoring` and `backend/bridge/handlers/monitoring` have unit
+  tests, which `make test-go` runs.
+- `frontend/src/test/vm/settings.spec.ts`, in the test VM on Ubuntu, Debian
+  and Fedora: a collector interval saved on the Monitoring tab is in
+  `config.yaml` and in the daemon's status with no restart; a listener added
+  there is in the file but answers only after **Restart agent**, which starts
+  the unit again, and its port is closed after it was removed the same way.
+  Run it with `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=settings.spec.ts`.
+- Not covered there: a SMART refresh, since the VM's disks have no SMART, and
+  the database check and maintenance, which no page calls.
+
 ## Known limits
 
 - The NVIDIA collector reads a GPU's bus id through `nvmlDeviceGetPciInfo_v3`,

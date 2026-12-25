@@ -33,8 +33,8 @@ const (
 	paramMDNS           = "multicast dns register"
 )
 
-// windowsDiscoveryUnits are the names the WS-Discovery service has: Debian
-// 13 and Ubuntu 25.04 on, and the releases before them and Fedora.
+// windowsDiscoveryUnits are the names the WS-Discovery service has: Ubuntu
+// 25.04 on, and the releases before it and Fedora.
 var windowsDiscoveryUnits = []string{"wsdd-server.service", "wsdd.service"}
 
 type windowsDiscoveryOps struct {

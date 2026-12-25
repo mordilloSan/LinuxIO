@@ -1111,6 +1111,30 @@ func deviceUUID(fs BtrfsFilesystem, id int) string {
 	return ""
 }
 
+// slowOnceMounted slows the replace of the pool's device 2 from the moment
+// the pool is mounted, as continuedTargetWatched slows it, and returns what
+// ends the wait for that mount. In a full run the continued replace of the
+// 1 GiB had ended, 9.7 s after the mount, before the boot check returned and
+// that check was reached (Fedora, 2026-12-12).
+func slowOnceMounted(uuid string) (stop func()) {
+	gaveUp, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		speed := filepath.Join(sysFSBtrfs, uuid, "devinfo", "2", "scrub_speed_max")
+		for sysWrite(speed, strconv.Itoa(16<<20)) != nil {
+			select {
+			case <-gaveUp:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	return func() {
+		close(gaveUp)
+		<-ended
+	}
+}
+
 // replacePowerCut cuts the power of a replace and boots what its disks kept.
 // The disk images of a pool of its own sit on an ext4 the step freezes
 // mid-replace, and the copy it then takes holds exactly the writes that
@@ -1175,7 +1199,10 @@ func (p *itPool) replacePowerCut() {
 	}
 
 	writeFstab(t, fmt.Sprintf("UUID=%s %s btrfs noatime 0 0\n", uuid, cut.mnt))
-	p.must("boot check", MountDegradedPools(p.ctx, 0))
+	stop := slowOnceMounted(uuid)
+	err = MountDegradedPools(p.ctx, 0)
+	stop()
+	p.must("boot check", err)
 	fs, err := FindFilesystem(p.ctx, uuid)
 	if err != nil || fs.Degraded {
 		t.Fatalf("after the boot check: %v, degraded %v", err, fs.Degraded)

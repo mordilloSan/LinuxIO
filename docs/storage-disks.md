@@ -316,8 +316,31 @@ honours on the whole disk
 they finish udev neither probes the disk nor re-reads its table, which would
 briefly remove every unused partition.
 
+The page reads the inventory again as soon as a call answers, and the
+inventory has a device's partition table and filesystem from udev's record,
+which udev writes only once the lock is gone. Create, Format and Initialize
+therefore answer only when udev has recorded what they wrote (the new
+partition, also when its format or mount then failed; the formatted
+partition; the initialized disk), or after 10 s, with a warning in the log
+(`unlockThenSettle`): they look at the record's file before they unlock and
+wait for udev to replace it, which it does by writing a new file over it.
+udev comes back to an event the lock held off up to about a second after
+the unlock on an idle host (systemd 257 to 262). While it handles the event
+it first writes a record marked `E:ID_PROCESSING=1`, before its probe, and
+in about half the tries that record had no partition table: only a new
+record without the mark counts. Their own write is what makes udev look, so
+nothing is asked of it. Delete
+waits for nothing, since a partition that is gone is gone from sysfs at once.
+
 ### Known limits
 
+- A Format or an Initialize that fails after it began to write does not
+  wait for udev, so the page can show the device as it was until it is
+  loaded again.
+- An inventory read while udev handles an event of the device for another
+  reason gets its in-progress record (`E:ID_PROCESSING=1`), and the page can
+  show the device without its partition table or filesystem until it is
+  loaded again.
 - The md and LVM2 signature is read through an exclusive open of its own,
   closed just before Format, Delete, md add and replace, and a btrfs device
   add, replace or pool create write: `mkfs`, `mdadm` and the kernel open the
@@ -343,6 +366,21 @@ briefly remove every unused partition.
   the kernel refuses an exclusive one while any partition of the disk is
   claimed, and the other partitions may be in use. The kernel's refusal to
   add an overlapping partition or drop an open one stands guard.
+
+## Logical volumes
+
+Storage → Advanced → LVM lists the logical volumes, volume groups and
+physical volumes and has three actions on a logical volume: **Create LV** in
+a volume group, with a name and a size (`lvcreate -L`), **Resize** to a new
+size, and **Delete** (`lvremove`), which is refused while the volume is
+mounted. It creates no volume group and no physical volume.
+
+Resize of a volume on which `blkid -p` finds a filesystem is
+`lvresize --resizefs`, which resizes the filesystem with it. `lvresize`
+refuses that option on a volume that holds none, such as one just created,
+and without it shrinks such a volume without asking, whatever else is on it
+(a partition table, a virtual machine's disk). A volume with no filesystem
+is therefore only grown, with `lvextend`, and a smaller size is refused.
 
 ## Inventory
 
@@ -426,3 +464,24 @@ and tx rates.
 [Partition management](#partition-management) against the real kernel on a
 loop device, and that Format, Delete and Initialize refuse an md member udev
 has not probed (`TestPartitionMemberIntegration`); it needs sudo.
+
+In the test VM (`make test-vm-browser PLAYWRIGHT_ARGS=storage-`,
+[Development](./development/development.md#browser-specs)),
+`storage-disks.spec.ts` presses the page's own controls on a blank data disk
+and reads the result on the VM: Initialize and a partition's Create, Format,
+Mount and Delete; a logical volume's Create, Resize and Delete; and an md
+mirror's Add disk, Mark failed, Remove, Replace and Check.
+`storage-mounts.spec.ts` does the same for an NFS export and an SMB share of
+the VM itself on the Mounts page: mount, new options, remove, with the SMB
+password in a file only root reads. The rig's disks have no SMART, so of a
+[self-test](#smart-self-tests) the spec checks only that one of such a disk
+fails before anything is started.
+
+A self-test of a real drive is `make test-smart-integration SMART_DEVICE=sda`
+(`TestSmartSelfTestIntegration`), on a host with a drive that has SMART; it
+needs sudo and smartmontools, and no test VM or CI job runs it. It runs the
+job's own code: a short test to its end, which must be completed and be the
+one new entry of the drive's self-test log, and an extended test that is
+canceled once started, which the drive must stop and log as aborted. A
+self-test only reads the drive. The short one takes about two minutes on most
+drives. It passed on an NVMe drive (WD PC SN730) on 2026-12-10.

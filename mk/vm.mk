@@ -63,7 +63,7 @@ vm_keep_lock = source "$(vm_lock_lib)" && vm_keep_lock "$(vm_script)" $(vm_one) 
 # them: virsh reaching qemu:///system, the default network, the two pools,
 # and KVM.
 # Every lack is named with what fixes it, which is make setup-vm for most.
-check-vm-host: ## Check that this host has what the test VMs need (libvirt, its network and pools, KVM)
+check-vm-host: ## Check that this host has what the test VMs need (libvirt, its network and pool, KVM)
 	@set -e
 	@"$(vm_script)" host-check
 	@echo "✅ This host can run the test VMs"
@@ -109,17 +109,9 @@ vm-destroy: ## Delete the test VM (VM=2 for another) and its volumes
 # first and the short ones fill in around them.
 vm_test_dir := $(cache_dir)/vm
 vm_suites := memory btrfs indexer docker packagekit relay userconfig filebrowser network
-# What is written for Fedora as well: the other suites and specs do things
-# with apt or were never run there. With DISTRO=fedora these are what
-# test-vm-backend and test-vm-browser run when SUITES and PLAYWRIGHT_ARGS name
-# nothing; add a suite or a spec here once it passes on Fedora. btrfs passes
-# there but for TestBtrfsRebuildProofIntegration and
-# TestBtrfsAutoRebuildIntegration, and btrfs-rebuild.spec.ts fails, all three
-# written for kernel 7.0's handling of a disk pulled off the bus
-# (docs/TODO/e2e-testing.md, "Distributions").
-vm_fedora_suites := memory indexer docker packagekit relay userconfig filebrowser network
-vm_fedora_specs := login.spec.ts capability-install.spec.ts package-repository.spec.ts indexer.spec.ts wireguard.spec.ts docker-host-ip-wait.spec.ts network-bridge-nm.spec.ts jobs-phase3.spec.ts jobs-phase4b.spec.ts jobs-journal.spec.ts shared-folders.spec.ts rsync.spec.ts
-SUITES ?= $(if $(filter fedora,$(DISTRO)),$(vm_fedora_suites),$(vm_suites))
+# Every distribution runs every suite and spec: what one cannot run skips
+# itself there, with its reason (test.skip in the spec, t.Skip in the test).
+SUITES ?= $(vm_suites)
 # The bridge-to-job-host relay tests (backend/bridge/cmd/jobs_relay_test.go).
 RELAY_ROOT_RUN := ^Test(Bridge(Forwards|Fails|Watch|Events|Reports)|PrivilegedBridgeUsesRootHost|Relay|UpdatePendingMessage)
 # The memory suite's zram tool, the profile's when empty: zram-tools on Ubuntu,
@@ -219,13 +211,18 @@ $(vm_suite_targets): test-vm-%: ensure-go ## test-vm-<suite>: Run one root suite
 # reverted to clean, so a run starts from clean whatever ran before it, and
 # the indexer suite finds no LinuxIO to refuse. The suites bring their own test binaries, so no build is
 # installed. SUITES='docker relay' runs only those.
-test-vm-backend: ensure-go $(if $(filter indexer,$(SUITES)),build-nocheck) ## Pick free test VMs (one per suite at most, created when missing), revert them and run the root suites (SUITES=...) on them, each VM taking the next when free
+#
+# make test-vm-all builds what its six runs test once (vm-all-build) and sets
+# LINUXIO_VM_BUILT for them: its two lanes run side by side in this checkout,
+# and a build by one would replace files the other is copying into its VMs.
+LINUXIO_VM_BUILT ?=
+test-vm-backend: ensure-go $(if $(LINUXIO_VM_BUILT),,$(if $(filter indexer,$(SUITES)),build-nocheck)) ## Pick free test VMs (one per suite at most, created when missing), revert them and run the root suites (SUITES=...) on them, each VM taking the next when free
 	@set -e
 	@$(if $(VM),$(call vm_lock,$(VM),lock),$(call vm_lock,,pick $(call vm_want,:$(words $(SUITES)))))
 	@trap '$(vm_stop_all)' EXIT
 	@$(if $(VM),echo "linuxio-vm: VM $(VM) for this run")
 	@mkdir -p "$(vm_test_dir)"
-	@$(foreach suite,$(SUITES),$(vm_build_$(suite)))
+	@$(if $(LINUXIO_VM_BUILT),,$(foreach suite,$(SUITES),$(vm_build_$(suite))))
 	@printf '%s\n' $(SUITES) >"$(vm_test_dir)/queue"
 	@$(vm_all) prepare
 	@$(vm_all) test "$(vm_test_dir)"
@@ -264,11 +261,15 @@ done
   LINUXIO_VM_NUMBERS="$(1)" LINUXIO_VM_URLS="$$urls" LINUXIO_VM_PASSWORDS="$$passwords" LINUXIO_VM_USER=linuxio-e2e $(3) \
   ./node_modules/.bin/playwright test --config config/playwright.vm.config.ts $(2))
 endef
-# The specs project unless PLAYWRIGHT_ARGS names a project: release-update
+# The spec files, a Playwright project each (specs-NAME), so each starts in a
+# worker of its own and, in test-vm-browser, from the installed snapshot
+# (fresh in the script, playwright.vm.config.ts). Quoted, so the shell leaves
+# the * to Playwright, which takes it as a wildcard.
+vm_specs_project := '--project=specs-*'
+# The spec files unless PLAYWRIGHT_ARGS names a project: release-update
 # (jobs-update.spec.ts, package A to package B from the VM's signed
-# repository) needs a VM reverted to clean, with no LinuxIO
-# (playwright.vm.config.ts).
-vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,--project=specs) $(if $(PLAYWRIGHT_ARGS),$(PLAYWRIGHT_ARGS),$(if $(filter fedora,$(DISTRO)),$(vm_fedora_specs)))
+# repository) needs a VM reverted to clean, with no LinuxIO.
+vm_specs_args = $(if $(findstring --project,$(PLAYWRIGHT_ARGS)),,$(vm_specs_project)) $(PLAYWRIGHT_ARGS)
 
 test-vm-browser-rerun: ensure-node setup-frontend check-frontend-browser ## Rerun the browser specs against the test VMs as they are, without reverting or installing (test-vm-browser does both)
 	@set -e
@@ -277,13 +278,20 @@ test-vm-browser-rerun: ensure-node setup-frontend check-frontend-browser ## Reru
 	@$(vm_all) start
 	@$(call vm_browser_specs,$$vm_set,$(vm_specs_args))
 
-# The release-update project after the others, alone on the first VM of the
-# run reverted to clean, with a log of its own: it installs package A of this
-# build from the VM's signed repository and updates it to package B of the
-# update build (LINUXIO_VM_UPDATE_BUILD) on the Updates page. The other VMs of the run have
-# nothing left to do, so they are shut down first (unless VM_KEEP) and leave
-# their memory to the first VM's boot; one that does not shut down is left to
-# the trap that ends the run.
+# The release-update project (jobs-update.spec.ts), with a log of its own: it
+# installs package A of this build from the VM's signed repository on a VM
+# with no LinuxIO and updates it to package B of the update build
+# (LINUXIO_VM_UPDATE_BUILD) on the Updates page. It is four of a run's hundred
+# or so minutes of tests, so a VM that does nothing else pays only in a run of
+# vm_update_min VMs or more: such a run keeps its last VM clean for it
+# (vm_update) and runs it beside the specs (vm_browser_full), and a smaller
+# one runs it after them (vm_release_update).
+vm_update_min := 6
+
+# After the specs, alone on the first VM of the run reverted to clean. The
+# other VMs of the run have nothing left to do, so they are shut down first
+# (unless VM_KEEP) and leave their memory to the first VM's boot; one that
+# does not shut down is left to the trap that ends the run.
 define vm_release_update
 vm_first=$${vm_set%% *}
 $(if $(VM_KEEP),,for n in $$vm_set; do [[ $$n == "$$vm_first" ]] || LINUXIO_VM_INDEX=$$n "$(vm_script)" stop || true; done)
@@ -291,35 +299,80 @@ LINUXIO_VM_INDEX=$$vm_first "$(vm_script)" reset
 $(call vm_browser_specs,$$vm_first,--project=release-update,LINUXIO_VM_LOG=test-vm-browser-release-update.log)
 endef
 
+# The whole of a run that is not narrowed: the specs on vm_specs and the
+# release-update project on vm_update at the same time, or after them on the
+# first VM when the run kept none for it. Beside the specs it writes to
+# test-vm-browser-release-update.out in the log folder, shown once the specs'
+# own report has ended, and it takes Ctrl-C back, which a background command
+# of a shell without job control ignores. Neither stops the other: the run
+# fails when one of them failed.
+define vm_browser_full
+if [[ -z $$vm_update ]]; then
+$(call vm_browser_specs,$$vm_set,$(vm_specs_project))
+$(vm_release_update)
+else
+mkdir -p "$$LINUXIO_VM_LOG_DIR"
+update_out="$$LINUXIO_VM_LOG_DIR/test-vm-browser-release-update.out"
+(
+trap - INT QUIT
+$(call vm_browser_specs,$$vm_update,--project=release-update,LINUXIO_VM_LOG=test-vm-browser-release-update.log)
+) >"$$update_out" 2>&1 &
+update_pid=$$! specs_code=0 update_code=0
+(
+$(call vm_browser_specs,$$vm_specs,$(vm_specs_project))
+) || specs_code=$$?
+wait "$$update_pid" || update_code=$$?
+echo "linuxio-vm: the release-update spec, which ran on VM $$vm_update beside the specs:"
+cat "$$update_out"
+((specs_code == 0 && update_code == 0))
+fi
+endef
+
 ##@ Tests|green
 # The whole run in one target: as many free VMs as the host's threads and the memory
 # allow (pick; VMS=2 for two), each created when it is missing, reverted to clean and given
-# this build, then the specs, then the release-update spec. A run narrowed
+# this build, then the specs and the release-update spec (vm_browser_full). A run narrowed
 # with PLAYWRIGHT_ARGS runs those specs only; one narrowed to
 # --project=release-update reverts its VMs and installs nothing, since that
-# spec starts from a VM with no LinuxIO.
+# spec starts from a VM with no LinuxIO. LINUXIO_VM_FRESH has prepare keep
+# the installed snapshot and each spec file start from it (fresh in the
+# script); test-vm-browser-rerun, which runs on the VMs as they are, sets it
+# not.
 test-vm-browser: export LINUXIO_VM_UPDATE_BUILD = $(vm_update_build)
-test-vm-browser: check-frontend-browser build-nocheck vm-update-build ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs, then the release-update spec on a VM reverted again
+test-vm-browser: export LINUXIO_VM_FRESH = 1
+test-vm-browser: check-frontend-browser $(if $(LINUXIO_VM_BUILT),,build-nocheck vm-update-build) ensure-node setup-frontend ## Pick free test VMs (created when missing), revert them, install this build and run the browser specs and the release-update spec, which has a VM of its own in a run of six or more
 	@set -e
 	@$(if $(VM),$(call vm_lock,$(VM),lock),$(call vm_lock,,pick $(call vm_want)))
 	@trap '$(vm_stop_all)' EXIT
 	@$(if $(VM),echo "linuxio-vm: VM $(VM) for this run")
-	@$(vm_all) prepare $(if $(findstring --project=release-update,$(PLAYWRIGHT_ARGS)),,"$(bin_dir)")
-	@$(call vm_browser_specs,$$vm_set,$(vm_specs_args))
-	@$(if $(PLAYWRIGHT_ARGS),,$(vm_release_update))
+	@vm_specs="$$vm_set" vm_update=""
+	@$(if $(PLAYWRIGHT_ARGS),,read -ra vm_list <<<"$$vm_set"; if (($${#vm_list[@]} >= $(vm_update_min))); then vm_specs="$${vm_set% *}" vm_update="$${vm_set##* }"; fi)
+	@LINUXIO_VM_CLEAN="$$vm_update" $(vm_all) prepare $(if $(findstring --project=release-update,$(PLAYWRIGHT_ARGS)),,"$(bin_dir)")
+	@$(if $(PLAYWRIGHT_ARGS),$(call vm_browser_specs,$$vm_set,$(vm_specs_args)),$(vm_browser_full))
 
-# Everything the test VMs run, one target after another: Ubuntu's root suites
-# and browser specs, then Fedora's (vm_fedora_suites, vm_fedora_specs and the
-# release-update spec). A failure does not end it, since none of the four
-# needs another: each reverts its VMs, and Fedora's VMs are not Ubuntu's.
+# What the six runs of test-vm-all test, built once before them: LinuxIO, the
+# update build and every root suite's test binaries.
+vm-all-build: ensure-go ensure-node setup-frontend check-frontend-browser build-nocheck vm-update-build # Build once what the six runs of test-vm-all test
+	@set -e
+	@mkdir -p "$(vm_test_dir)"
+	@$(foreach suite,$(vm_suites),$(vm_build_$(suite)))
+
+# Everything the test VMs run: the root suites and the browser specs (with
+# the release-update spec) on Ubuntu, Debian and Fedora, six runs of one build
+# (vm-all-build). On a host that plans six VMs or more they go in two lanes
+# side by side, the root suites of the three on two VMs and the browser specs
+# of the three on the others, each lane one distribution after another
+# (scripts/test-vm-all.sh); on a smaller host one after another. A failure
+# does not end it, since none of the six needs
+# another: each reverts its VMs, and each distribution has VMs of its own.
 # Each writes its logs to a folder of its own under vm_all_logs, emptied as it
-# starts, so the four keep theirs and a total read from one is that run's; a
+# starts, so the six keep theirs and a total read from one is that run's; a
 # browser run's screenshots and traces go in its results/ there too.
 # The run ends with each one's result and time and the totals of the browser
-# runs, and fails when one failed. Ctrl-C ends it once the target running
-# stops, and the rest are shown as not run. It takes no SUITES,
-# PLAYWRIGHT_ARGS or DISTRO: a narrowed run is a run of one of the four.
+# runs, and fails when one failed. Ctrl-C ends it once the targets running
+# stop, and the rest are shown as not run. It takes no SUITES,
+# PLAYWRIGHT_ARGS or DISTRO: a narrowed run is a run of one of the six.
 vm_all_logs := $(cache_dir)/test-logs/test-vm-all
-test-vm-all: ## Run the root suites and the browser specs in the test VMs on Ubuntu, then on Fedora what is written for it, and end with the result of each
+test-vm-all: ## Run the root suites and the browser specs in the test VMs on Ubuntu, Debian and Fedora, the suites beside the specs where the host has the VMs, and end with the result of each
 	@$(if $(filter command line environment,$(origin SUITES) $(origin PLAYWRIGHT_ARGS))$(strip $(DISTRO)),echo "❌ test-vm-all takes no SUITES or PLAYWRIGHT_ARGS or DISTRO: run test-vm-backend or test-vm-browser for a narrowed run" >&2; exit 1)
 	@MAKE="$(MAKE)" "$(scripts_dir)/test-vm-all.sh" "$(repo_root)" "$(vm_all_logs)"

@@ -67,5 +67,8 @@ firmware defines the VM with BIOS boot.
 ## Tests
 
 Automated unit tests use local HTTP fixtures and real filesystem locks, with
-QEMU/XZ command doubles. Real libvirt VM creation remains a host integration
-check.
+QEMU/XZ command doubles. In the test VM, `virtual-machines.spec.ts` creates a
+VM from an imported disk against a real libvirt and QEMU, runs its power
+actions and opens its console
+([Development](./development/development.md#browser-specs)); creation from a
+downloaded template remains a host integration check.

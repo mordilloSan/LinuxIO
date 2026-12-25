@@ -49,8 +49,11 @@ const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour12: false,
 });
 
-// oxlint-disable-next-line no-control-regex -- the escape byte is the point.
-const ANSI_SEQUENCE = /\u001b\[([0-9;]*)([a-zA-Z])/g;
+// ECMA-48: a CSI (parameters, intermediates, final byte), a string sequence
+// (OSC, DCS, SOS, PM, APC) up to BEL or ST, or any other escape; a lone ESC goes too.
+const ANSI_SEQUENCE =
+  // oxlint-disable-next-line no-control-regex -- the escape byte is the point.
+  /\u001b(?:\[([\x30-\x3f]*)([\x20-\x2f]*[\x40-\x7e])|[P\]X^_][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[\x20-\x2f]*[\x30-\x7e]?)/g;
 const ANSI_COLORS = [
   "black",
   "red",
@@ -65,7 +68,8 @@ const ANSI_COLORS = [
 /**
  * Splits a line into runs of one SGR style. Only the eight named colours and
  * bold are kept; bright colours share the base name and 256/true colours are
- * skipped. Non-SGR sequences are dropped.
+ * skipped. Every other escape sequence is dropped, such as the `ESC [ ! p`,
+ * `ESC ] 104 BEL` and `ESC [ ? 7 h` systemd writes to its console.
  */
 export function parseDockerLogAnsi(line: string): DockerLogSegment[] {
   if (!line.includes("\u001b")) return [{ bold: false, color: "", text: line }];
@@ -79,7 +83,8 @@ export function parseDockerLogAnsi(line: string): DockerLogSegment[] {
   for (const match of line.matchAll(ANSI_SEQUENCE)) {
     push(line.slice(last, match.index));
     last = match.index + match[0].length;
-    if (match[2] !== "m") continue;
+    // A private parameter (`<=>?`) or an intermediate byte makes it something other than SGR.
+    if (match[2] !== "m" || /[<-?]/.test(match[1])) continue;
     const codes = match[1] ? match[1].split(";").map(Number) : [0];
     for (let i = 0; i < codes.length; i++) {
       const code = codes[i];

@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  type Locator,
+  type Page,
   bridgeCall,
   createSchedule,
   fillSchedule,
@@ -293,9 +295,15 @@ test("a user who is not an admin sees only their own jobs", async ({
   const dir = `/home/${PLAIN_USER}/e2e-copy`;
   const host = `linuxio-jobs@${uid}.service`;
   // The user's job host reads at most 100 MB/s, so the 1 GiB copy takes
-  // some 10 s: a job that ends within a second leaves no record.
+  // some 10 s: a job that ends within a second leaves no record. dst is a
+  // filesystem of its own, so the copy reads every byte: within one btrfs,
+  // which Fedora's home is, it is a clone that ends at once. The data is
+  // random, since Fedora's btrfs compresses and zeros would read in no time.
   await vmSsh(
-    `sudo -u ${PLAIN_USER} sh -c 'rm -rf ${dir} && mkdir -p ${dir}/dst && dd if=/dev/zero of=${dir}/big.bin bs=1M count=1024 status=none' && sync && ` +
+    // Lazily, so a copy a failed run left writing does not keep it mounted.
+    `{ sudo umount -l ${dir}/dst 2>/dev/null || true; } && ` +
+      `sudo -u ${PLAIN_USER} sh -c 'rm -rf ${dir} && mkdir -p ${dir}/dst && dd if=/dev/urandom of=${dir}/big.bin bs=1M count=1024 status=none' && sync && ` +
+      `sudo mount -t tmpfs -o size=1100m,uid=${uid},gid=$(id -g ${PLAIN_USER}),mode=755 tmpfs ${dir}/dst && ` +
       `echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null && ` +
       `sudo systemctl set-property --runtime ${host} 'IOReadBandwidthMax=/dev/vda 100M'`,
   );
@@ -323,14 +331,19 @@ test("a user who is not an admin sees only their own jobs", async ({
 
     await page.goto("/history");
     const rows = historyRows(page);
-    await expect(rows).toHaveCount(1, { timeout: 15_000 });
-    await expect(rows).toContainText("Copying big.bin");
-    await expect(rows).toContainText("Completed");
-    await expect(rows).toContainText(PLAIN_USER);
+    const copy = rows.filter({ hasText: "Copying big.bin" });
+    await expect(copy).toHaveCount(1, { timeout: 15_000 });
+    await expect(copy).toContainText("Completed");
+    await expect(copy).toContainText(PLAIN_USER);
+    // Every row is the user's own, and the copy need not be the only one:
+    // the page saves the user's settings at sign-in (config.set), a job that
+    // keeps a record once it takes a second, which it did on a host busy
+    // with nine VMs.
+    await expect(rows.filter({ hasNotText: PLAIN_USER })).toHaveCount(0);
     await expect(page.getByText(name)).toHaveCount(0);
   } finally {
     await vmSsh(
-      `sudo systemctl set-property --runtime ${host} IOReadBandwidthMax=`,
+      `sudo systemctl set-property --runtime ${host} IOReadBandwidthMax=; sudo umount -l ${dir}/dst; true`,
     );
   }
 });
@@ -343,9 +356,8 @@ test("a user who is not an admin sees only their own jobs", async ({
 // updates the package from there with apt or dnf, as an administrator does
 // from a shell; the package restarts linuxio.target and leaves the job hosts
 // alone. `make vm-update-build` builds it from this tree, and
-// `make test-vm-browser` passes it. It stays installed for the files after
-// this one on the VM: a build that differs only in the version, with a host of
-// its own once the older one has exited.
+// `make test-vm-browser` passes it. The next file on the VM starts from the
+// build the run installed again (the installed snapshot, linuxio-vm.sh fresh).
 test("the update banner counts the jobs an update waits for", async ({
   page,
 }) => {

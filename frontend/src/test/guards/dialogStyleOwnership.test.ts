@@ -47,12 +47,10 @@ it("keeps dialog chrome in the shared components", () => {
         for (const attribute of node.attributes.properties) {
           if (!ts.isJsxAttribute(attribute)) continue;
           const attributeName = attribute.name.getText(tree);
-          if (
-            !(
-              (isPaper && attributeName === "paperStyle") ||
-              ((isChrome || isContent) && attributeName === "style")
-            )
-          )
+          if (!(
+            (isPaper && attributeName === "paperStyle") ||
+            ((isChrome || isContent) && attributeName === "style")
+          ))
             continue;
           const initializer = attribute.initializer;
           if (

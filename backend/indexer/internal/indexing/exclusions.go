@@ -13,8 +13,9 @@ import (
 
 // Exclusion policy: everything that decides whether a path is left out of the
 // index lives here. Operator and mandatory paths arrive through
-// WithExcludePaths; network mounts, overlay mounts and Docker overlay "merged"
-// views are fixed rules. Mount discovery itself is in mounts.go.
+// WithExcludePaths; network mounts, overlay mounts, btrfs snapshot folders and
+// Docker overlay "merged" views are fixed rules. Mount discovery itself is in
+// mounts.go.
 
 // overlayFSType is what a running container's root filesystem is mounted as.
 // That mount shows again what its lower folders already hold, where Docker or
@@ -23,6 +24,17 @@ import (
 // of the host and are indexed: a system extension over /usr, one an
 // administrator put over a data folder, a root filesystem that is one.
 const overlayFSType = "overlay"
+
+// snapshotFolder is where LinuxIO keeps a btrfs pool's snapshots, at its top
+// level (btrfs.SnapshotRoot, docs/btrfs.md). Every snapshot there shows its
+// subvolume's files again, and each file's blocks count in full although the
+// snapshots share them: 20 snapshots of a 120 GB folder made a 476 GB disk
+// index as 2.6 TB. The folder is left out wherever a top level is mounted,
+// whatever the network setting.
+const (
+	btrfsFSType    = "btrfs"
+	snapshotFolder = "linuxio-snapshots"
+)
 
 // containerMountRoots are the folders the container engines mount under, and
 // containerLayerMarks what the folders an overlay is made of are named when a
@@ -69,7 +81,7 @@ func (idx *Index) shouldSkip(isDir bool, fullCombined string) bool {
 		}
 
 		if runtime.GOOS == "linux" {
-			if idx.isBelowMount(idx.externalMounts, fullCombined) || idx.isBelowMount(idx.overlayMounts, fullCombined) {
+			if idx.isBelowMount(idx.externalMounts, fullCombined) || idx.isBelowMount(idx.alwaysSkipped, fullCombined) {
 				return true
 			}
 			if idx.isDockerOverlayMergedPath(fullCombined) {
@@ -112,8 +124,8 @@ func IsPathExcludedFromIndex(indexPath string, excludedPaths []string, includeNe
 	return idx.shouldSkip(true, relativePath)
 }
 
-// isBelowMount reports whether fullCombined is one of the mount points or
-// below one. The root is never a match.
+// isBelowMount reports whether fullCombined is one of the mount points (or
+// snapshot folders) or below one. The root is never a match.
 func (idx *Index) isBelowMount(mountPoints map[string]string, fullCombined string) bool {
 	if len(mountPoints) == 0 {
 		return false

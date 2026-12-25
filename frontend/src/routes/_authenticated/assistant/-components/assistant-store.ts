@@ -198,6 +198,12 @@ const listeners = new Set<() => void>();
 // Each carries its session so a late replay for another chat is dropped.
 let pendingUpdates: acp.SessionNotification[] = [];
 let flushHandle: number | ReturnType<typeof setTimeout> | null = null;
+// While a chat loads, its replayed history waits here and is drawn in one go
+// when the load answers, so the chat opens at its newest message instead of
+// being drawn, and scrolled, a frame at a time as the history arrives.
+// The newest load holds it, so a load a reconnect left behind, which ends
+// later or never, does not let it go.
+let replayHold: object | null = null;
 
 function flushUpdates() {
   if (flushHandle !== null) {
@@ -211,7 +217,8 @@ function flushUpdates() {
     }
     flushHandle = null;
   }
-  if (pendingUpdates.length === 0) return;
+  // The load that holds the history draws it when it ends (loadChat).
+  if (replayHold || pendingUpdates.length === 0) return;
   const batch = pendingUpdates;
   pendingUpdates = [];
   // Only what arrives while a turn runs is timed; loaded history is not.
@@ -326,11 +333,25 @@ const isFork = (session: acp.SessionInfo) =>
 
 function queueUpdate(notification: acp.SessionNotification) {
   pendingUpdates.push(notification);
-  if (flushHandle !== null) return;
+  if (replayHold || flushHandle !== null) return;
   flushHandle =
     typeof requestAnimationFrame === "function"
       ? requestAnimationFrame(flushUpdates)
       : setTimeout(flushUpdates, 0);
+}
+
+/** Loads a chat, holding its replay until the load answers or fails. */
+async function loadChat(conn: AssistantConnection, sessionId: string) {
+  const hold = {};
+  replayHold = hold;
+  try {
+    return await conn.loadSession(sessionId);
+  } finally {
+    if (replayHold === hold) {
+      replayHold = null;
+      flushUpdates();
+    }
+  }
 }
 
 function setState(patch: Partial<AssistantState>) {
@@ -427,7 +448,7 @@ async function openSession(
         sessions.find((s) => !isFork(s)) ??
         sessions[0];
       setState({ ...sessionReset(), sessionId: chosen.sessionId });
-      opened = await conn.loadSession(chosen.sessionId);
+      opened = await loadChat(conn, chosen.sessionId);
     } else {
       opened = await conn.newSession();
       if (!isCurrent()) return;
@@ -1007,7 +1028,7 @@ export const assistantStore = {
     setState({ ...sessionReset(), sessionId, status: "connecting" });
     if (left !== sessionId) closeLeft(conn, left);
     try {
-      const opened = await conn.loadSession(sessionId);
+      const opened = await loadChat(conn, sessionId);
       if (isCurrent()) {
         flushUpdates();
         setState({

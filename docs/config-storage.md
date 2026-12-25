@@ -264,3 +264,9 @@ routes, through Netplan on Ubuntu and NetworkManager on Fedora) moved the
 address from the card to a bridge, the next boot finds it there: the line
 ends with status 0 at once, and `systemd-analyze blame` gives
 `docker.service` 0.76 to 0.92 s on Ubuntu and 1.07 s on Fedora.
+
+For the two documents, in the test VM on Ubuntu, Debian and Fedora:
+`settings.spec.ts` switches the theme mode, finds it in `ui.yaml`, which
+holds only what differs from the defaults, and on the page after a reload;
+`alerts.spec.ts` finds the two dashboard dismissals in `config.yaml`
+([Alerts](./alerts.md#tests)).

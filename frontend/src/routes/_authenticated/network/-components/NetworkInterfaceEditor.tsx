@@ -153,24 +153,27 @@ const isCurrentSession = (
   session.ifaceName === iface.name &&
   session.sourceIpv4Method === iface.ipv4_method;
 
-const DetailRows = ({ rows }: { rows: string[][] }) =>
-  rows.map(([label, value]) => (
-    <div
-      key={label}
-      style={{
-        display: "flex",
-        gap: GAP_SM,
-        justifyContent: "space-between",
-      }}
-    >
-      <AppTypography color="text.secondary" variant="body2">
-        {label}
-      </AppTypography>
-      <AppTypography noWrap variant="body2">
-        {value}
-      </AppTypography>
-    </div>
-  ));
+const DetailRows = ({ rows }: { rows: string[][] }) => (
+  <>
+    {rows.map(([label, value]) => (
+      <div
+        key={label}
+        style={{
+          display: "flex",
+          gap: GAP_SM,
+          justifyContent: "space-between",
+        }}
+      >
+        <AppTypography color="text.secondary" variant="body2">
+          {label}
+        </AppTypography>
+        <AppTypography noWrap variant="body2">
+          {value}
+        </AppTypography>
+      </div>
+    ))}
+  </>
+);
 
 const NetworkInterfaceEditor = ({ iface, expanded, onClose }: Props) => {
   const { privileged } = useAuth();

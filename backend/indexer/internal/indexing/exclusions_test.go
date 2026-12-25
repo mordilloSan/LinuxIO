@@ -1,8 +1,12 @@
 package indexing
 
 import (
+	"maps"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/mordilloSan/LinuxIO/backend/common/btrfs"
 )
 
 func TestShouldSkip(t *testing.T) {
@@ -153,9 +157,9 @@ func TestContainerOverlayMounts(t *testing.T) {
 
 func TestParseMountInfoReadsTheMountOptions(t *testing.T) {
 	line := `412 29 0:61 / /var/lib/docker/rootfs/overlayfs/abc123 rw,relatime shared:230 - overlay overlay rw,lowerdir=/a,upperdir=/b,workdir=/c`
-	mountPoint, fsType, source, options, ok := parseMountInfo(line)
-	if !ok || mountPoint != "/var/lib/docker/rootfs/overlayfs/abc123" || fsType != "overlay" || source != "overlay" || options != "rw,lowerdir=/a,upperdir=/b,workdir=/c" {
-		t.Fatalf("parsed %q %q %q %q ok=%v", mountPoint, fsType, source, options, ok)
+	mountPoint, root, fsType, source, options, ok := parseMountInfo(line)
+	if !ok || mountPoint != "/var/lib/docker/rootfs/overlayfs/abc123" || root != "/" || fsType != "overlay" || source != "overlay" || options != "rw,lowerdir=/a,upperdir=/b,workdir=/c" {
+		t.Fatalf("parsed %q %q %q %q %q ok=%v", mountPoint, root, fsType, source, options, ok)
 	}
 }
 
@@ -183,6 +187,69 @@ func TestShouldSkipOverlayMountsWhateverTheNetworkSetting(t *testing.T) {
 		}
 		if !IsPathExcludedFromIndex("/", nil, includeNetwork, "/var/lib/docker/rootfs/overlayfs/abc123/etc/passwd") {
 			t.Errorf("network mounts %v: a file below a container's overlay mount is added", includeNetwork)
+		}
+	}
+}
+
+func TestSnapshotFolderIsTheOneBtrfsWrites(t *testing.T) {
+	if snapshotFolder != btrfs.SnapshotRoot {
+		t.Fatalf("the index leaves out %q, snapshots are kept in %q", snapshotFolder, btrfs.SnapshotRoot)
+	}
+}
+
+func TestReadMountPointsNamesTheSnapshotFolderOfEachTopLevel(t *testing.T) {
+	mountinfo := strings.Join([]string{
+		// A root filesystem that is the top level, and a pool's.
+		`44 1 0:34 / / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,ssd,subvolid=5,subvol=/`,
+		`90 44 0:60 / /mnt/pool rw,relatime shared:50 - btrfs /dev/sdb rw,subvolid=5,subvol=/`,
+		// The top level LinuxIO mounts for its own work.
+		`91 30 0:61 / /run/linuxio/btrfs/1b2c rw,noatime shared:51 - btrfs /dev/sdc rw,subvolid=5,subvol=/`,
+		// A subvolume and a folder of a pool: neither holds the snapshots.
+		`92 44 0:62 /@home /home rw,relatime shared:52 - btrfs /dev/sdc rw,subvolid=257,subvol=/@home`,
+		`93 44 0:60 /data /srv/data rw,relatime shared:53 - btrfs /dev/sdb rw,subvolid=5,subvol=/`,
+		// Another filesystem with a folder of that name keeps it.
+		`94 44 8:1 / /mnt/ext rw,relatime shared:54 - ext4 /dev/sda1 rw`,
+		`95 44 0:63 / /mnt/share rw,relatime shared:55 - nfs4 nas:/export rw`,
+	}, "\n")
+
+	got := readMountPoints(strings.NewReader(mountinfo))
+	want := map[string]string{
+		"/linuxio-snapshots":                        snapshotFolder,
+		"/mnt/pool/linuxio-snapshots":               snapshotFolder,
+		"/run/linuxio/btrfs/1b2c/linuxio-snapshots": snapshotFolder,
+		"/mnt/share":                                "nfs4",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("left out %v, want %v", got, want)
+	}
+}
+
+func TestShouldSkipSnapshotFoldersWhateverTheNetworkSetting(t *testing.T) {
+	restore := loadMountPointsFn
+	loadMountPointsFn = func() map[string]string {
+		return map[string]string{
+			"/linuxio-snapshots":          snapshotFolder,
+			"/mnt/pool/linuxio-snapshots": snapshotFolder,
+		}
+	}
+	defer func() { loadMountPointsFn = restore }()
+
+	for _, includeNetwork := range []bool{false, true} {
+		idx := Initialize("/", WithNetworkMounts(includeNetwork))
+		for _, path := range []string{"/linuxio-snapshots", "/mnt/pool/linuxio-snapshots", "/mnt/pool/linuxio-snapshots/data/20261206T080000Z-timeline/photos"} {
+			if !idx.shouldSkip(true, path) {
+				t.Errorf("network mounts %v: %s is walked", includeNetwork, path)
+			}
+		}
+		// The pool itself, a folder whose name only starts the same, and a
+		// folder of that name anywhere but the top level.
+		for _, path := range []string{"/mnt/pool", "/mnt/pool/data", "/mnt/pool/linuxio-snapshots-old", "/mnt/pool/data/linuxio-snapshots"} {
+			if idx.shouldSkip(true, path) {
+				t.Errorf("network mounts %v: %s is left out", includeNetwork, path)
+			}
+		}
+		if !IsPathExcludedFromIndex("/", nil, includeNetwork, "/linuxio-snapshots/home/20261206T080000Z-timeline/file") {
+			t.Errorf("network mounts %v: a file in a snapshot is added", includeNetwork)
 		}
 	}
 }

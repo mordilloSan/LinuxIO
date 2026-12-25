@@ -302,38 +302,58 @@ func buildUpdateDetail(body []any, summary string, infoEnum uint32) (UpdateDetai
 
 func collectSingleUpdateDetail(ctx context.Context, sigCh <-chan *dbusclient.Signal, packageID string) (*UpdateDetail, error) {
 	var detail *UpdateDetail
-
 	for {
 		select {
 		case sig, ok := <-sigCh:
 			if !ok {
 				return nil, pkgkit.ErrSignalsClosed
 			}
-			if sig.Name == pkgkit.TransactionIface+".Finished" {
-				return finalizeSingleUpdateDetail(detail, packageID)
-			}
-			if sig.Name != pkgkit.TransactionIface+".UpdateDetail" {
-				continue
-			}
-
-			current, err := buildUpdateDetail(sig.Body, "", 0)
+			ended, err := updateDetailSignal(sig, packageID, &detail)
 			if err != nil {
 				return nil, err
 			}
-			if current.PackageID == packageID {
-				detail = &current
+			if ended {
+				return detail, nil
 			}
 		case <-ctx.Done():
-			return finalizeSingleUpdateDetail(detail, packageID)
+			if detail == nil {
+				return nil, fmt.Errorf("collect the details of update %s: %w", packageID, ctx.Err())
+			}
+			return detail, nil
 		}
 	}
 }
 
-func finalizeSingleUpdateDetail(detail *UpdateDetail, packageID string) (*UpdateDetail, error) {
-	if detail == nil {
-		return nil, fmt.Errorf("no details found for package %s", packageID)
+// updateDetailSignal takes one signal of a GetUpdateDetail transaction into
+// detail and says whether the transaction ended. Detail that arrived is the
+// answer whatever follows it. The dnf backend sends none for an update with
+// no advisory, which is every update of a repository that publishes none:
+// that is an update with no notes, not a failure.
+func updateDetailSignal(sig *dbusclient.Signal, packageID string, detail **UpdateDetail) (bool, error) {
+	switch sig.Name {
+	case pkgkit.TransactionIface + ".ErrorCode":
+		if *detail == nil {
+			return true, pkgkit.ErrorFromSignal(sig, "GetUpdateDetail")
+		}
+	case pkgkit.TransactionIface + ".Finished":
+		if *detail != nil {
+			return true, nil
+		}
+		if exit, failed := pkgkit.UnsuccessfulExit(sig); failed {
+			return true, fmt.Errorf("GetUpdateDetail ended with PackageKit exit %d", exit)
+		}
+		*detail = &UpdateDetail{PackageID: packageID}
+		return true, nil
+	case pkgkit.TransactionIface + ".UpdateDetail":
+		current, err := buildUpdateDetail(sig.Body, "", 0)
+		if err != nil {
+			return true, err
+		}
+		if current.PackageID == packageID {
+			*detail = &current
+		}
 	}
-	return detail, nil
+	return false, nil
 }
 
 // --- D-Bus Public Wrappers with Retry ---

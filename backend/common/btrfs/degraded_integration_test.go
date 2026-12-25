@@ -67,6 +67,19 @@ func (d *loopDisk) unplug() {
 		d.t.Fatalf("forget %s: %v", d.dev, err)
 	}
 	detachLoop(d.fd)
+	// The kernel detaches a loop device at its last close, and udev may have
+	// it open to probe it, as after an unmount: until then the disk is still
+	// there, and the boot check found the pool whole (Fedora, 2026-12-12).
+	bound := filepath.Join("/sys/class/block", filepath.Base(d.dev), "loop")
+	for tries := 0; ; tries++ {
+		if _, err := os.Stat(bound); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if tries == 100 {
+			d.t.Fatalf("%s still attached 10 s after its detach", d.dev)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	d.dev, d.fd = "", -1
 }
 

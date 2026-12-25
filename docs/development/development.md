@@ -96,14 +96,16 @@ and sets it up, through `sudo` like `setup-system`:
 
 It then starts libvirt now and at boot (`libvirtd.service` on Debian and
 Ubuntu, the per-driver `virt*d.socket` units on Fedora), defines the `default`
-NAT network and the `default` storage pool (`/var/lib/libvirt/images`) when
-they are missing, starts both and sets them to start at boot, and adds you to
-the `libvirt` group. For the VMs' data disks it mounts a tmpfs at
-`/var/lib/libvirt/linuxio-e2e-ram`, a quarter of the host's RAM at most
-(`size=25%`, a line it adds to `/etc/fstab`), and defines the storage pool
-`linuxio-e2e-ram` on it ([The VM](#the-vm)). It only adds: a network or pool
-that exists is never redefined, an `/etc/fstab` line of that folder is left as
-it is, and no domain or volume is touched. A second run changes nothing.
+NAT network and the storage pool `linuxio-e2e` of the VMs' disks when they
+are missing, starts both and sets them to start at boot, and adds you to the
+`libvirt` group. The pool is the folder `VM_POOL_DIR` names
+(`make setup-vm VM_POOL_DIR=/mnt/vms`), `/var/lib/libvirt/linuxio-e2e` when it
+is not given; mount a drive kept for the VMs there first ([The VM](#the-vm)).
+It only adds: a network or pool that exists is never redefined, and no domain
+or volume is touched. A second run changes nothing, and one given a
+`VM_POOL_DIR` other than the folder of the pool that exists fails, with the
+commands that move it (every test VM is destroyed first, since a pool that is
+undefined takes nothing with it and the rig finds a VM's volumes by the pool).
 
 The group reaches your shells at the next login, so log out and in again
 before the first VM target; on WSL that is `wsl --shutdown` from Windows. WSL
@@ -389,7 +391,7 @@ real kernel, systemd or Docker. `packaging/vm/linuxio-vm.sh` does the work on
 `sudo`. `make setup-vm` installs and sets up all of it, once, with `sudo`
 ([What `make setup-vm` installs](#what-make-setup-vm-installs)), and
 `make check-vm-host` says what is missing. It touches only the `linuxio-e2e*` domains and their `linuxio-e2e*`
-volumes in the `default` and `linuxio-e2e-ram` pools. Its state (the cloud image cache, the SSH key
+volumes in the `linuxio-e2e` pool. Its state (the cloud image cache, the SSH key
 and the login) lives in `~/.cache/linuxio-vm`.
 
 ### Commands
@@ -398,7 +400,7 @@ and the login) lives in `~/.cache/linuxio-vm`.
 make check-vm-host          # whether this host has what the VMs need, and what to run when not
 make test-vm-browser        # everything below that a browser run needs, in one go
 make test-vm-backend        # the same for the root suites, shared out between the VMs
-make test-vm-all            # both of the above on Ubuntu, then on Fedora what is written for it
+make test-vm-all            # both of the above on Ubuntu, Debian and Fedora, side by side where the host has the VMs
 make vm-create              # download and check the image, first boot, snapshot "clean"
 make vm-create VM=2         # one more VM
 make vm-install             # make build-nocheck, then package this build in the VMs and install it
@@ -422,34 +424,44 @@ sparse qcow2 files: a 25 GiB system disk and four 8 GiB data disks
 `linuxio-vdb` to `linuxio-vde`, which udev reports as `ID_SERIAL`, as a real
 disk's: the btrfs hot spare and the automatic rebuild recognise a disk by it.
 
-The system disk is in libvirt's `default` pool, on the host's disk. The data
-disks, and the SCSI disks below, are in the pool `linuxio-e2e-ram`, a folder
-on a tmpfs, so they are in the host's memory: a RAID's first sync, a balance
-or a replace writes every member in full, which on the host's disk wears it
-and has filled it. The tmpfs's size (`size=` on its `/etc/fstab` line, a
-quarter of the RAM as `make setup-vm` writes it) is the most the data disks of
-every test VM hold together:
+Every disk of a test VM, the system disk, the data disks and the SCSI disks
+below, is in the pool `linuxio-e2e`, on the folder `make setup-vm` was given
+(`VM_POOL_DIR`, `/var/lib/libvirt/linuxio-e2e` by default); libvirt keeps the
+folder in the pool's definition (`virsh pool-dumpxml linuxio-e2e`), and the rig
+names only the pool. A drive kept for the test VMs is meant to be mounted on
+that folder (ext4 or XFS rather than btrfs, since qcow2 files fragment on a
+copy-on-write filesystem): a RAID's first sync,
+a balance or a replace writes every member in full, which on the host's own
+disk wears it and has filled it. Nothing checks that the drive is mounted;
+without it the folder is on the host's disk.
 
-- A stopped VM reverted to `clean` holds nothing there. The `clean` snapshot
+- A stopped VM reverted to `clean` has blank data disks. The `clean` snapshot
   is taken with the data disks out of the definition, since libvirt takes an
-  internal snapshot of every disk of a domain or of none and one inside a data
-  disk would go with the tmpfs. `make vm-reset` reverts the system disk, makes
-  the data disks new and puts them back into the definition, each on the PCIe
-  root port it had.
-- What is not filled yet counts as spent memory when a VM starts
-  ([Memory check before a start](#memory-check-before-a-start)), so a suite
-  that fills its disks cannot take memory another VM was given.
+  internal snapshot of every disk of a domain or of none and a reset makes
+  the data disks new. `make vm-reset` reverts the system disk, makes the data
+  disks new and puts them back into the definition, each on the PCIe root
+  port it had.
 - Zeroes written to a data disk take no room (`detect_zeroes='unmap'`), so
   the first sync of a RAID over blank members leaves the volumes thin.
-- A write to a full tmpfs pauses the VM that wrote, as libvirt does for any
-  disk with no room, and its test times out; the host's disk and its other
-  VMs are not touched.
-- A host reboot empties the tmpfs. The next start of a VM makes its data
-  disks again, blank, and says so; a VM that kept a pool on them (`VM_KEEP=1`,
-  `make vm-install`) needs `make vm-reset`.
+- A write to a full pool pauses the VM that wrote, as libvirt does for any
+  disk with no room, and its test times out; VMs whose disks are in other
+  pools are not touched. A rig command for a paused VM says that it is
+  paused, why (`virsh domstate --reason`) and that the pool's drive is likely
+  full, and `df` on the pool's folder shows it. `make vm-reset
+  DISTRO=...` makes the data disks of a distribution's VMs new.
+- What a test deletes from a pool stays in the volume until the pool is
+  trimmed, and a disk a replace swapped out keeps its copy until it is
+  discarded: without either `jobs-phase3.spec.ts`, then one file with the
+  scrubs and the resync, peaked at 9.0 GiB on its VM's data disks and left
+  7.0 GiB there (Ubuntu, 2026-12-07; 11 GiB on Fedora). The three files it
+  is now (`jobs-phase3.spec.ts`, `jobs-phase3b.spec.ts`,
+  `jobs-phase3c.spec.ts`) trim the pool after each test (`trimPool`) and the
+  replace check discards the swapped-out disk (`blkdiscard`), which made
+  that a peak of 7.9 GiB, in the resync test, and 2.1 GiB between tests and
+  at the end.
 
-A VM made when the data disks were in the `default` pool is created again by
-the next test target that picks it, and `make vm-reset` refuses it until then
+A VM whose `clean` snapshot holds its data disks is created again by the next
+test target that picks it, and `make vm-reset` refuses it until then
 (`make vm-destroy`, then `make vm-create`).
 
 The rig's `scsi-attach` adds three more data disks to the running domain for
@@ -479,42 +491,105 @@ before it existed gets it at its next `make vm-reset`, in the same way.
 LinuxIO and the update build the update checks publish (`vm-update-build`,
 [Jobs](../jobs.md#tests)), picks free VMs (below), creating the ones it
 needs, reverts each to `clean`, installs the build in each and runs the specs
-on all of them at once. Then it reverts the first
-VM to `clean` again and runs `jobs-update.spec.ts` alone on it, the
-Playwright project `release-update`, since that file installs LinuxIO itself
-from the VM's signed repository and leaves the VM changed; a run narrowed
-with `PLAYWRIGHT_ARGS` skips that stage, and one narrowed to
-`--project=release-update` reverts its VMs, installs nothing and runs that
-file alone. At the end it shuts the VMs down. `make test-vm-backend` is
+on all of them at once. `jobs-update.spec.ts`, the Playwright project
+`release-update`, runs alone on a VM reverted to `clean`, since that file
+installs LinuxIO itself from the VM's signed repository and leaves the VM
+changed. A run of six VMs or more keeps its last VM clean for it and runs it
+beside the specs, its output shown after theirs
+(`test-vm-browser-release-update.out` in the log folder); a smaller run
+reverts its first VM again and runs it after them, with the other VMs shut
+down. The file is four of a run's hundred or so minutes of tests, so a VM
+that does nothing else costs more than those four minutes until the run has
+about six. A run narrowed with `PLAYWRIGHT_ARGS` skips that file, and one
+narrowed to `--project=release-update` reverts its VMs, installs nothing and
+runs that file alone. At the end it shuts the VMs down. `make test-vm-backend` is
 the same for the root suites, without the install. A VM needs 4 GiB of free
-memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers and
-what the data disks may still fill of their tmpfs) and
-counts as two of the host's threads (`nproc`, hyperthreads and not cores),
-though it has 4 vCPUs: the VMs share threads, since they mostly wait (below).
-So a host with 12 threads runs six with 26 GiB free beyond the tmpfs's room
-and three with 14 GiB;
+memory (`MemAvailable`, after 1.5 GiB kept for the host and its browsers), and
+a run that plans its own takes one VM for every two of the host's threads
+(`nproc`, hyperthreads and not cores), though a VM has 4 vCPUs: the VMs share
+threads, since they wait much of the time (below).
+So a host with 12 threads runs six with 29 GiB free and three with 15 GiB;
 nine is the most, the numbers a release has, and `test-vm-backend` takes no
 more than it has suites. A test VM that already runs, or that another target
 holds, takes one from the count, so runs side by side divide the threads.
-`VMS=2` asks for two, and `VMS` is taken as given, with only the memory
-checked. Both work from a host with no VM yet; the first run waits for each
-VM's first boot.
+`VMS=2` asks for two and overrides the plan, with the memory checked and one
+ceiling: a run takes no more VMs than leave the host with as many test VMs
+as it has threads, those that run or that another target holds counted. A
+run that asked for more takes what is left and says so in its first line,
+and one that finds the host at that number already takes none and fails.
+`VM=` names VMs a run already used and is not counted against it. Both work
+from a host with no VM yet; the first run waits for each VM's first boot.
 
-The specs wait on reboots, throttled disks and timers and hardly use the CPU,
-so more CPUs for a VM gain nothing and more VMs do. Playwright runs one worker
-for each VM; a worker takes the next spec file and runs it against its own
-VM, so a spec file starts from what `vm-install` left and never from what
-another file did. The longest file sets the floor: on a host with 12 CPUs
-the specs took 42 minutes on one VM and 15 on three.
+The specs wait on reboots, throttled disks and timers, so more CPUs for a VM
+gain nothing and more VMs do, until the host's threads are busy. Nine VMs on
+12 threads (Fedora, 2026-12-10, 34 spec files) kept the host 78 to 94% busy
+while they worked, a task waited for a CPU 20 to 47% of the time
+(`/proc/pressure/cpu`), every spec passed and each file took about 14% longer
+than on six VMs; the memory available stayed above 22 GiB and the disk was
+never the limit. That run passed whole, but the five full runs at nine VMs
+the next day failed 0, 1, 1, 7 and 4 tests, each on a wait or a timeout that
+a quiet host meets in time (2026-12-11). Eight VMs on 12 threads, the plan
+after that, still failed a different handful of waits in every full run: the
+four from 2026-12-11 to 13 failed on 16 tests, on 5, on 9 causes and on 9
+tests, most of them a wait that ran out, and the disk was then the limit too
+(a VM took 159 s to install 150 small packages). The browser specs alone on
+four VMs passed all but one test, which the rig itself caused (Fedora,
+2026-12-14, 28 minutes against 21 on six VMs beside the root suites). So a
+run plans one VM for every two threads, six on 12.
 
-The longest spec file sets the floor of a browser run, about a third of the
-time of all the files when this was measured, so VMs past three or four
-shorten the full browser run little; they serve the root suites and runs
-side by side.
+Playwright runs one worker for each VM, and a VM takes the next spec file when
+it is free, so which files follow each other on a VM changes with the number
+of VMs and their timing. Each spec file therefore starts from the build as it
+was installed, never from what another file left: after installing the build,
+`test-vm-browser` shuts each VM down and takes a second snapshot,
+`installed`, beside `clean`, and before a file's `beforeAll` the rig reverts
+the VM to it, with four blank data disks, and boots it
+(`linuxio-vm.sh fresh`). Every file, the first on a VM too, then waits for
+the VM's boot to finish (`systemctl is-system-running --wait`): a sign-in, a
+hostname saved or a Docker network made while the boot ran took longer than
+their tests allow (2026-12-11). Each spec file is a Playwright project of its own,
+`specs-NAME` (`playwright.vm.config.ts`, selected with `--project=specs-*`),
+since a worker runs the tests of one project: every file starts in a new
+worker, whose first fixture (`freshVm` in `vm.ts`) asks for the revert. It is
+skipped for the first file after the snapshot, which finds the VM as it was
+taken, and for a file that started on this VM last: Playwright goes on with a
+file in a new worker after a failure, and that file's later tests build on
+its earlier ones. The VM's state folder keeps the file that last started, in
+`spec-file`. On Ubuntu and Debian the install of the build refreshes the
+package index first (`apt-get update`), so the `installed` snapshot holds
+today's: the clean snapshot's index names versions the archive drops when a
+security update replaces them, and three specs that install packages met a
+404 for one (2026-12-18). On Fedora the install sets
+`skip_if_unavailable=True` for Fedora's own `fedora` and `updates`
+repositories, which turn it off, in
+`/etc/dnf/repos.override.d/99-linuxio-e2e.repo`: a mirror behind the metalink failed the dnf and PackageKit refreshes of
+three specs (2026-12-25), where the VM now goes on without that repository,
+as it does for every other one. A build installed outside a browser run (`make vm-install`)
+removes that file, so the rig leaves such a VM alone; inside a run it stays.
+Until 2026-12-18 it went there too, and `jobs-needrestart.spec.ts`, which
+installs a build, ended the reverts of every file after it on its VM: on
+Ubuntu `memory-swap.spec.ts` then met the pool of `jobs-phase4.spec.ts` on
+the disk it wanted blank. A revert and a boot cost about 30 to 40 seconds a file, some
+three minutes of a run of eight VMs. Before, a file started on whatever the
+file before it on that VM left: the resync check of `jobs-phase3c.spec.ts`
+met the pool `btrfs-rebuild.spec.ts` had rebuilt onto other disks, and
+failed (2026-12-11). The other way round, a test that leant on what an
+earlier file left fails once it is gone: the scrubs of `jobs-phase3b.spec.ts`
+ran long enough to be cancelled only on the data other files had written,
+and now write their own.
 
-The full runs are long: the browser specs take 15 minutes on three VMs and
-42 on one, the root suites about 6 on three, and either holds every VM it
-runs on, up to nine, meanwhile. An agent therefore runs only the suite
+The longest spec file sets the floor of a browser run, since a file runs
+whole on one VM. In that run the other eight VMs were done after 10 to 12
+minutes and then waited seven more for `jobs-phase3.spec.ts`, one file of 17
+minutes. It is three files since (`jobs-phase3b.spec.ts`,
+`jobs-phase3c.spec.ts`), each under six minutes on a VM of its own, which
+leaves `jobs-phase2.spec.ts` the longest at about eight. A file that grows
+past the others is split the same way, between tests that need nothing from
+each other, and what they share goes to `vm.ts`.
+
+The full runs are long: a distribution's browser specs are about 100 minutes
+of tests, which six VMs share, the root suites about 7 on three VMs, and
+either holds every VM it runs on, up to nine, meanwhile. An agent therefore runs only the suite
 (`SUITES=...`) or the spec file (`PLAYWRIGHT_ARGS=...`) its change needs and
 leaves the full runs to the owner (`AGENTS.md`).
 
@@ -567,7 +642,7 @@ before it touches a VM, so a refused target may have built something but has
 reverted, booted or stopped nothing. The recipe's shell opens the lock files
 (`packaging/vm/vm-lock.sh`, which the recipe sources) and the script takes the
 locks on those descriptors, so they stay with the shell for the whole recipe, and every step of the recipe (prepare, install, the
-specs, the release-update stage on its first VM, the trap that stops the VMs,
+specs, the release-update spec on its VM, the trap that stops the VMs,
 each VM's row and log) acts on the VMs it locked.
 
 Targets on different VMs, of any distribution or release, run side by side, as
@@ -601,13 +676,18 @@ that hold one (`install` leaves `installed` in the VM's state folder; a revert,
 a create and a destroy remove it), then numbers that do not exist yet, which it
 creates (a first boot takes a few minutes), until it has what it wants: one for
 a `test-vm-<suite>` run, and for the others as many as the host's threads allow,
-two for each VM, less the test VMs that run or that other targets hold
+two VMs for every three threads, less the test VMs that run or that other targets hold
 (`test-vm-backend` no more than it has suites), or `VMS`.
 
-It takes a VM only when the memory has room for it: 4 GiB for each of the run's
-VMs and 1.5 GiB kept for the host, where other test VMs count as spent (what
-the running ones have not used yet, and 4 GiB for each one another target holds
-that is off or still being created, since its target will start it).
+It takes a VM only when the memory has room for it: 4.5 GiB for each of the
+run's VMs (its 4 GiB and half a GiB of margin, since a running VM holds a
+little more than it was given and the host's memory moves between the pick and
+the starts) and 1.5 GiB kept for the host, where other test VMs count as spent
+(what the running ones have not used yet, and 4 GiB for each one another target
+holds that is off or still being created, since its target will start it).
+Without the margin a run that
+planned six VMs with the memory exactly there had the sixth refused at its
+start, 1.1 GiB short.
 
 A VM that runs with no target holding it was left up to look at (`VM_KEEP=1`,
 or a target killed before its trap), so it is left alone. Picking and locking
@@ -618,7 +698,7 @@ Its first line says what it took, why no more and the memory it counted, and
 the run goes on with what it got: `linuxio-vm: VM 2 for this run; in use:
 linuxio-e2e; memory: 14.4 GiB available, less 4.0 GiB for other test VMs and
 1.5 GiB kept for the host; VM=2 names it again`, or `VM 2 for this run, 1 of 3
-wanted (another VM needs 4.0 GiB and 3.5 GiB is left); ...`. With none it
+wanted (another VM needs 4.5 GiB and 3.5 GiB is left); ...`. With none it
 fails, naming the busy VMs and what the memory check found. A first line that
 takes a VM holding a build says so (`VM 1 held an installed build, which the
 revert removes`).
@@ -638,11 +718,7 @@ side by side could otherwise start more VMs than the host holds. A first start
 needs the VM's 4 GiB and the 1.5 GiB kept for the host free, where what running
 test VMs of any distribution or release were given and have not used yet (their
 memory less their RSS) counts as spent, and a running one whose numbers libvirt
-does not give counts whole. The room left on the data disks' tmpfs counts as
-spent too, since the VMs may fill it, and what they have filled is no longer in
-`MemAvailable`. The check fails, naming `make setup-vm`, when the pool
-`linuxio-e2e-ram` is missing or its folder is not a tmpfs, so a data disk is
-never written to the host's disk in its place. A restart of a VM that the same target started
+does not give counts whole. A restart of a VM that the same target started
 before or found running needs only its 4 GiB: the reserve is for the run's
 browsers, which have it by then.
 
@@ -652,32 +728,37 @@ last started it or found it running. When the VM does not fit, the script fails
 before starting it, saying what it needs, what is free and which test VMs are
 running. Starts take a short lock (`locks/start`) around the check, so two at
 once never count the same memory, and `vm-create` also checks before its
-download. `test-vm-browser` shuts the other VMs of the run down before the
-release-update spec boots the first one again (not with `VM_KEEP=1`).
+download. A `test-vm-browser` run that has the release-update spec after the
+specs shuts its other VMs down before that spec boots the first one again
+(not with `VM_KEEP=1`).
 
 `LINUXIO_VM_MEMINFO=FILE` makes the check read `FILE` in place of
 `/proc/meminfo`, to see a refusal without filling the host.
 
 ### Known limits
 
+- `test-vm-browser-rerun` does not revert a VM between files, so a rerun of
+  several files on one VM can still meet what an earlier file left; a rerun
+  of one file cannot.
 - A run counts the memory when it picks, and each start checks again: a
-  start can still be refused, failing the run, when memory went elsewhere
-  meanwhile, or at the edge of what the host has, since a running VM holds a
-  little more than its 4 GiB. A busy VM that is off, or still being
+  start can still be refused, failing the run, when more memory went
+  elsewhere meanwhile than the pick's margin of half a GiB for each VM. A
+  busy VM that is off, or still being
   created, counts as 4 GiB to come even when its target only stops or
   reverts it, so a run beside `vm-reset` may take fewer VMs than the host
   holds. Only a run that plans its own number is
   held to the threads: one given `VMS` or `VM`, and a `test-vm-<suite>` run's one
   VM, start whatever else runs, with the memory checked.
-- The room left on the data disks' tmpfs counts as spent whether or not a
-  suite fills it, so a host with little memory starts fewer VMs than its
-  memory alone allows, or none: lower `size=` on the tmpfs's `/etc/fstab`
-  line and mount it again
-  (`sudo mount -o remount /var/lib/libvirt/linuxio-e2e-ram`).
-- A tmpfs can be swapped: on a host short of memory the kernel may still
-  write data disks to the host's swap.
-- A VM paused by a full tmpfs is not reported as such: its test fails at its
-  own timeout, and `virsh -c qemu:///system domstate --reason` says why.
+- `make test-vm-all` in two lanes shows one status line for each run under
+  way, not the rows of each VM, which are in the run's `output.log`. It
+  plans its VMs once, as it starts: VMs that another target takes afterwards
+  come on top, within what the memory check of each start allows.
+- A VM paused by a full pool does not end the run: the test that filled it
+  fails at its own timeout, and each test after it on that VM fails at once
+  with the rig's line that the VM is paused.
+- A rig command a spec starts is ended after 20 minutes (`rig` in `vm.ts`),
+  so one that is stuck fails its test and does not hold the run. What held
+  the run of 2026-12-08 for four hours was not found.
 - Picking counts the VMs of its own release only: a VM of another release
   or distribution that another target holds and has not started yet is not
   counted, so one of the two can be refused at its start.
@@ -845,9 +926,37 @@ Docker's own packages). The Debian VM has a VGA card with no display: its
 GRUB draws on `gfxterm`, and without a video device the VM resets at every
 "Booting `Debian GNU/Linux'". Debian is in the apt family for the rig and the
 specs.
-`package-repository.spec.ts` and the DEB's or RPM's removal, purge and
-install again are what was run there; no other suite or spec is written for
-them, so name one with `SUITES` or `PLAYWRIGHT_ARGS`.
+
+On Fedora 44 `package-repository.spec.ts` and the RPM's removal and install
+again are what was run; no other suite or spec is written for it, so name one
+with `SUITES` or `PLAYWRIGHT_ARGS`.
+
+#### Debian
+
+`DISTRO=debian` runs every root suite and every spec, the same lists as
+Ubuntu, and `make test-vm-all` runs both. What differs there, found on
+Debian 13 (kernel 6.12, Docker 26.1.5 with Compose 2.26.1) on 2026-12-07:
+
+- A user's `PATH` has no `/usr/sbin`, where `sysctl`, `swapon` and `smbd`
+  are. The rig's `ssh` adds it, so a spec's command finds them as on Ubuntu.
+- The seed installs `mdadm` and `jq`, which Debian's image lacks; without
+  `mdadm` the btrfs suite's md tests skip. A seed is read at a VM's first
+  boot only, so a Debian VM made before 2026-12-07 still lacks `mdadm`:
+  `make vm-destroy DISTRO=debian VM=N`, and the next run makes it again.
+- Compose 2.26.1 refuses `--progress=json` for every command
+  ([Docker Updates](../docker-updates.md#compose-services)).
+- A replace whose new disk goes while another disk is missing ends canceled
+  with the pool read-only, where 7.0 holds it started
+  (`TestBtrfsReplaceReadOnlyIntegration` takes either).
+- There is no `wsdd-server` or `wsdd` package, so `shared-folders.spec.ts`
+  checks that the Windows discovery setting stays off and that a save asking
+  for it is refused ([Shared Folders](../shared-folders.md#known-limits)).
+- `wg-quick` has no AppArmor profile, so `wireguard.spec.ts` runs it from the
+  job host as on Fedora.
+- libvirt's default network keeps `192.168.122.0/24`, the test VM's own
+  network on this host, and cannot start; `virtual-machines.spec.ts` gives it
+  another subnet. Ubuntu's package moves it aside at install.
+- `capability-install.spec.ts` uses `zram-tools`, as on Ubuntu.
 
 #### Fedora
 
@@ -872,8 +981,10 @@ and the packages they install. Fedora's is:
   `docker-compose` and `docker-buildx`, `btrfs-progs`, `mdadm` (in Ubuntu's
   image already; the btrfs suite's md tests skip without it), `jq` (which
   the specs read job records with; Fedora 44's image lacks it), the RPM tools
-  that assemble the package, `pam`, `polkit` and `PackageKit` (what the RPM requires), every
-  package upgraded, and
+  that assemble the package, `pam`, `polkit` and `PackageKit` (what the RPM requires),
+  `dnf5-plugin-automatic` (Fedora's automatic update, which LinuxIO's
+  scheduled system update drives; its timer stays off), every package
+  upgraded, and
   `dnf-makecache.timer` off. SELinux stays enforcing. Fedora's root
   filesystem is btrfs.
 - `dnf` where Ubuntu has `apt`, in `vm-update` and in the suites.
@@ -881,43 +992,184 @@ and the packages they install. Fedora's is:
   `bin_t` where SELinux is on (`push_test`): a test that starts its own
   binary as a systemd unit, as `TestBtrfsReplicateIntegration` does, fails
   with `203/EXEC` on a file labelled `user_home_t`.
+- Fedora's `sshd` offers Kerberos, which a host's `ssh_config` may have
+  `ssh` try before the key, and that step waits on the host's name servers:
+  on 2026-12-08 two logins took 10 s each and failed a spec's 20 s wait. The
+  rig's `ssh` signs in with the key only (`PreferredAuthentications`).
+- The root filesystem compresses, so a file of zeros is read back at once
+  whatever the cap on reads, and its free room moves between two reads: a
+  spec that needs a copy to last writes random data, and one that reads a
+  largest size takes it from the page at the moment it checks it.
 
-Only part of the tests is written for Fedora, and `mk/vm.mk` holds the two
-lists: `vm_fedora_suites` (the root suites `memory`, `indexer`, `docker`,
-`packagekit`, `relay`, `userconfig`, `filebrowser` and `network`; `btrfs`
-passes there but for two tests written for kernel 7.0;
-`docs/TODO/e2e-testing.md`, "Distributions", has their results) and
-`vm_fedora_specs` (`login.spec.ts`, `capability-install.spec.ts`,
-`package-repository.spec.ts`, `indexer.spec.ts`, `wireguard.spec.ts`,
-`docker-host-ip-wait.spec.ts`, `network-bridge-nm.spec.ts` (which skips on
-Ubuntu, whose handoff Netplan renders), `jobs-phase3.spec.ts`,
-`jobs-phase4b.spec.ts`, `jobs-journal.spec.ts`, `shared-folders.spec.ts` and
-`rsync.spec.ts`; `btrfs-rebuild.spec.ts` fails there on the same kernel
-difference). With `DISTRO=fedora`, `test-vm-backend` given no `SUITES`
-runs the first list, and `test-vm-browser` given no `PLAYWRIGHT_ARGS` runs the
-second and then the release-update spec, which is written for both
-distributions. The other suites and specs do things with `apt` packages or were
-never run there; one that passes on Fedora is added to its list.
-`capability-install.spec.ts` skips its cancel test on Fedora.
+Fedora runs every root suite and every spec, as Ubuntu and Debian do; what
+skips there, and on the others, is in
+[What skips, and why](#what-skips-and-why).
 
-### Every suite and spec on both distributions
+What the specs allow in the journal check there
+([The journal check](#the-journal-check)): the denial of `rsync_t` and of
+`smbd_t` that `rsync.spec.ts` and `shared-folders.spec.ts` are about, and
+`nnp_transition` to `passwd_t`, which every password LinuxIO sets logs
+([backlog](../TODO/backlog.md)). `kmscon`, Fedora 45's console, reading
+`/run/issue` at boot is in the noise list, and so is the rig's own SSH connection early in a boot, refused `/home` while it still reads as unlabeled. A container that writes to a folder
+of the host mounts it with `:z` (`docker-shutdown.spec.ts`).
 
-`make test-vm-all` runs the four in turn: Ubuntu's root suites and browser
-specs, then Fedora's. A failure does not stop it, since none of the four needs
-another (each reverts its VMs, and Fedora's VMs are not Ubuntu's).
+##### What the first runs on Fedora showed
+
+The root suites needed three things of the rig and none of LinuxIO:
+`cloud-init status` as root (Fedora's cloud-init keeps its state from other
+users), its default `zram0` switched off the way Fedora documents before the
+memory suite, and a swap file made by btrfs and labelled `swapfile_t`.
+Signing in needed two things of LinuxIO: a PAM file of the RHEL family's own
+(`packaging/etc/pam.d/linuxio.rhel`), since the Debian one includes
+`common-*` files the RHEL family does not have, and an SELinux domain for
+`linuxio-auth`, which the installer loads
+([Process & Systemd Architecture](../process-systemd-architecture.md#selinux)).
+The runs, as they were made while the profile was built:
+
+| Target, with `DISTRO=fedora` | Result |
+|---|---|
+| `make vm-create` | Passes; the first boot takes about 2½ minutes |
+| `make vm-install` | Passes: `linuxio.target` active, the dashboard answers on 8090, no SELinux denial |
+| `make test-vm-backend SUITES=relay` | Passes |
+| `make test-vm-backend SUITES='filebrowser userconfig' VMS=1` | Passes |
+| `make test-vm-memory` | Passes with zram-generator: `TestMemoryIntegration`, and the drain with 2 GiB (the cancel left 1806 of 2063 MiB parked, the rest drained in 13 s) and capped (280 MiB in 2 min 13 s) |
+| `make test-vm-memory`, with the host checks (same day) | Passes after `make vm-reset DISTRO=fedora`, with the swap file held off at boot by a drop-in in place of the mask, which had kept `swap.target`, and with it zram, from starting at boot: after each reboot `swap.target` is active and zram the only swap. Also passing: Fedora's default zram alone and beside the swap file, `TestMemoryIntegration` with the generator's units for drop-ins in four folders and the zswap compressor refused with `ENOENT`, the status without sudo under TuneD 2.28, both drains (1806 MiB left after the cancel, drained in 12 s; capped, 279 MiB in 2 min 14 s), the drain through a `UUID=` alias, and `TestMemoryRebootIntegration` with fstab naming the swap file by its path and through a link |
+| `make test-vm-backend SUITES=packagekit VMS=1` (same day) | Passes: with PackageKit's cache made cold by a dnf transaction outside it, Resolve returns an empty result, and the install refreshes once and installs `hello` |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=capability-install.spec.ts` (same day, before `linuxio.rhel`) | Fails at sign-in, and `login.spec.ts` the same way: PAM cannot open the Debian `common-*` files the PAM file included (`PAM _pam_load_conf_file: unable to open config for common-auth`) |
+| `make test-vm-browser-rerun VMS=1 PLAYWRIGHT_ARGS=capability-install.spec.ts`, with those includes changed to `password-auth` by hand and SELinux permissive in the VM, on the first sign-in after the VM booted (same day, before `linuxio.rhel`) | Passes: the install showed "Refreshing the package lists", then installed `zram-generator`, 3 s in all; no zram started, and the Memory overflow dialog named zram-generator as the provider |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=login.spec.ts`, with `packaging/etc/pam.d/linuxio.rhel` installed (same day) | Fails one step later: PAM authenticates and opens the session, and SELinux denies the bridge's exec the `transition` to the user's context ([Process & Systemd Architecture](../process-systemd-architecture.md#selinux)). A wrong password and a user in `/etc/linuxio/disallowed-users` are refused by PAM (`pam_unix`, `pam_listfile`) |
+| `make test-vm-browser-rerun VMS=1 PLAYWRIGHT_ARGS=login.spec.ts`, then `PLAYWRIGHT_ARGS=capability-install.spec.ts`, with SELinux enforcing and, made in the VM, first `pam_selinux.so open` removed from the PAM file and then a `SELinuxContext=` drop-in on `linuxio-auth@.service` with its socket already listening (same day) | Both pass under each change with no denial: `zram-generator` installed in 2 s and in 3 s, both without a refresh, later in a boot that had seen other sign-ins; no zram started, and the dialog named zram-generator as the provider |
+| `make test-vm-browser VMS=1 VM_KEEP=1 PLAYWRIGHT_ARGS='login.spec.ts capability-install.spec.ts'`, with `SELinuxContext=-unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023` in `linuxio-auth@.service` as installed (same day) | Fails before any sign-in: systemd creates `linuxio-auth.socket`'s listening socket in that context, SELinux denies `init_t` the `create`, the socket fails with Permission denied and `linuxio-webserver.socket` with it, so port 8090 refuses connections. The VM run above added the drop-in while the socket was already listening (under [Rejected](../TODO/rejected.md#sign-in-where-selinux-is-enforcing)) |
+| `make test-vm-browser-rerun VMS=1 VM_KEEP=1 PLAYWRIGHT_ARGS='login.spec.ts capability-install.spec.ts'`, with an SELinux module that gives `linuxio-auth` a domain of its own loaded in the VM, after a reboot (same day) | Both pass, three times: with the module compiled from a `.te`, with the CIL generated from it on a VM reverted to clean, and with the hand-written CIL now in `packaging/selinux/linuxio.cil`. No denial of LinuxIO's; `linuxio-auth` and its listening socket run as `linuxio_auth_t`, the bridges as `unconfined_t`; a `user_u` and a `staff_u` user are refused |
+| `make test-vm-browser VMS=1 VM_KEEP=1 PLAYWRIGHT_ARGS='login.spec.ts capability-install.spec.ts'`, with the installer loading `packaging/selinux/linuxio.cil`, then a reboot and `make test-vm-browser-rerun` with the same specs (same day) | Both pass as installed and again after the reboot. `ausearch -ts boot` shows no denial; the contexts and the refusals (a wrong password, a user in `/etc/linuxio/disallowed-users`, a `user_u` and a `staff_u` user) are those of [Process & Systemd Architecture](../process-systemd-architecture.md#selinux), and the SSH banner shows at an interactive login. On the same VM with the module removed and `linuxio-auth` relabelled `bin_t` (sign-in refused), `make vm-install` made the next sign-in work without a reboot; the installer run in a transient unit with the in-app updater's sandbox (`ProtectSystem=full` and its `ReadWritePaths`) found the module up to date and relabelled the binary, and with another version of the module in the store did not try the load (`/etc/selinux` read-only), named the command that loads it, relabelled the binary and went on, the older module and its policy staying loaded; with the banner's optional block naming a type the policy lacks, the module loaded, sign-in worked after a reboot and only the banner kept `var_run_t`; `uninstall.sh` left no module and no file of its types |
+| `make test-vm-backend SUITES=indexer` (2026-11-23) | Passes, with the scan unit run as packaged: the scanner takes its turn with the daemon over the socket and ends with `Result=success` |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=indexer.spec.ts` (2026-11-23) | Passes: Index filesystem from the page starts the scan unit through the bridge, a file made outside LinuxIO is found once its folder is opened, and a rename is found at its new path |
+| `make test-vm-backend SUITES='btrfs docker network'`, kernel `7.3.4-300.fc45` (2026-11-24) | `network` passes. `docker` failed `TestDockerUpdateComposeRebuildIntegration`: Compose 5.7.1 decides by the platform manifest's digest and left the container on the image `compose up --build` made, whose index differs from the rebuilt one only in its attestations (Compose 2.40 on Ubuntu compares the image ID and recreates it); passes, with the rest of the suite, since the `up` of an update, a rebuild and a rollback takes `--force-recreate` ([Docker updates](../docker-updates.md#compose-services)). `btrfs`: `TestBtrfsReplicateIntegration` failed with `203/EXEC`, systemd refusing a unit whose binary is labelled `user_home_t`, and passes since `push_test` labels the test binaries `bin_t`; `TestBtrfsArrayMemberIntegration` and the md leg of `TestBtrfsUnreadyIntegration` skipped without `mdadm`, and pass since the Fedora seed installs it; `TestBtrfsRebuildProofIntegration` and `TestBtrfsAutoRebuildIntegration` fail on how 7.3 handles a pulled disk ([Backlog](../TODO/backlog.md#storage-safety)); every other test of `./common/btrfs` and `./bridge/handlers/storage` passes |
+| `make test-vm-browser VMS=3 PLAYWRIGHT_ARGS='btrfs-rebuild.spec.ts docker-host-ip-wait.spec.ts jobs-phase3.spec.ts jobs-phase4b.spec.ts jobs-journal.spec.ts'`, then the three tests that failed on something else again on reverted VMs (same day) | `jobs-journal.spec.ts`, `jobs-phase4b.spec.ts`, `docker-host-ip-wait.spec.ts` and `jobs-phase3.spec.ts` pass. `btrfs-rebuild.spec.ts` fails: the page never shows "Disk dropped out" for the pulled disk ([Backlog](../TODO/backlog.md#storage-safety)). In the first run two tests failed on a trace file deleted under them and one timed out on the pool the failed rebuild left on its VM; all three pass on reverted VMs |
+| `make test-vm-btrfs BTRFS_INTEGRATION_RUN='^TestBtrfsRebuildProofIntegration$'`, kernel `7.3.4-300.fc45` (2026-11-24, later) | The not-missing leg passes once it converts the `single` chunks written while the kernel had the member missing, as the resync does; `targetFailsMidReplace` then fails: the replace whose target was pulled finished "from `<missing disk>`", a new replace onto the returned disk succeeded and the plain mount the leg expects refused succeeded ([Backlog](../TODO/backlog.md#storage-safety)) |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=btrfs-rebuild.spec.ts` (same day, later) | The page never showed "Disk dropped out" because since 7.1 the pulled disk is missing, and its failed writes put "Errors" ahead of "Degraded"; with a missing disk's counters read as degraded, the first dropout passes every page step. After the reboot, the second dropout (the mount's source disk) got no automatic rebuild within five minutes ([Backlog](../TODO/backlog.md#storage-safety)) |
+| `make test-vm-btrfs BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild\|RebuildProof)Integration$'`, kernel `7.3.4-300.fc45` (2026-11-25) | With LinuxIO asking the mount for its pool when mountinfo shows the source as `<missing disk>` ([Btrfs](../btrfs.md#missing-disks)), a new leg pulls the mount's source disk and LinuxIO finds the pool and rebuilds onto the disk. Left to finish a replace whose target was pulled, this kernel corrupts its own memory: two of five runs ended with the guest crashed, and booted with `slub_debug=FZPU` the kernel reported writes past a 32-byte array from then on, and a write to a freed device with `btrfs` and `mount` alone ([Btrfs](../btrfs.md#known-limits)). With LinuxIO cancelling the replace when its disk goes, "dies again" passes: the kernel logs the replace canceled, the pool stays writable, the failure asks for a restart, and once the kernel has forgotten the pool (the test's stand-in for the restart; before it the mount is refused with `EACCES`) LinuxIO's mount erases the disk and a replace makes the pool whole. The proof leaves out its two legs that pull a replace's target on a kernel that marks a gone disk missing; `LINUXIO_REBUILD_PROOF_PHASE=targetgone` runs them, showing the degraded mount refused with `EUCLEAN` while the kernel knows the finished replace's target and mounting once it forgets it. The pair passes on Ubuntu's 7.0.0-44, where the cancel still leaves the pool read-only and LinuxIO's mount cancels the suspended replace |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=btrfs-rebuild.spec.ts` (2026-11-25) | Passes in 4 minutes: after the reboot the second dropout pulls the mount's source disk, and the automatic rebuild and the resync run as for the first |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS='shared-folders.spec.ts rsync.spec.ts'` (2026-11-29) | Both pass with SELinux enforcing: the page says SELinux blocks Samba and the rsync service, an SMB client is refused at tree connect and the rsync module's read with `Permission denied`, and after **Allow Samba** and **Allow rsync** both read and write as on Ubuntu. Before the WS-Discovery stop was moved ahead of smbd's restart, `wsdd.service` (bound to `smb.service`) was still running, disabled, after a save that hid the server from Windows ([Shared Folders](../shared-folders.md#the-smb-service)). After a shutdown and a boot both booleans were still on and an SMB client wrote in an unlabelled folder of the pool with no denial |
+| `make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=docker-host-ip-wait.spec.ts`, the spec with a second network card from the rig's `nic-attach` (2026-11-29; on Ubuntu the same target without `DISTRO`, twice) | All five pass on both, Fedora's fourth without LinuxIO's bridge handoff. The card, matched by its MAC in a NetworkManager profile (a Netplan file on Ubuntu), is attached while `docker.service` waits in `ExecStartPre`: Docker is active 1.9 s after it (1.6 s on Ubuntu). With no card the wait ends with status 124 after 30 s and the unit succeeds; with the card there at boot it costs nothing. Three things found on the way: the NetworkManager handoff refused every profile for its `proxy` setting (fixed), then fails at `CheckpointCreate` ([Backlog](../TODO/backlog.md#visible-bugs)); Fedora's moby-engine 29.9.3 starts a container whose port failed to bind once without that port until it is created again ([Bridge Configuration Storage](../config-storage.md#wait-for-published-host-ips)); and the rig's `reboot` returned 45 s into the new boot, waiting out a connection the old boot accepted as it went down, and returns at about 10 s now |
+| `make test-vm-btrfs BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild\|Member)Integration$'`, kernel `7.0.0-44` (six runs) and with `DISTRO=fedora`, kernel `7.3.4-300.fc45` (three runs), each on a VM reverted to clean; the same without `BTRFS_REBUILD_DISKS` once on Ubuntu (2026-11-30) | The rig's SCSI disks are `sda` to `sdc` in the guest, with `ID_WWN` and `ID_WWN_WITH_EXTENSION` `0x5525400e2000000N` and `ID_SERIAL` `35525400e2000000N` on both distributions, which the rebuild records; a disk deleted from its SCSI host under the mounted pool comes back from a scan as `sdd`, its old name still held. On Fedora every leg passes in one run of three. On Ubuntu the five legs before "dies again" pass in every run, and "dies again" ends on a pool the kernel forced read-only at the target's delete, before LinuxIO's cancel, in all four runs that reached it. Four runs (two on Ubuntu, two on Fedora) refused the returned disk at a "dies again" leg's first sighting as having no WWN or serial, which the next run read ([Backlog](../TODO/backlog.md#storage-safety), both). The virtio run passes all eight legs with the rig's wait for udev's entry of a returned disk (`udevadm wait`), which replaces a settle that the SCSI probe showed returning before udev had read the disk |
+| `make test-vm-btrfs BTRFS_REBUILD_DISKS=scsi BTRFS_INTEGRATION_RUN='^TestBtrfs(AutoRebuild\|RebuildProof\|Member)Integration$'`, kernel `7.0.0-44` (two runs), with `DISTRO=fedora` and `'^TestBtrfs(AutoRebuild\|Member)Integration$'`, kernel `7.3.4-300.fc45` (two runs), and `make test-vm-btrfs` on the virtio disks once on each, every run on a VM reverted to clean (2026-11-30, later) | Everything passes. On 7.0 with the SCSI disks the pool goes read-only at the target's delete in every "dies again" leg and in the proof's `targetFailsMidReplace`: the rebuild fails with `ErrReplaceReadOnly` and the way out, the replace from the pool details keeps its record marked, and LinuxIO's mount erases the returned target, cancels the suspended replace and ends whole, scrubbing clean ([Btrfs](../btrfs.md#missing-disks)); before the record was kept, the instrumented proof showed **Mount degraded** let the kernel finish the replace onto the stale disk, with four tree blocks a scrub found missing on it. The first "dies again" leg plugs the disk with udev's queue held over the entry an earlier disk left (on 7.0 udev's own, `disk/by-diskseq/22`; on 7.3.4 written by the leg) and the health run waits instead of refusing it. `TestBtrfsReplaceReadOnlyIntegration` stages the read-only end on two `scsi_debug` disks and passes on 7.0; it skips on 7.3.4 |
+| `make test-vm-browser DISTRO=fedora VMS=1 PLAYWRIGHT_ARGS=network-bridge-nm.spec.ts`, then `make test-vm-browser-rerun DISTRO=fedora VM=1` with `network-bridge-nm.spec.ts` three times and `docker-host-ip-wait.spec.ts` once, each but the last after `make vm-reset` and `make vm-install`; on Ubuntu the same with `VM=1` and `docker-host-ip-wait.spec.ts` twice, then `network-bridge-nm.spec.ts` (2026-11-30) | The NetworkManager handoff runs on Fedora 45 (NetworkManager 1.58) with its checkpoint on the member card and flag `0x02` alone. The first run found the start then failing at `AddConnection2` ("ipv6.addresses: can't set property of type 'a(ayuay)' from value of type 'aav'"): godbus's `Store` re-signs the deprecated IPv6 arrays of structs, and the bridge's copies now leave `addresses` and `routes` out ([VM Bridge Networking](../vm-bridge-networking.md#networkmanager)). From then on all five pass every time: confirmed (and after a reboot), reverted, NetworkManager's rollback at 95 s with LinuxIO saying reverted at 150 s, a bridge on a card with no profile, and the handoff of cloud-init's `enp1s0` under the browser. `docker-host-ip-wait.spec.ts` passes on Fedora with the handoff (`docker.service` 1.07 s at the boot after it). Ubuntu's first run failed three tests on things the change does not reach: the third read a 32 s wait from the unit's whole-second wall-clock times against a bound of 31 while Docker was active 30.86 s after its start, and in the boot after the fourth's handoff the initrd took the VM's lease (`zzzz-dracut-default.network`) and the system got `.192`, where neither the rig's `reboot` nor the browser (the fifth) looked; the rerun on a reverted VM passes all five. `network-bridge-nm.spec.ts` skips on Ubuntu |
+
+### Every suite and spec on every distribution
+
+`make test-vm-all` makes six runs of one build: the root suites and the
+browser specs on Ubuntu, on Debian and on Fedora. It builds once before them
+(`vm-all-build`: LinuxIO, the update build and every suite's test binaries),
+and the six build nothing themselves (`LINUXIO_VM_BUILT`). A failure does not
+stop it, since none of the six needs another (each reverts its VMs, and each
+distribution has VMs of its own). Each distribution's VMs stay as their run
+left them.
+
+On a host that plans six VMs or more (`linuxio-vm.sh plan`: one for every
+two threads, as many as the memory has room for, nine at most) the six go in
+two lanes side by side, each lane one distribution after another:
+
+- the root suites on two VMs, about nine minutes for each distribution on a
+  quiet host and fourteen beside the specs;
+- the browser specs on the others (four of six on 12 threads), and on every
+  VM once the root suites are done.
+
+So Debian's root suites run while Ubuntu's browser specs still do, and no
+more VMs run at once than a single run would plan. Each run is told how many
+VMs to take (`VMS=2`) and picks free ones itself, creating what is missing,
+so the two lanes share the plan whichever picks first, and a VM that another
+target holds is passed over. Told which VMs to take, a run failed in its
+first second when another target held one of them (2026-12-11). The root suites alone would leave four of
+six VMs unused for their nine minutes, and the browser specs gain little
+from the last two VMs, which is why the two are run together and not the
+three distributions: the plan is what the host carries, whatever
+distribution they are. Each run's output goes to `output.log` in its folder.
+The terminal shows a line as each run starts and ends and, below those, one
+line for each run under way, drawn again every second: how long it has run
+and the latest line of its output, a test's own output left out. Only the
+script's own shell writes to the terminal, so the lines that stay and the
+status lines never cross, and a line is cut to the terminal's width, since
+one that wrapped would be counted as two. Without a terminal there are no
+status lines.
+`scripts/test-vm-all.sh` shares the runs out, and
+`packaging/scripts/tests/test-vm-all-fixtures.sh` checks it against a make
+that only waits (`make test-packaging-scripts`).
+
+On a smaller host the six go one after another, their output on the
+terminal, each planning its own VMs.
 
 Each writes its logs to a folder of its own,
 `.cache/test-logs/test-vm-all/DISTRO-backend` or `DISTRO-browser`, emptied as
-it starts, so Fedora's logs do not overwrite Ubuntu's. A browser run's
-screenshots, traces and error context go in `results/` there
+it starts, so one distribution's logs do not overwrite another's. A browser
+run's screenshots, traces and error context go in `results/` there
 (`LINUXIO_VM_RESULTS_DIR`) instead of `.cache/playwright/vm-results`, which
-Playwright empties as each run starts.
+Playwright empties as each run starts; the release-update spec's go in the
+folder beside it, `results-release-update/` (`vm-results-release-update`),
+since it may start while the specs still write theirs.
 
-The run ends with a recap of the four: each one's result and time, the folder
+The run ends with a recap of the six: each one's result and time, the folder
 of each one that failed, and the totals line of each browser run (the specs and
-the release-update spec). It fails when one of the four failed. Ctrl-C ends it
-once the target running stops, and the recap shows the rest as not run. It
+the release-update spec). It fails when one of the six failed. Ctrl-C ends it
+once the targets running stop, and the recap shows the rest as not run. It
 takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
+
+On a release branch (`dev/vX.Y.Z`) with everything committed, each of the
+six that passes is written to `packaging/vm/tested.json`, which a release
+needs ([Releases](./releases.md#the-vm-test-record)), and the ones that file
+already holds for the same product are not run again: the recap shows them
+as kept, with when and at which commit they passed. So after a failure that
+a spec or the rig explains, the fix is committed and `make test-vm-all` runs
+only what failed; deleting the file makes all six run. The run's first line
+says when it will not be recorded, and why: another branch, changes that are
+not committed, or no `jq`. The six test what the tree held when the run
+built, so the same is looked at as each of them is written, and a change of
+the product or a file left changed meanwhile ends the recording, with a line
+that says so. A change made and undone before a run ends is not seen.
+
+### What skips, and why
+
+A test that a distribution cannot run skips itself there and says why, and a
+run's totals count it. Every skip today but the last below is for something
+the distribution or its kernel does not have (Ubuntu 26.04, Debian 13, Fedora
+45, 2026-12-08); a skip for a test nobody has written for a distribution yet
+goes in [the plan](../TODO/e2e-testing.md) as well.
+
+Three specs take a Fedora difference into the test so that they run there:
+`jobs-phase2.spec.ts` builds its packages as signed RPMs (Fedora's rpm
+installs nothing unsigned), `swap-files.spec.ts` first takes away Fedora's
+default zram and works on its btrfs root, and the copy of
+`jobs-phase5a.spec.ts` is of random data onto a filesystem of its own, since
+on Fedora's btrfs a copy within one filesystem is a clone and zeros compress
+to nothing, and either ends too soon to leave a record. One does it for the
+other two: `memory-swap.spec.ts` moves a swap file, which LinuxIO offers only
+on btrfs, so on Ubuntu and Debian it makes a btrfs filesystem on a data disk
+and mounts a subvolume of it on LinuxIO's swap folder, and skips nothing.
+
+The thing under test does not exist there:
+
+| Where | What skips | Why |
+|---|---|---|
+| Ubuntu, Debian | The five tests of `network-bridge-nm.spec.ts` | They are LinuxIO's bridge handoff through NetworkManager, which owns the network on Fedora. Ubuntu and Debian render theirs with Netplan, and that path is the fourth test of `docker-host-ip-wait.spec.ts` |
+| Ubuntu, Debian | The last step of `jobs-update.spec.ts` | It checks that an update loads the package's SELinux module. The DEB carries none: those two run AppArmor |
+| Fedora | `jobs-needrestart.spec.ts` | needrestart is a Debian and Ubuntu tool that apt runs after an install; Fedora has neither it nor the hook |
+| Ubuntu, Debian | "Allow Samba turns the SELinux boolean on, now and for the next boot" in `shares.spec.ts` | SELinux is Fedora's. Ubuntu and Debian run AppArmor, so the Shares page has no notice and no button to press |
+| Fedora | "Optional at boot is written for the card and taken back" in `network-interfaces.spec.ts` | The setting is Netplan's `optional`. A NetworkManager profile has none, and the page shows no switch for a card it configures |
+| Fedora | The cancel test of `capability-install.spec.ts` | Fedora's PackageKit backend (dnf5) does nothing on a cancel and runs the install to its end, so there is no cancelled install to check ([Jobs](../jobs.md), Known limits) |
+| Ubuntu, Debian | `TestSwapFileMoveIntegration`, and the compressed-folder case of `TestSwapFileBlocksIntegration` | Both are about a swap file on btrfs, and those two have an ext4 root |
+
+The kernel does not do it:
+
+| Where | What skips | Why |
+|---|---|---|
+| Debian | "a scrub in a frozen job host goes on by itself" in `jobs-phase3b.spec.ts` | Before kernel 6.19 a frozen job host does not interrupt a scrub, so there is nothing to recover from; Debian 13 has 6.12 |
+| Fedora | `TestBtrfsReplaceReadOnlyIntegration` | It needs the kernel to force a pool read-only when the new disk of a replace goes. Fedora's 7.3 marks the disk missing and keeps the pool writable, which the suite's SCSI legs cover |
+
+A bug of LinuxIO's stands in the way, and the skip goes when it is fixed:
+
+| Where | What skips | Why |
+|---|---|---|
+| Fedora | "the connection switch brings the card back" in `network-interfaces.spec.ts` | The page shows a card that NetworkManager disconnected as enabled, so its switch only disables again ([Backlog](../TODO/backlog.md#visible-bugs)). The test before it disables the card from the page and connects it again with `nmcli` |
 
 ### Browser specs
 
@@ -925,9 +1177,90 @@ takes no `SUITES`, `PLAYWRIGHT_ARGS` or `DISTRO`.
 what a rerun of one file wants (`PLAYWRIGHT_ARGS=jobs-phase4`). It signs in at
 `https://<vm-ip>:8090` as `linuxio-e2e`, with the VM's password in its state
 directory (`~/.cache/linuxio-vm/password` for the first). `PLAYWRIGHT_ARGS`
-applies to `test-vm-browser` too. Both run the Playwright project `specs`
-unless `PLAYWRIGHT_ARGS` names a project (`--project=release-update` runs
-`jobs-update.spec.ts`).
+applies to `test-vm-browser` too. Both run the spec files' projects
+(`--project=specs-*`) unless `PLAYWRIGHT_ARGS` names a project
+(`--project=release-update` runs `jobs-update.spec.ts`). Only
+`test-vm-browser` reverts a VM to the `installed` snapshot before each file
+([Full runs](#full-runs)); a rerun leaves the VMs as they are.
+
+The browsers run on the host, and a test VM that starts, stops or takes a
+card adds or removes a network interface there. Chromium fails every request
+in flight when the host's addresses change (`ERR_NETWORK_CHANGED`), about a
+second after a new interface is up, and a page that lost a script that way
+stays on its loader ([backlog](../TODO/backlog.md)). With several VMs
+reverted between spec files this happens to some page in a run, so the
+`context` of `./vm` loads such a page again once its load has ended and
+prints a line that it did, unless the test has made a `goto` since, which
+the reload would interrupt. A `goto` made a moment after that reload is
+aborted by it, and is made again once the reload has loaded. A document lost
+the same way fails its `goto`,
+which is made again, twice at most, with the same line, once the browser
+shows its own error page (a `goto` made before is interrupted by that
+page): with two lanes of VMs starting and stopping (`make test-vm-all`) it
+met a sign-in after a power cut. A context a spec makes itself with
+`browser.newContext()` is given the same with `reloadOnNetworkChange`, as
+`accounts.spec.ts` does for the user's own browser. A `goto` gives up after
+60 s (`navigationTimeout`) rather than waiting for the test's end: one that
+the page's own redirect crossed, after a sign-in the reboot had ended, never
+finished.
+
+#### The journal check
+
+A spec takes `test` and `expect` from `./vm`, not from `@playwright/test`:
+that `test` ends every test with a look at the VM's journal since the test
+before it, and the test fails when the journal has an SELinux or AppArmor
+denial (`avc: denied`, `apparmor="DENIED"`, and the audit log's AVC lines
+where there is one), a core dump or a segfault, or a Go `panic:` or
+`fatal error:`. A test that failed anyway gets the lines as an attachment,
+`journal trouble`, instead of a second failure. The check does not read
+LinuxIO's own error lines: many specs cause one on purpose. What a file's
+`afterAll` logs is read by the first test of the next file on that VM, which
+also allows what the file before it allowed; the last file's is not read.
+
+A line a spec causes on purpose is allowed in that spec, with the reason
+beside it:
+
+```ts
+// Ubuntu's wsdd profile refuses the /dev/null systemd hands the service.
+test.use({ allowedJournal: /apparmor="DENIED".* profile="\/usr\/bin\/wsdd" / });
+```
+
+A distribution's own profile refusing its own program, or its own service
+crashing, with LinuxIO not involved, is in `DISTRIBUTION_NOISE` in `vm.ts`:
+on Ubuntu 26.04 `who`, which needrestart runs after every dpkg run,
+`systemd-detect-virt`, and `fwupd-refresh`, whose timer catches up at the
+boot each spec file starts from and which sometimes aborts; on Fedora 45 the
+console at boot, the rig's SSH connection early in a boot (`/home` still
+unlabeled, or `/run/issue` not yet labeled), and `rpcbind`,
+which asks at its start for a port its policy refuses and which
+`storage-mounts.spec.ts` leaves enabled. Nothing else goes there.
+
+#### Routes a run completed
+
+The rig's install turns verbose logging on (`linuxio verbose enable`), so the
+bridge logs every route it completes, and the journal check also collects
+those. Each test leaves the routes it saw in
+`.cache/vm-routes/<distribution>/<spec>/<test>.txt`, and a run ends with two
+lines: how many of the mutation, duplex and call routes of
+`frontend/src/api/generated/route-metadata.ts` the specs run so far completed,
+and where the others are listed
+(`.cache/vm-routes/<distribution>/never-completed.txt`, one `<mode> <route>`
+a line). The count adds up over runs, so one spec file run by itself adds to
+it; delete `.cache/vm-routes` to start over, which a renamed or deleted test
+needs, since its file stays. The root suites call the Go code and not the
+routes, so they count for nothing here. A route in that list has no spec
+that completes it; [the plan](../TODO/e2e-testing.md) says which are still
+to write.
+
+The same check collects the Error lines (priority 3 and worse) that
+LinuxIO's own programs logged during a test, as `<program>: <message>`, less
+those the spec's `allowedJournal` or `DISTRIBUTION_NOISE` match. It does not
+fail on them yet. Each test leaves its lines in a `.errors` file beside its
+routes, written also when empty, so a test run again takes its old lines
+away. `grep -r . --include='*.errors' .cache/vm-routes/<distribution>` lists
+them with the spec and the test they came from.
+
+#### What the specs leave behind
 
 The specs leave their schedules behind, and the Schedules table renders only
 the rows near what is visible, in the order of the definition files (by ID, so
@@ -947,8 +1280,15 @@ it returns about 10 s in. `reboot` first waits until the
 boot is 40 s old, and `power-cut` and `off-for` keep the domain off for what is
 missing: libvirt's DHCP server offers an address without its 3 s ping when it
 pinged it in the last 30 s, which is fast enough for the initrd's DHCP client
-to take the VM's address, and the system then gets another, where no spec looks
-for it.
+to take the VM's address, and the system then gets another. That wait did not
+keep a VM on its address in a full run (2026-12-12, a `reboot` in
+`docker-host-ip-wait.spec.ts` with two lanes of VMs booting; why is not
+known), so neither side counts on it: the wait for the next boot looks at
+every address the VM was leased and keeps the one that answers, and each
+test's `baseURL` is the address the rig finds then (`linuxio-vm.sh ip`), not
+the one the run began with. A change of address costs the test it happens in.
+Before any of the three, the rig reads the ID of the boot it is about to end,
+for up to a minute: a VM busy with a balance did not give it in 10 s.
 
 Each returns once the new boot answers SSH, before the boot has ended: the root
 job host starts only after `linuxio-btrfs-degraded.service`, which takes 12 s
@@ -960,12 +1300,14 @@ save of its page, however long the boot.
 
 What a spec does to the VM, for the ones that leave it changed or reboot it:
 
-- `jobs-phase2.spec.ts` removes its slow package's apt source when it ends
-  (PackageKit fails every refresh while a source without a Release file is
-  there), installs Docker's Compose plugin, creates a btrfs pool on `vdb` and
+- `jobs-phase2.spec.ts` removes its slow package's source when it ends (an
+  apt source, which PackageKit fails every refresh with while it has no
+  Release file, or a dnf repository on Fedora, where the packages are signed
+  RPMs since Fedora's rpm installs nothing unsigned), installs Docker's
+  Compose plugin, creates a btrfs pool on `vdb` and
   `vdc` and reboots the VM, so run `vm-reset` and `vm-install` before reusing
   it for other checks.
-- A disk that drops out needs no rig command: `jobs-phase3.spec.ts` takes a
+- A disk that drops out needs no rig command: `jobs-phase3c.spec.ts` takes a
   data disk off the guest's PCI bus (`/sys/bus/pci/devices/<function>/remove`)
   and brings it back under its name with `/sys/bus/pci/rescan`, while the
   domain keeps it.
@@ -1012,6 +1354,23 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   transient unit. Each case reads the address, the bridge port, the profiles
   and NetworkManager's checkpoints with `ip`, `nmcli` and `busctl`. It detaches
   the card and removes its files and profiles.
+- `network-interfaces.spec.ts` presses the Network page's own controls on the
+  same second card, which starts with the address `192.0.2.30`: Automatic
+  (the card takes a lease on the first card's network), Manual with
+  `192.0.2.31`, a gateway, a DNS server and an MTU of 1400, "Optional at
+  boot", the connection switch, Create bridge on the card left with no
+  address (`e2e-br`), and the Restore of the libvirt hook in that dialog
+  ([VM Bridge Networking](../vm-bridge-networking.md#tests)). It reads each
+  result with `ip` and with `netplan get` or `nmcli`. While the card is
+  attached an iptables rule in the guest drops SSH that comes in on it: on
+  DHCP the card holds an address the rig would otherwise take for the VM's
+  when the first one missed an answer, and lose with the card. On Ubuntu and
+  Debian each save is a `netplan apply`, which has the first card ask for its
+  lease again, as above; the spec does not reboot. The VM's Docker does not
+  load `br_netfilter`, without which the dialog says nothing of the hook, so
+  the hook's test loads it and unloads it; the VM has no libvirt, so the
+  restart of its daemons is not seen there. The spec detaches the card and
+  removes its files, the bridge and its profiles and the rule.
 - `docker-shutdown.spec.ts` is the reboot test of stopping containers before
   shutdown ([Docker Shutdown](../docker-shutdown.md)). It turns live restore and
   the setting on from the page, runs three busybox containers (an
@@ -1037,9 +1396,56 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   page's button turn it on ([SELinux](../shared-folders.md#selinux)). The
   shared folder's users and folder are removed; the packages, the boolean and
   the stopped rsync module's configuration stay until the VM is reverted.
+- `shares.spec.ts` makes, changes and removes a plain NFS export and a plain
+  SMB share of two folders it makes in `/srv`, from the Shares page's
+  **Share an existing folder**, and reads each on the VM
+  ([Shared Folders](../shared-folders.md#tests)). It installs the NFS and
+  Samba servers, which stay, with `rpcbind`, `nfs-server` and Samba running,
+  and ends the NFS mount daemon with `systemctl kill` before the first save,
+  which starts it again. On Fedora it turns `samba_export_all_rw` off, has
+  **Allow Samba** turn it on, and turns it off again when it ends. A user it
+  adds to Samba's list is taken out from the Accounts page; the user and the
+  folders go when it ends.
+- `accounts.spec.ts` creates a group and a user from the Accounts page,
+  edits the user and changes its password, locks and unlocks it, takes it
+  out of the group and puts it back, ends the session of the user signed in
+  from a second browser, and deletes both. `host-identity.spec.ts` changes
+  the hostname, the time zone and the time servers and puts each back, and
+  with the time service off sets the clock three minutes ahead and back.
+  `services.spec.ts` starts, restarts, reloads, stops, enables, disables,
+  masks, unmasks and resets two units of its own in
+  `/usr/local/lib/systemd/system`, which it removes. `docker-objects.spec.ts`
+  creates a network, a volume and a container, connects and disconnects the
+  network, reads on the Logs tab a line the container writes while the tab
+  follows, runs a command in the shell its card's Terminal button opens,
+  restarts, pauses, stops, kills and removes the container, and
+  deletes the network, the volume and an image. `file-operations.spec.ts`
+  downloads a 5 MB file and compares its digest, and compresses, extracts,
+  moves, deletes and restores from the Trash in a folder of the test user's
+  home. `logs.spec.ts` writes one line to the journal with `logger` and reads
+  it on the Logs page while that follows. None leaves anything behind but
+  that line.
+- `virtual-machines.spec.ts` installs libvirt from Settings > Capabilities,
+  creates a VM from an empty disk image it imports, starts, suspends, resumes
+  and forces it off, opens its console and counts the page among the clients
+  of QEMU's VNC server, sets autostart, edits it and deletes it with and
+  without its disk. libvirt stays installed until the VM is reverted.
 - `swap-files.spec.ts` creates, resizes and removes LinuxIO's swap file from
-  the Memory overflow dialog and then switches to compressed memory; it leaves
-  the VM with no swap and no zram tool, and skips itself on Fedora.
+  the Memory overflow dialog and then switches to compressed memory. On
+  Ubuntu and Debian it leaves the VM with no swap and no zram tool; on Fedora
+  it first takes the default zram away and at the end puts it back, as the
+  clean image has it.
+- `memory-swap.spec.ts` sets the eagerness slider, drains and moves a swap
+  file from the same dialog ([Memory overflow](../memory.md#tests)). It
+  makes a 256 MiB swap file with a line in `/etc/fstab`: `/swap.img` on
+  Fedora, where it also turns the default zram off, and on Ubuntu and Debian
+  on a btrfs filesystem it makes on `vdb`, mounted on `/srv/e2e-memory-swap`
+  with a subvolume of it on `/var/lib/linuxio/swap`, since Move is offered
+  only on btrfs. A transient unit, `linuxio-e2e-parked.service`, holds 64 MiB
+  of data that the tests park in swap. At the end it removes the swap files
+  and their lines, unmounts and wipes the disk, puts `vm.swappiness` and
+  `/etc/sysctl.d/90-linuxio-memory.conf` back as they were, and starts
+  Fedora's zram again.
 - `indexer.spec.ts` presses Index filesystem and follows the scan unit
   (`linuxio-indexer-index.service`) to its result, which is the one path from
   the page through the bridge and systemd to the scanner and the daemon
@@ -1048,7 +1454,21 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   through LinuxIO. It scans the whole VM, and creates and removes
   `/srv/e2e-indexer`. It also checks that a file made and one deleted in the VM
   appear and go in an open folder without a reload ([File Browser Live
-  Listing](../filebrowser-live-listing.md)).
+  Listing](../filebrowser-live-listing.md)). Its last test saves Settings >
+  Indexer twice ([Filesystem Indexer](../indexer.md#tests)): a scan policy
+  with the interval `0`, which disables and stops
+  `linuxio-indexer-index.timer`, then the policy taken back with `6h`, which
+  writes the timer's drop-in and starts it again. It puts
+  `/etc/linuxio/indexer/config.yaml` back, removes the drop-in and restarts
+  the timer, enabled as the package leaves it.
+- `power.spec.ts` works the Power tab of Settings, which is TuneD's. The test
+  VMs have no TuneD, and the tab shows only where it is installed, so the
+  file installs `tuned` with the distribution's package manager and stops
+  `tuned.service`. From the page it starts TuneD, applies another profile
+  (`balanced`), turns TuneD off, which ends the tunings and leaves the daemon
+  running, and starts it again, which takes the recommended profile. It reads
+  each with `tuned-adm active` and `systemctl`, and removes the package when
+  it ends, since TuneD sets `vm.swappiness` and other sysctls while it runs.
 - `trash-size.spec.ts` moves a folder of the test user's home to the Trash
   through the page and follows what the Trash takes on disk, which is read
   from the index and so needs the daemon: the question and the toast name the
@@ -1073,6 +1493,89 @@ What a spec does to the VM, for the ones that leave it changed or reboot it:
   units for the reboot, enabling them again after it (their names are kept in
   `/var/tmp/wge2e-docker-disabled` meanwhile, for the clean-up of the next run
   after one that was cut short); forwarding is on when it ends.
+- `wireguard-peers.spec.ts` presses the WireGuard page's controls for an
+  interface that exists ([WireGuard Interfaces](../wireguard.md#tests)). It
+  makes an interface `wgpeers` with one device through the route (port
+  51997, `10.96.0.1/24`), then from the page adds a device, edits it, turns
+  it off and on, downloads its configuration and deletes it; changes the
+  interface's address, DNS, MTU and port in its edit dialog, which restarts
+  it; and turns start at boot on and off. It reads the `[Peer]` sections of
+  `/etc/wireguard/wgpeers.conf` and the exported files as root and prints
+  public keys and addresses only, with `wg show`, `ip`, `iptables -S` and
+  `systemctl`. It does not reboot. It installs `wireguard-tools`, which
+  stays, and removes the interface, its unit's state, its files, its
+  firewall rules and `/etc/sysctl.d/90-linuxio-wireguard.conf`; IPv4
+  forwarding stays on, as LinuxIO left it.
+- `docker-actions.spec.ts` has the Docker routes the other Docker specs
+  leave out ([Docker Updates](../docker-updates.md#tests)). From the page: a
+  container's command edited in its details, which recreates it; a container
+  updated from its card's badge, for which the spec tags the image of
+  `busybox:1.35` as `busybox:1.36`, so that the registry's digest for the tag
+  is not the image's; Start All and Prune All on the dashboard; and a stack
+  deleted with its folder from the Stacks tab. Six routes no page calls are
+  called as routes: `stop_all_running` (the page stops containers one by
+  one), `compose_up`, `compose_stop`, `compose_restart` and `compose_down`
+  (the page runs a stack's actions through `docker.compose`) and
+  `clear_icon_cache`. Start All, the stop-all route and Prune All act on
+  every container of the VM, so the file counts on the other specs leaving
+  none; its prune takes stopped containers and unused networks, never
+  images. It waits for an update's job to end before it removes the updated
+  container: the original stays parked as `linuxio-update-backup-<id>` until
+  the replacement has run ten seconds, and a container removed sooner leaves
+  it behind. The restart route is checked by what it is: an `up` that applies
+  a compose file changed since, which leaves a service whose definition did
+  not change running as it was. It makes `~/docker`, which Create Stack
+  offers a folder under and a clean VM does not have, and removes its
+  containers, stack, network and the two images.
+- `alerts.spec.ts` raises what a person dismisses and dismisses it
+  ([Alerts](../alerts.md#tests)): a transient unit left failed, two wrong
+  passwords on the sign-in page, and one power cut, after which the VM stays
+  booted. A listener in the VM (`e2e-alerts-hook.service`, on
+  `127.0.0.1:18090`) takes the post of Send test. It puts
+  `/var/lib/linuxio/notifications.json` and the test user's `config.yaml`
+  back and removes the listener and the unit. For the power cut it installs
+  `wtmpdb` on Ubuntu and Debian, without which neither keeps a record of its
+  boots ([Backlog](../TODO/backlog.md#visible-bugs)), and purges it when it
+  ends.
+- `settings.spec.ts` works two tabs of the Settings page: Theme mode, read
+  in the user's `ui.yaml`, and Monitoring
+  ([Monitoring](../monitoring.md#tests)), where it changes the collector
+  interval and adds and removes a listener on port 45876, which restarts
+  `linuxio-monitoring` twice. It puts
+  `/etc/linuxio/monitoring/config.yaml` back as it was, with one restart
+  more.
+- `storage-pools.spec.ts` works a pool of its own, `e2e-store`, on data disks
+  the shared `e2e` pool does not hold ([Btrfs](../btrfs.md#tests)): it renames
+  it, sets its quotas, compression and scrub schedule, creates, limits and
+  deletes subvolumes, takes, rolls back to and deletes a snapshot, runs and
+  removes a snapshot rule, adds, grows and removes a disk, stops a balance and
+  a scrub it started in a shell, unmounts it and mounts it again from Disks,
+  and destroys it. The shared pool gets a hot spare and loses it again, and
+  receives the copies of a replication job, which the file deletes. It reads
+  the disks themselves (`blkid -p`) to tell which are blank, since udev's
+  record of a disk LinuxIO has just written can be a moment behind. It
+  installs `btrfsmaintenance` for the schedule and removes it when it ends,
+  since its timers would balance and scrub in the middle of later specs; it
+  trusts this VM's own SSH host key for replication and forgets it. The disks
+  are blank when it ends.
+- `storage-disks.spec.ts` takes one blank data disk
+  ([Storage Disks](../storage-disks.md#tests)): Initialize, and a
+  partition created, formatted, mounted and deleted from the Partitions tab; a
+  logical volume created, resized and deleted on the LVM page, in a volume
+  group the file makes with `vgcreate`; and an md mirror the file makes with
+  `mdadm`, which gets a spare, has a member marked failed and removed and
+  another replaced, and is checked. It names its disk in
+  `/var/tmp/e2e-storage-disk`, so the clean-up of a run cut short finds it,
+  and leaves the disk blank. `mdadm`, `lvm2`, `gdisk` and `smartmontools` stay
+  installed. The rig's disks, virtio and SCSI alike, have no SMART (`smartctl`:
+  "device lacks SMART capability"), so its last test is that a self-test of
+  such a disk fails before anything is started; no spec runs one to its end.
+- `storage-mounts.spec.ts` mounts an NFS export and an SMB share of the VM
+  itself, at `127.0.0.1`, from the Mounts page, makes each read-only and
+  removes it. It installs the NFS and Samba servers and clients, which stay,
+  with `rpcbind`, `nfs-server` and Samba running; the export
+  (`/etc/exports.d/e2e-mounts.exports`), the share (a section of its own in
+  `smb.conf`, between two marks), its user and both folders go when it ends.
 
 ### Root suites
 
@@ -1101,7 +1604,10 @@ seconds each. On three VMs the run takes about as long as memory, plus the
 LinuxIO build the indexer suite needs.
 
 `SUITES='docker relay'` runs only those. With one VM (`VMS=1`) they run one
-after another on it, the later ones on what the earlier left. The first failure
+after another on it, the later ones on what the earlier left; the indexer
+suite, whose script refuses a VM that already holds LinuxIO's state, reverts
+the VM to clean first when another suite ran on it before, as btrfs does
+whenever a run has two VMs. The first failure
 ends that VM's suites; the other VMs take what is left of the queue. With more
 than one VM each one's output is in `.cache/test-logs/vm-N-test.log`.
 
@@ -1180,6 +1686,11 @@ rebuild names one of the storage tests as well:
 
 `test-vm-filebrowser` does the same for the file browser's root-only
 ownership tests (`test-filebrowser-root`).
+
+One root test has no VM target, since the rig's disks have no SMART:
+`make test-smart-integration SMART_DEVICE=sda` runs a self-test of a real
+drive of the host it is typed on
+([Storage Disks](../storage-disks.md#tests)).
 
 #### Memory
 
@@ -1390,6 +1901,8 @@ These are consumed by particular targets rather than global defaults:
   given.
 - `LINUXIO_CWRAP_LIBDIR` points `test-auth-pam` at wrapper libraries installed
   outside standard system library directories.
+- `SMART_DEVICE` names the drive `test-smart-integration` tests, by its
+  kernel name (`sda`, `nvme0n1`); the target refuses to run without it.
 - `CFLAGS`, `LDFLAGS`, `GOOS`, and `GOARCH` remain standard toolchain
   overrides and are passed through where applicable.
 
@@ -1539,6 +2052,7 @@ The `Check` workflow (`.github/workflows/lint-test.yml`) runs the parts of
 | `auth-analysis` | `make analyze-auth` |
 | `repo-checks` | `make check-docs check-make-vars check-actions check-systemd test-packaging-scripts` |
 | `host-tests` | `make test-docker-update-integration` and `make test-filebrowser-root`, which need Docker and root and no test VM |
+| `vm-tests` | On a pull request from `dev/v*` into `main` only: `scripts/vm-tested.sh check`, which reads the record of the six runs of `make test-vm-all` ([Releases](./releases.md#the-vm-test-record)) |
 
 The dead-code scan of `make test` is informational and has no job. A check
 added to `make test` gets a job here, or a place in `repo-checks`.

@@ -19,7 +19,10 @@ describe("MarkdownBlock", () => {
         text={"| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n\n~~gone~~"}
       />,
     );
-    expect(container.querySelector("table")).not.toBeNull();
+    // In a box of its own that scrolls, since the transcript row clips.
+    expect(
+      container.querySelector(".assistant-markdown__table > table"),
+    ).not.toBeNull();
     expect(screen.getByRole("cell", { name: "2" })).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(container.querySelector("del")).not.toBeNull();
@@ -257,6 +260,9 @@ describe("MarkdownBlock open in terminal", () => {
     await user.pointer({ keys: "[MouseMiddle]", target: button });
     expect(open).toHaveBeenLastCalledWith("sudo virsh list --all", true);
     expect(open).toHaveBeenCalledTimes(1);
+    // Neither autoscroll nor Linux's paste of the selection into the composer.
+    expect(fireEvent.mouseDown(button, { button: 1 })).toBe(false);
+    expect(fireEvent.mouseUp(button, { button: 1 })).toBe(false);
 
     await user.keyboard("{Control>}");
     await user.click(button);

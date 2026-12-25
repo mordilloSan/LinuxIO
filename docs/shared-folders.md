@@ -348,7 +348,7 @@ left as it is.
 | Oldest protocol | `server min protocol`: SMB2 or SMB3 | An older one set by hand (NT1) is shown, and must be replaced to save |
 | Encryption | `server smb encrypt`: off, when the client asks (Samba's default), asked of every client, required | |
 | Show this server to Macs in Finder | `multicast dns register` | Needs the `avahi` capability; a change restarts `smbd`, which announces itself when it starts |
-| Show this server to Windows in Network | the WS-Discovery service: on is shown while it runs, and a save has it run now and start at boot, or neither, changing whichever of the two is not as asked | Needs the `wsdd` capability: `wsdd-server.service` (Debian 13, Ubuntu 25.04 on) or `wsdd.service` |
+| Show this server to Windows in Network | the WS-Discovery service: on is shown while it runs, and a save has it run now and start at boot, or neither, changing whichever of the two is not as asked | Needs the `wsdd` capability: `wsdd-server.service` (Ubuntu 25.04 on) or `wsdd.service` (Fedora, and the releases before); Debian 13 has neither |
 
 The protocol and the encryption are for connections made from then on, which
 a reload gives.
@@ -361,6 +361,30 @@ not running and would come back up. A WS-Discovery step that fails still
 lets the steps after it run (a stop that ends with the unit failed is still
 followed by the disable) and lets `smbd` restart, since a second save would
 find `smb.conf` already saying what Macs are told.
+
+## The NFS service
+
+LinuxIO writes the export and applies it with `exportfs -ra`; it does not
+start the NFS server, which the package starts on Debian and Ubuntu and the
+administrator, or the **NFS server** capability's Install, on Fedora.
+
+After every `exportfs -ra` it starts the server's mount daemon
+(`nfs-mountd.service`) when `nfs-server.service` is active and the daemon is
+inactive or failed (`reviveMountDaemon`). `rpc.mountd` ends at once when it starts
+before the table of exports exists ("couldn't open /var/lib/nfs/etab"), and
+that is how the first start of a newly installed server goes on Fedora: the
+unit starts the daemon and only then writes the table, and stays active with
+the daemon gone. Nothing then lists or mounts an export, over NFSv3 or NFSv4,
+until a restart (Fedora 45, nfs-utils 2.9.2, 2026-12-10: after the
+capability's Install, `showmount` was refused and both mounts hung). The
+table is there once `exportfs -ra` has run, so the daemon stays up. systemd
+showed the ended daemon as inactive in some runs and as failed in others. A
+server that does not run is left as it is, and that is what a
+`systemctl stop` of the daemon leaves: the server's unit requires the
+daemon's (`Requires=nfs-mountd.service` on Ubuntu 26.04, Debian 13 and
+Fedora 45), so it stopped with it (Ubuntu, 2026-12-15), where a daemon that
+ended by itself left the server active. The start waits for its job, so a
+daemon that ends again is a warning in the log and not a success.
 
 ## SELinux
 
@@ -440,8 +464,44 @@ ACLs and recycle bins, and Samba's user list are the administrator's setup,
 work without LinuxIO and stay, as does an SELinux boolean turned on with the
 [button](#selinux).
 
+## Tests
+
+- The Go tests of `backend/bridge/handlers/shares` cover the access rule and
+  its two writings, the edits of `smb.conf` and `/etc/exports`, Samba's user
+  list, the SMB settings, the SELinux status and the start of the mount
+  daemon, against temporary files and stand-ins for the commands
+  (`make check-backend-quiet`); the dialogs have component tests beside them
+  (`make check-frontend-quiet`).
+- `TestBtrfsSharedFolderIntegration` checks against a real kernel that it
+  decides by the folder's ACL, that the snapshots' folders are root's until
+  opened, and what the recycle bin's sweep keeps and removes
+  (`make test-vm-btrfs`).
+- `shared-folders.spec.ts` works a shared folder in a test VM against a real
+  `smbd`: the access table over SMB and on the host, lock and unlock,
+  earlier versions, the recycle bin and its timer, Time Machine's
+  announcement, the SMB settings, a stale password, a deleted user, and on
+  Fedora the refusal before **Allow Samba** and the access after it.
+- `shares.spec.ts` works the plain shares from the page, reading each result
+  on the VM: an NFS export made, given a second client and made read-only,
+  and removed (`/etc/exports`, `exportfs -s`, `showmount`), on a server whose
+  mount daemon the spec ended first, which the save starts again; an SMB
+  share made, renamed and opened to guests, and removed (`testparm`, and
+  `smbclient -L` for what `smbd` offers after its reload); on Fedora
+  **Allow Samba** (`getsebool` and the policy store), a test that skips
+  itself on Ubuntu and Debian, which have no SELinux; and **Turn off without
+  changing the password** (`pdbedit -L`, with `/etc/shadow` unchanged).
+
+Both specs run on one VM with
+`make test-vm-browser VMS=1 PLAYWRIGHT_ARGS='shared-folders.spec.ts shares.spec.ts'`,
+and `DISTRO=debian` or `DISTRO=fedora` for the other two
+([Development](./development/development.md#browser-specs)).
+
 ## Known limits
 
+- An administrator who ends or masks `nfs-mountd.service` beside a running
+  NFS server has it started again, or a warning in the log, at the next
+  change of an export ([The NFS service](#the-nfs-service)); one who stops
+  it stops the server too, which is then left as it is.
 - NFS trusts the user and group IDs its clients send, so over NFS the
   access table protects a folder only as well as those machines do.
 - A membership changed outside LinuxIO (`usermod`, `gpasswd` in a terminal)
@@ -477,7 +537,9 @@ work without LinuxIO and stay, as does an SELinux boolean turned on with the
   until the folder is saved again.
 - On Debian 12 and Ubuntu 24.04 the WS-Discovery service is in the package
   `wsdd`, which the capability's Install does not name; installed by hand,
-  it is detected.
+  it is detected. Debian 13 has no package for it, only `wsdd2`, which
+  LinuxIO does not drive: the setting stays off there and a save that asks
+  for it is refused ([backlog](./TODO/backlog.md)).
 - A table change does not reach what is already inside the folder for
   local and NFS use (see [Change, stop sharing](#change-stop-sharing)).
 - When Samba's user list cannot be read (`pdbedit` fails), deleting a user

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -219,12 +220,61 @@ func RunComposeProject(ctx context.Context, target ComposeTarget, emitter Compos
 	// progress update (per-layer current/total/percent) instead of the
 	// humanized, TTY-less text dump. We parse those below into structured
 	// progress and a clean humanized line.
-	baseArgs, err := composeCommandArgs(target, "json", args...)
+	if !composeJSONRefused.Load() {
+		baseArgs, err := composeCommandArgs(target, "json", args...)
+		if err != nil {
+			return err
+		}
+		// A refusal is the command's only line and fails it; the text in
+		// the output of a command that ran is not one. The first line is
+		// held back until that is known, and sent on when it was no refusal.
+		type line struct {
+			msgType, message string
+			progress         *ComposeProgress
+		}
+		var held *line
+		emit := func(l line) {
+			if emitter != nil {
+				emitter(l.msgType, l.message, l.progress)
+			}
+		}
+		first := true
+		err = runComposeCommand(ctx, target, func(msgType, message string, progress *ComposeProgress) {
+			current := line{msgType, message, progress}
+			if first && strings.Contains(message, composeJSONRefusal) {
+				first = false
+				held = &current
+				return
+			}
+			first = false
+			if held != nil {
+				emit(*held)
+				held = nil
+			}
+			emit(current)
+		}, baseArgs)
+		if held == nil || err == nil {
+			if held != nil {
+				emit(*held)
+			}
+			return err
+		}
+		composeJSONRefused.Store(true)
+	}
+	baseArgs, err := composeCommandArgs(target, "plain", args...)
 	if err != nil {
 		return err
 	}
 	return runComposeCommand(ctx, target, emitter, baseArgs)
 }
+
+// A Compose from before --progress=json existed (Debian 13 ships 2.26.1)
+// refuses the mode for every command, before it does anything. Once one has,
+// this process asks for plain: the lines then come as text, with no
+// per-layer progress.
+var composeJSONRefused atomic.Bool
+
+const composeJSONRefusal = `unsupported --progress value "json"`
 
 // runComposeCommand runs `docker` with args (composeCommandArgs) for target,
 // streaming each non-empty output line to emitter. env is added to the
@@ -386,7 +436,8 @@ func composeBuildService(ctx context.Context, target ComposeTarget, service stri
 // is named. Compose writes its warnings to stderr, so only stdout is read as
 // the configuration.
 func composeServiceSettingsOf(ctx context.Context, target ComposeTarget, services []string) (map[string]composeServiceSettings, error) {
-	args, err := composeCommandArgs(target, "json", append([]string{"config", "--format", "json"}, services...)...)
+	// plain, which every Compose takes (composeJSONRefused): config prints no progress.
+	args, err := composeCommandArgs(target, "plain", append([]string{"config", "--format", "json"}, services...)...)
 	if err != nil {
 		return nil, err
 	}

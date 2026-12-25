@@ -203,6 +203,16 @@ refused, and a scheduled pass does not update a stopped service. A container
 whose service label starts with a dash, which `docker compose` would read as
 an option, is refused before any Compose command runs, by the check too.
 
+Every Compose command asks for `--progress=json`, whose events carry the
+layer progress the page shows. A Compose from before that mode (Debian 13
+ships 2.26.1) refuses it for every command, before it does anything, with
+`unsupported --progress value "json"`: the command is then run again with
+`--progress=plain`, and for as long as the process lives every later one
+asks for plain at once. Such a Compose reports lines and no layer progress,
+on the Containers page's stack actions too, which run through the same
+function. `config --format json` asks for plain always, since its answer is
+the configuration and not progress.
+
 A service that others join with `network_mode: service:<it>`, or `ipc:` or
 `pid:` in the same form (a VPN container such as Gluetun and the services
 that route through it), takes them with it: Docker records the joined
@@ -481,6 +491,12 @@ test VM's Docker suite builds with buildx through Bake (Docker's own buildx
 plugin on the Ubuntu VMs, `docker-buildx` on Debian and Fedora,
 [Development](./development/development.md#test-vm)); the form without
 buildx is covered by the unit tests' recorded build output only.
+
+In the test VM, `docker-actions.spec.ts` updates a standalone container from
+its card and edits one from its details
+([Development](./development/development.md#browser-specs)): each must end
+running under its name with the new image or command, and with no
+`linuxio-update-backup-` container left.
 
 ## Known limits
 

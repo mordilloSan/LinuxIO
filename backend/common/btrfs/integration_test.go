@@ -378,6 +378,12 @@ func (p *itPool) offline() {
 // partitioned builds a single-disk pool on a GPT partition of a blank disk,
 // then a second pool on the free space behind it while the first is mounted.
 func (p *itPool) partitioned() {
+	// Held throughout, as the bridge holds it around a change: otherwise udev
+	// re-reads the new table, the partition is gone for a moment, and mkfs
+	// could not read it (Debian, 2026-12-13).
+	unlock, err := LockDisk(p.ctx, p.disks[1])
+	p.must("lock disk", err)
+	defer unlock()
 	part, err := PartitionDisk(p.ctx, p.disks[1])
 	p.must("partition", err)
 	_, err = CreatePool(p.ctx, "parted", "single", "dup", []string{part}, false, nil, nil)

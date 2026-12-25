@@ -24,6 +24,7 @@ import (
 	"github.com/mordilloSan/LinuxIO/backend/common/atomicfile"
 	"github.com/mordilloSan/LinuxIO/backend/common/filelock"
 	"github.com/mordilloSan/LinuxIO/backend/common/hostcmd"
+	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
 
 // exportsFile is a var so tests can point it at a temporary location;
@@ -448,5 +449,42 @@ func runExportfsReload(ctx context.Context) error {
 		return fmt.Errorf("exportfs -ra failed: %s", strings.TrimSpace(string(out)))
 	}
 	slog.Debug("NFS exports applied successfully")
+	reviveMountDaemon(ctx)
 	return nil
+}
+
+const (
+	nfsServerUnit = "nfs-server.service"
+	nfsMountdUnit = "nfs-mountd.service"
+)
+
+// nfsUnitState and nfsStartUnit are systemd's; vars so tests can stand in.
+// The start waits for its job, so a daemon that ends again is a failed start.
+var (
+	nfsUnitState = systemd.GetActiveState
+	nfsStartUnit = systemd.StartUnitAndWait
+)
+
+// reviveMountDaemon starts the NFS mount daemon when the server runs without
+// it. rpc.mountd ends at once when it starts before the table of exports
+// exists ("couldn't open /var/lib/nfs/etab"), which is how the first start of
+// a newly installed server goes on Fedora: nfs-server.service starts the
+// daemon and only then writes the table, and stays active with the daemon
+// gone. Nothing then lists or mounts an export, over NFSv3 or NFSv4, until
+// the server is restarted. systemd then shows the daemon inactive or failed,
+// either was seen. exportfs -ra has just written the table, so the daemon
+// stays up now. A server that is not running is left alone: starting it is
+// the administrator's, or the capability install's.
+func reviveMountDaemon(ctx context.Context) {
+	if state, err := nfsUnitState(ctx, nfsServerUnit); err != nil || state != "active" {
+		return
+	}
+	if state, err := nfsUnitState(ctx, nfsMountdUnit); err != nil || (state != "inactive" && state != "failed") {
+		return
+	}
+	if err := nfsStartUnit(ctx, nfsMountdUnit); err != nil {
+		slog.Warn("failed to start the NFS mount daemon", "unit", nfsMountdUnit, "error", err)
+		return
+	}
+	slog.Info("NFS mount daemon started", "unit", nfsMountdUnit)
 }

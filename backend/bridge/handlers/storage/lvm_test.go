@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -60,5 +61,24 @@ func TestListLogicalVolumesMatchesMountByMapperPath(t *testing.T) {
 	}
 	if len(lvs) != 1 || lvs[0].FSType != "ext4" || lvs[0].Mountpoint == "" || lvs[0].Path != "/dev/vg0/root" {
 		t.Fatalf("lvs = %#v, want mounted ext4 volume with display path /dev/vg0/root", lvs)
+	}
+}
+
+func TestLVResizeCommandOnlyGrowsAVolumeWithNoFilesystem(t *testing.T) {
+	if name, args := lvResizeCommand(true, "2G", "/dev/vg0/data"); name != "lvresize" || !slices.Equal(args, []string{"-r", "-L", "2G", "/dev/vg0/data"}) {
+		t.Fatalf("with a filesystem: %s %v", name, args)
+	}
+	// lvresize would shrink it without asking; lvextend refuses a smaller size.
+	if name, args := lvResizeCommand(false, "2G", "/dev/vg0/data"); name != "lvextend" || !slices.Equal(args, []string{"-L", "2G", "/dev/vg0/data"}) {
+		t.Fatalf("without a filesystem: %s %v", name, args)
+	}
+}
+
+func TestResizeLogicalVolumeStopsWhenTheFilesystemCannotBeRead(t *testing.T) {
+	boom := errors.New("blkid: permission denied")
+	stubLVMCommand(t, func(context.Context, string, ...string) ([]byte, error) { return nil, boom })
+
+	if _, err := ResizeLogicalVolume(t.Context(), "vg0", "data", "2G"); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v before any resize", err, boom)
 	}
 }

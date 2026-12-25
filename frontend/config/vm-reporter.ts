@@ -12,6 +12,8 @@ import type {
   TestResult,
 } from "@playwright/test/reporter";
 
+import { ROUTE_MODES } from "../src/api/generated/route-metadata";
+
 // The reporter of the VM specs (make test-vm-browser, make
 // test-vm-browser-rerun), which run one Playwright worker for each VM. Every result names its VM, and what a spec
 // prints is held until its test ends and printed under it, so lines of two VMs
@@ -35,6 +37,45 @@ const logPath = path.join(
   process.env.LINUXIO_VM_LOG ?? "test-vm-browser.log",
 );
 
+// The routes the specs have seen complete on this distribution, from the
+// files their journal check leaves (routesDir in src/test/vm/vm.ts), against
+// every route there is. Narrowed runs add up, so the count is of the tests
+// run so far; it writes the routes none completed to never-completed.txt.
+// The root suites call handlers below the routes and do not count here.
+function routeCoverage(): string[] {
+  const folder = path.join(
+    repositoryRoot,
+    ".cache/vm-routes",
+    process.env.LINUXIO_VM_DISTRO || "ubuntu",
+  );
+  if (!fs.existsSync(folder)) return [];
+  const seen = new Set<string>();
+  for (const entry of fs.readdirSync(folder, { recursive: true })) {
+    const file = path.join(folder, String(entry));
+    if (path.dirname(file) === folder || !file.endsWith(".txt")) continue;
+    for (const route of fs.readFileSync(file, "utf8").split("\n"))
+      seen.add(route);
+  }
+  const never: string[] = [];
+  const counts: string[] = [];
+  for (const mode of ["mutation", "duplex", "call"]) {
+    const routes = Object.entries(ROUTE_MODES)
+      .filter(([, m]) => m === mode)
+      .map(([route]) => route);
+    const missing = routes.filter((route) => !seen.has(route));
+    counts.push(
+      `${routes.length - missing.length} of ${routes.length} ${mode} routes`,
+    );
+    never.push(...missing.map((route) => `${mode} ${route}`));
+  }
+  const list = path.join(folder, "never-completed.txt");
+  fs.writeFileSync(list, never.join("\n") + "\n");
+  return [
+    `completed by the specs run so far: ${counts.join(", ")}`,
+    `the others: ${fromRoot(list)}`,
+  ];
+}
+
 const tty = process.stdout.isTTY;
 const useColor = tty && !process.env.NO_COLOR;
 const hideCursor = "\u001b[?25l";
@@ -51,9 +92,10 @@ const red = (text: string) => sgr("31", text);
 const vmColors = [80, 215, 141, 75];
 const inVmColor = (vm: number, text: string) =>
   vm > 0 ? sgr(`38;5;${vmColors[(vm - 1) % vmColors.length]}`, text) : text;
-// 0 is a worker with no VM of its own (--workers past the VMs).
+// 0 is a worker with no VM of its own (--workers past the VMs); -1 is no
+// worker at all, a test of a file that skipped itself.
 const vmTag = (vm: number) =>
-  vm > 0 ? inVmColor(vm, bold(`vm${vm}`)) : red(bold("vm?"));
+  vm > 0 ? inVmColor(vm, bold(`vm${vm}`)) : vm < 0 ? "   " : red(bold("vm?"));
 
 const seconds = (ms: number) =>
   ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${(ms / 60_000).toFixed(1)}m`;
@@ -285,6 +327,7 @@ export default class VmReporter implements Reporter {
       "",
       `${green(`${passed} passed`)}, ${skipped ? dim(`${skipped} skipped`) : "0 skipped"}, ${failed ? red(`${failed} failed`) : "0 failed"} in ${minutes(result.duration)}${ending}`,
       dim(`every line in full: ${fromRoot(logPath)}`),
+      ...routeCoverage().map(dim),
     );
     this.print(out);
   }
@@ -300,9 +343,16 @@ export default class VmReporter implements Reporter {
   }
 
   private vmOf(result: TestResult) {
-    if (result.parallelIndex < 0) return 0;
+    if (result.parallelIndex < 0) return -1;
     if (this.vmNumbers.length === 0) return result.parallelIndex + 1;
     return this.vmNumbers[result.parallelIndex] ?? 0;
+  }
+
+  /** The VMs that ran tests, in order; skipped files count only in the totals. */
+  private ranOn() {
+    return [...this.tallies.keys()]
+      .filter((vm) => vm >= 0)
+      .sort((a, b) => a - b);
   }
 
   private tallyOf(vm: number) {
@@ -366,7 +416,7 @@ export default class VmReporter implements Reporter {
     const rows = [
       bold("VM    tests  passed  failed  skipped  done after  idle at the end"),
     ];
-    for (const vm of [...this.tallies.keys()].sort((a, b) => a - b)) {
+    for (const vm of this.ranOn()) {
       const t = this.tallyOf(vm);
       const idle = end - t.lastEnd;
       rows.push(
@@ -382,7 +432,7 @@ export default class VmReporter implements Reporter {
     const width = Math.min(process.stdout.columns || 100, 120) - 6;
     const step = Math.max(5, Math.ceil(end / 1000 / width / 5) * 5) * 1000;
     const rows = [dim(`which file ran where, one mark per ${step / 1000} s`)];
-    for (const vm of [...this.tallies.keys()].sort((a, b) => a - b)) {
+    for (const vm of this.ranOn()) {
       // Columns are time: a file starts at its own column, after the gap
       // its VM spent before it, and takes at least one.
       let row = "";

@@ -781,7 +781,10 @@ advertises the matching capability.
   and hands the command over once that terminal says it is up, within 30 s
   (a second click in that time replaces the command the tab will get),
   and a plain click navigates as above; so does a middle click when the
-  browser refuses the tab. The button's tooltip names the middle click. Each
+  browser refuses the tab. The button's tooltip names the middle click. The
+  button cancels the middle button's press and release, so it starts no
+  autoscroll and, on Linux, does not paste the selected text into the
+  composer, which keeps the focus. Each
   browser tab has a shell of its own, so every step of an answer lands in the
   one shell of that tab, where an earlier `cd` still holds. The channel
   carries the command for the same reason history state does: only a page of
@@ -815,12 +818,34 @@ advertises the matching capability.
   message.
 - **Auto-scroll.** The transcript follows new content while it is scrolled to
   the bottom, pauses when the user scrolls up and follows again once they are
-  back at the bottom, so a loaded chat opens at its newest message
-  (`useFollowBottom`). It also follows what grows without a render, watched by
-  a `ResizeObserver` on the scroller and its column: web fonts swapping in
-  after the first paint, code being coloured, the window shrinking. Only a
+  back at the bottom (`useFollowBottom`). A chat being opened is drawn once,
+  at its newest message, with no scrolling seen: the store holds the history
+  the agent replays until the load answers (`loadChat`) and draws it in one
+  batch, and the hook pins the scroller before that render is painted. Only
+  the newest load holds the replay, so a load a reconnect left behind, which
+  ends later or never, does not let it go. It also follows what grows without
+  a render, watched by a `ResizeObserver` on the scroller and its column: web
+  fonts swapping in after the first paint, code being coloured, the window
+  shrinking. Only a
   move up pauses it, since the scroll event of its own jump can arrive after
   more content landed and read as "not at the bottom".
+- **Long chats.** The browser lays out and paints a row of the transcript
+  only near the screen (`content-visibility: auto` on `.assistant__row`), so
+  a long chat costs what is in view. A row off screen keeps the height it
+  last had, and an estimate until it is first drawn, so the scrollbar of a
+  long chat is approximate until it has been scrolled through; it stays in
+  the page, so find-in-page, screen readers and copying reach it. A row clips
+  what is wider than the column, so a Markdown table scrolls sideways in a
+  box of its own. React renders every row, but an agent answer older than
+  the newest 50 rows shows its Markdown source as plain text until it comes
+  within a screen of the view (an `IntersectionObserver`, `LazyMarkdown`),
+  then parses its Markdown once and keeps it; rows added live and the 50
+  that fill the opening screen are parsed at once. Until then find-in-page,
+  screen readers and copying get the source of that answer, not its
+  formatting. The answer keeps its box through the swap and stands outside
+  the transcript's live region (`aria-live="off"`), so a screen reader does
+  not read it out again as new. After that each row component caches its
+  output, so a new block parses only its own Markdown.
 - **Shortcuts.** Enter sends, Shift+Enter inserts a newline, Escape stops a
   running turn, Shift+Tab cycles the mode, Ctrl/Cmd+Shift+O starts a new chat.
   The header tooltips show them.
@@ -1141,6 +1166,18 @@ real npm into a temporary home and starts each far enough to answer
 `initialize`. It needs Node.js, network access and `claude` on the PATH. Its
 output is also kept in `.cache/test-logs/test-assistant-agent-integration.log`.
 
+The browser test "opens a long saved chat at its newest message"
+(`test/browser/assistant.spec.ts`, `make test-frontend-browser`) holds the
+[auto-scroll](#features) landing and the long-chat drawing: it replays 40
+turns in chunks across several frames, records every animation frame and
+checks each one shows the whole chat already at the bottom, swaps the fonts
+in and shrinks the window, checks the newest answer stays in view, that the
+oldest answer is source text until scrolled to and Markdown after, and that
+the first question is not drawn until scrolled to. The unit tests "the replay
+of a chat being loaded" (`-components/assistant-store.test.ts`) hold the
+replay until the load answers or fails, and keep it held by the newest load
+when one a reconnect left behind answers.
+
 ### Recording a subagent chat
 
 The [Subagent sessions](#subagent-sessions) above rest on one recorded chat.
@@ -1170,6 +1207,13 @@ a subagent was seen in a chat set to Manual on 2026-11-13, with two subagents
 asking at once. No chat has shown whether a
 subagent Claude Code moves to the background by itself gets its launch note
 as a report.
+
+## Known limits
+
+- An older answer grows or shrinks when it turns from source text into
+  Markdown, and a row when it is first drawn; the view holds still while the
+  user scrolls up through them only by the browser's scroll anchoring, which
+  Chromium and Firefox have and which is unchecked in Safari.
 
 ## Out of scope in v1
 

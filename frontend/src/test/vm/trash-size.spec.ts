@@ -1,6 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
-
-import { bridgeCall, signIn, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  expect,
+  test,
+  type Page,
+  bridgeCall,
+  signIn,
+  signOutIfSignedIn,
+  vmSsh,
+} from "./vm";
 
 // What the Trash takes on disk is read from the index, which only a real
 // host has: a folder moved to the Trash is said to stay on the disk, the

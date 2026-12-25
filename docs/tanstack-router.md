@@ -287,6 +287,14 @@ Query only when no other loader or mounted observer still needs it. Background
 freshness keeps that registration until its revalidation settles, even though
 the loader itself returns cached data immediately.
 
+The other way round, a loader that joined a fetch a mounted page started is
+asked to wait on that page: Query ends a fetch when its last observer goes,
+and the page goes as the navigation replaces it. A loader whose fetch was
+cancelled that way, with its own navigation still wanted, asks again, twice
+at most (`queryUnlessCancelled`). Without it the Updates page, opened while
+the dashboard's card was still loading the update list, showed the route
+error page with `CancelledError`.
+
 If one required query rejects, `Promise.all` fails the route immediately but
 does not cancel its siblings. Those requests finish and warm the shared cache,
 so a route retry need not repeat successful members. Router cancellation still
@@ -1259,13 +1267,12 @@ For a component that calls `getRouteApi(...)`, mock the module's `getRouteApi`
 protects router *mechanics* and production chunk boundaries.
 
 It deliberately does **not** cover real authentication, the WebSocket bridge, or
-backend data. Those belong to Tiers 2 and 3 of the
-[three-tier test plan](./TODO/e2e-testing.md), which are **not yet implemented**:
-Tier 2 (local Playwright against a real session, non-privileged queries) and
-Tier 3 (VM Playwright for privileged queries and safe mutations) still have open
-done-criteria. Until they land, an authenticated end-to-end regression is a
-manual check — do not assume `make test-frontend-browser` passing means a routed
-page works against a live bridge.
+backend data. Those are covered by the VM specs (`frontend/src/test/vm`), which
+sign in to a LinuxIO installed from its package in a disposable VM and work the
+pages against a live bridge
+([Development](./development/development.md#browser-specs)). A passing
+`make test-frontend-browser` does not mean a routed page works against a live
+bridge; the VM spec of that page does.
 
 ## Verification
 

@@ -1,6 +1,7 @@
-import { expect, test, type Locator } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  type Locator,
   createSchedule,
   ensurePool,
   MiB,
@@ -11,6 +12,7 @@ import {
   runsOf,
   SCHEDULED_SCRIPT,
   type ScheduledRecord,
+  endHookSaid,
   scheduledOutput,
   scheduledRecords,
   signIn,
@@ -20,6 +22,7 @@ import {
   trayJob,
   uniqueName,
   unitOf,
+  vmDistro,
   vmSsh,
   waitForIdle,
   waitForRun,
@@ -35,7 +38,10 @@ import {
 const SNAPSHOT = "scheduled.btrfs_snapshot";
 const DOCKER_UPDATE = "scheduled.docker_update";
 const SYSTEM_UPDATE = "scheduled.system_update";
-const SYSTEM_UPDATE_UNIT = "apt-daily-upgrade.service";
+const SYSTEM_UPDATE_UNIT =
+  vmDistro === "fedora"
+    ? "dnf5-automatic.service"
+    : "apt-daily-upgrade.service";
 const SNAPSHOT_UNIT = "linuxio-btrfs-snapshot.service";
 const REPLICATE_UNIT = "linuxio-btrfs-replicate.service";
 const DOCKER_UPDATE_UNIT = "linuxio-docker-update.service";
@@ -245,8 +251,11 @@ test("the last line before the exit is saved, run after run", async ({
   }
   const runs = await runsOf(id);
   expect(runs).toHaveLength(10);
+  const said = await endHookSaid(unitOf(id));
   for (const run of runs) {
-    expect((await outputLines(run.id)).at(-1), run.id).toMatch(/: last$/);
+    expect((await outputLines(run.id)).at(-1), `${run.id}; ${said}`).toMatch(
+      /: last$/,
+    );
   }
 });
 
@@ -293,8 +302,14 @@ test("a broken hook does not stop the run", async ({ page }) => {
   }
   // systemd unloads a script's unit once it stops, and a unit loaded again
   // reads Result=success whatever happened, so its journal tells the outcome.
+  // Read by the UNIT field as well as by the unit: the line about a hook
+  // comes from the short-lived process systemd forks for it, and journald
+  // names the unit of a sender only while it can still read its cgroup, so
+  // -u alone missed one of the two under load (Debian and Fedora, 2026-12-18).
   const journal = () =>
-    vmSsh(`sudo journalctl -b -o cat --no-pager -u ${unitOf(id)}`);
+    vmSsh(
+      `sudo journalctl -b -o cat --no-pager _SYSTEMD_UNIT=${unitOf(id)} + UNIT=${unitOf(id)}`,
+    );
   await expect
     .poll(journal, { message: "the run's end in the journal" })
     .toMatch(/Deactivated successfully|Failed with result/);

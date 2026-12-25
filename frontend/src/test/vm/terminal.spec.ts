@@ -1,8 +1,13 @@
 // The Terminal page against a real bridge: who the shell runs as, and that the
 // bridge keeps it through a reload of the page.
-import { expect, type Page, test } from "@playwright/test";
-
-import { signIn, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  expect,
+  type Page,
+  test,
+  signIn,
+  signOutIfSignedIn,
+  vmSsh,
+} from "./vm";
 
 const WAIT = { timeout: 20_000 };
 

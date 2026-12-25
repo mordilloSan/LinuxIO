@@ -49,7 +49,7 @@ type Index struct {
 	includeNetworkMounts bool                // whether to traverse NFS/SMB/CIFS-style mounts
 	excludePaths         []string            // absolute filesystem paths excluded from traversal
 	externalMounts       map[string]string   // network mount point -> fs type, snapshotted at Initialize
-	overlayMounts        map[string]string   // overlay mount point -> fs type, snapshotted at Initialize
+	alwaysSkipped        map[string]string   // container overlay mount point -> fs type and btrfs snapshot folder -> snapshotFolder, snapshotted at Initialize
 	processedInodes      map[devIno]struct{} // tracks processed (device, inode) pairs for hardlinks
 	contributors         map[FileID]string   // the path that carries each known hard link group's size
 	totalSize            uint64              // total size
@@ -108,10 +108,10 @@ func newIndex(path string, opts ...Option) *Index {
 	// Snapshot per check or index run (not per process) so mount changes are
 	// visible to later direct mutations and partial reindexes.
 	idx.externalMounts = make(map[string]string)
-	idx.overlayMounts = make(map[string]string)
+	idx.alwaysSkipped = make(map[string]string)
 	for mountPoint, fsType := range loadMountPointsFn() {
-		if fsType == overlayFSType {
-			idx.overlayMounts[mountPoint] = fsType
+		if fsType == overlayFSType || fsType == snapshotFolder {
+			idx.alwaysSkipped[mountPoint] = fsType
 		} else if !idx.includeNetworkMounts {
 			idx.externalMounts[mountPoint] = fsType
 		}

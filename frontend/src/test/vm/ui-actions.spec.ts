@@ -4,9 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  type Locator,
+  type Page,
   bridgeCall,
   type Login,
   signIn,

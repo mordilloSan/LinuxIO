@@ -139,6 +139,18 @@ Other overlays are part of the host and are indexed: a system extension over
 is one. Docker overlay `merged` trees are skipped by path as well. Directory
 symlinks are recorded as entries but are not traversed.
 
+The `linuxio-snapshots` folder at the top level of a btrfs pool
+([btrfs](./btrfs.md#snapshots)) is always skipped too, wherever that top
+level is mounted, `/run/linuxio/btrfs/<uuid>` included: every snapshot shows
+its subvolume's files again, and each file's blocks count in full although
+the snapshots share them, so 20 snapshots of a 120 GB folder made a 476 GB
+disk index as 2.6 TB, with every file found once per snapshot by a search.
+The top level is told from a subvolume or a folder of the pool mounted
+somewhere by the root of the mount in `/proc/self/mountinfo`
+(`readMountPoints` in `backend/indexer/internal/indexing/mounts.go`), and a
+folder of that name anywhere else is indexed. The name is LinuxIO's at a
+top level whoever made the folder, and no setting brings it back.
+
 | Setting | Fixed value |
 |---------|-------------|
 | Index root | `/` |
@@ -161,10 +173,14 @@ database path (`storage.DefaultDBPath`) and SQLite options live in
 
 Both configuration fields apply to the next scan without a daemon restart. The
 recurring interval is a systemd timer setting, not a YAML field. LinuxIO writes
-it through `indexer.set_timer_interval`, as a drop-in that sets only
-`OnUnitActiveSec`; how soon the first index runs after the timer starts stays
-what the unit says. A drop-in saved before v0.57 also sets `OnActiveSec` to
-the interval and keeps doing so until the interval is saved again.
+it through `indexer.set_timer_interval`, as a drop-in that resets
+`OnUnitActiveSec` and sets it to the interval. It is meant to leave how soon
+the first index runs after the timer starts to the unit, and does not: the
+reset clears the unit's `OnActiveSec` with it, so with a saved interval no
+index runs until one is started by hand
+([Backlog](./TODO/backlog.md#visible-bugs)). A drop-in saved before v0.57 also
+sets `OnActiveSec` to the interval and keeps doing so until the interval is
+saved again.
 
 The default is a day because a full index rewrites the whole database: on a
 host with 1.85 million entries one run wrote 9.2 GB.
@@ -879,6 +895,23 @@ sudo LINUXIO_SYSTEMD_SMOKE=1 \
 variables of its environment. Without `LINUXIO_SYSTEMD_SMOKE=1`, the script
 exits without changing the host.
 
+### Browser spec in the test VM
+
+`frontend/src/test/vm/indexer.spec.ts`
+(`make test-vm-browser VMS=1 PLAYWRIGHT_ARGS=indexer.spec.ts`) presses Index
+filesystem and follows the scan unit to its result, finds a file made outside
+LinuxIO once its folder is opened and again after a rename through LinuxIO,
+and finds one in a subfolder never opened by a search inside a folder. Its
+last test saves Settings > Indexer twice. First an excluded path, network
+mounts and the interval `0`: the policy is read in
+`/etc/linuxio/indexer/config.yaml` and in the daemon's answer
+(`indexer.get_config`), and the timer is disabled and stopped. Then the policy
+taken back and `6h`: the drop-in holds the interval, and the timer is enabled
+and active again with `OnUnitActiveUSec=6h`. The first index after a start is
+not read, since a saved interval loses it
+([Backlog](./TODO/backlog.md#visible-bugs)). The file and the timer go back as
+the package installed them.
+
 ## Known limits
 
 - Every start of the index timer brings a full scan 15 minutes later,
@@ -969,6 +1002,19 @@ exits without changing the host.
   `partial` at every search, and the page shows its note each time.
 - A folder found on disk that the index holds no row for has no size until
   it is opened or scanned; the page shows its size as unavailable.
+- A pool's `linuxio-snapshots` is not indexed, so the folders of a snapshot
+  browsed in the file browser show no size, and a search inside one finds
+  nothing: the read of the disk leaves out what the index leaves out.
+- Data that btrfs shares between files counts once per file, as `du` counts
+  it. LinuxIO's own snapshots are left out; a reflink copy, a snapshot
+  mounted somewhere on its own, and the snapshots another tool keeps
+  (`.snapshots`, `timeshift-btrfs`) still add their full size to the folders
+  above them and to the indexed total, which can then pass the size of the
+  disk. An excluded path takes them out.
+- A full index decides which mounts and snapshot folders to leave out from
+  the mounts it read as it started. One that appears while it runs, such as
+  the top level LinuxIO mounts at the first snapshot after a boot, is walked
+  that once and left out by the next full index.
 - A complete read drops an index result below a path the index leaves out
   without looking at it, taking the path for a folder; a file that sits
   exactly at an excluded path or mount point, which a scan does index, is

@@ -258,6 +258,13 @@ one.
   its binary, since it then refuses every new bridge ([Updates](#updates)).
   Deciding to exit closes it to new bridges under the same lock, so none can
   join and start a job meanwhile.
+- **Is stopped** by a delete of its user on the Accounts page, when the user
+  has no login session left (`stopIdleUserServices` in
+  `backend/bridge/handlers/accounts/user_commands.go`), together with
+  systemd's user manager, which logind keeps for 10 s after the last session:
+  `userdel` refuses while a process of the user runs, so a delete in the
+  minute after the user's last session failed. A user with a session keeps
+  both, and `userdel` refuses the delete with its own message.
 - **Stops** on SIGTERM (`systemctl stop`, shutdown): it interrupts the running
   jobs ([Shutdown](#shutdown-and-interrupt)), lets the open job streams write
   their terminal frame for up to 5 s, then exits. The whole shutdown is
@@ -748,7 +755,10 @@ The reasons that document does not give:
 - `end` writes the outcome, then prunes the unit's older runs, then saves the
   output under its own 5 s limit, then raises the alerts: a slow journal cannot
   starve the prune, and a slow alert delivery cannot keep the output from
-  being saved.
+  being saved. The journal sync before the read has 2 s of those 5 s, and
+  the lines are read whatever it did, its error returned with the read's: a
+  sync that failed or took the whole limit used to leave nothing read, and
+  runs ended with no saved output on busy hosts.
 - Scheduled runs have a store of their own so they have their own limit, the
   newest 50 ended runs per unit and none older than 30 days, and every run is
   kept, a run shorter than a second included.
@@ -1041,8 +1051,8 @@ The record itself is the quickest evidence: as root,
 | Root kernel | same | `backend/common/btrfs/degraded_integration_test.go` (`TestBtrfsDegradedIntegration`) | A pool resync cut by a simulated power cut mid-scrub (a frozen copy of the disks and the state), booted from the copies and continued by the next resync, with corrections on both sides of the cut; a resync during whose scrub, then whose convert, one disk's writes fail through a device-mapper error target fails naming it, and the next one makes that disk whole and keeps the write errors of the failed attempts in its counters; a resync whose convert was paused, then continued by the kernel at the next mount, is followed to the end without a balance of its own; the returned disk's error counters, which the scrub raised, read zero through the kernel after the resync, with no health alert, and still at the next mount with no write in between, the resync having committed the reset; a disk of a pool of its own fails through a device-mapper error target while the pool is mounted, the pool runs without it at the next mount, and once it is back the resync that ends whole keeps its counters, the failed writes included, and its health alert, with a whole again warning that says why |
 | Root kernel | same (needs the `scsi_debug` module) | `backend/common/btrfs/dropout_integration_test.go` (`TestBtrfsDropoutIntegration`) | A disk of a mounted raid1 pool deleted from its SCSI bus while the pool is written: missing and dropped out, the episode opened by the health run, no resync while the pool holds the gone block device, also once the disk is back under a new name, and none counted failed; mounted again with the disk, the health run starts the resync, which corrects the copies the disk missed and keeps its failed writes with a warning that says why, after which the disk alone holds every file and scrubs clean |
 | Root kernel | `make test-vm-btrfs` (the VM only: it pulls virtio disks off the PCI bus) | `backend/common/btrfs/rebuild_integration_test.go` (`TestBtrfsAutoRebuildIntegration`) | The `scheduled.btrfs_rebuild` runner's own path: a raid1 member that dropped out, then one missing after a degraded mount, rebuilt onto its returned disk after two health runs and resynced whole; a clone of the member on another disk refused by its identity and left as it was, then two disks claiming the member refused; a replace onto the hot spare; the returned disk pulled again mid-rebuild, the failure kept on record with an error, LinuxIO's degraded mount erasing the disk and canceling the suspended replace, and a replace from the pool details making it whole |
-| Test VM | `make vm-reset`, `make vm-install`, `make test-vm-browser-rerun` | `frontend/src/test/vm/jobs-phase2.spec.ts` | Reloads mid package update, Compose and copy; a package update picked up from PackageKit after a `kill -9` of the root host during dpkg; uploads; a scrub across logout; host stop, kill, reboot and power cut |
-| Test VM | same | `frontend/src/test/vm/jobs-phase3.spec.ts` | Balance, scrub and replace across stops, reboots and power cuts; a scrub across a frozen job host; a cancel or a crash before a reboot; a `scheduled.btrfs_resync` run cut by a power cut mid-scrub, after a disk dropped out on the guest's PCI bus and the boot check mounted the pool degraded, read interrupted, and the next run, which the health check starts, continuing its scrub to *Resynced* with no health alert left and the returned disk's error counters reset, still zero as the next mount reads them with no write in between, the returned disk then alone holding every file; pool create rollback; the Docker storage switch killed |
+| Test VM | `make vm-reset`, `make vm-install`, `make test-vm-browser-rerun` | `frontend/src/test/vm/jobs-phase2.spec.ts` | Reloads mid package update, Compose and copy; a package update picked up from PackageKit after a `kill -9` of the root host during the package's install script; uploads; a scrub across logout; host stop, kill, reboot and power cut |
+| Test VM | same | `frontend/src/test/vm/jobs-phase3.spec.ts` (balance, replace, pool create, Docker), `jobs-phase3b.spec.ts` (scrub), `jobs-phase3c.spec.ts` (resync), three files so that three VMs share them | Balance, scrub and replace across stops, reboots and power cuts; a scrub across a frozen job host; a cancel or a crash before a reboot; a `scheduled.btrfs_resync` run cut by a power cut mid-scrub, after a disk dropped out on the guest's PCI bus and the boot check mounted the pool degraded, read interrupted, and the next run, which the health check starts, continuing its scrub to *Resynced* with no health alert left and the returned disk's error counters reset, still zero as the next mount reads them with no write in between, the returned disk then alone holding every file; pool create rollback; the Docker storage switch killed |
 | Test VM | same | `frontend/src/test/vm/btrfs-rebuild.spec.ts` | A disk of the mounted test pool pulled off the bus and put back under a new name: the pool page shows it dropped out, back, rebuilding and resyncing, then healthy, with the `scheduled.btrfs_rebuild` run *Rebuilt* and the resync *Resynced* from the units the installer put there; after a reboot the pool is whole and the other disk is rebuilt the same way |
 | Test VM | same | `frontend/src/test/vm/jobs-phase4.spec.ts` | Scheduled runs: records, bell rows, saved output, stop, a broken hook, the snapshot, Docker and system update units, a power cut and an orderly reboot |
 | Test VM | same | `frontend/src/test/vm/jobs-phase5a.spec.ts`, `frontend/src/test/vm/jobs-needrestart.spec.ts` | History, past runs, the output viewer, a user without sudo, the update banner after an update from the VM's signed repository; needrestart deferring a job host |
@@ -1093,8 +1103,9 @@ check. The file is one serial group sharing one update, needs `vdd` and, on
 Ubuntu, `vde` empty, and leaves the VM changed (B installed, an ext4 on `vdd`
 and, on Ubuntu, on `vde`, a user without sudo, a schedule), so it is the
 Playwright project `release-update` of its own:
-`make test-vm-browser` runs it after the other files, on its first VM
-reverted to clean, with its log in
+`make test-vm-browser` runs it on a VM reverted to clean, beside the other
+files in a run of six VMs or more and after them in a smaller one, with its
+log in
 `.cache/test-logs/test-vm-browser-release-update.log`. By hand (with
 `DISTRO=fedora` for Fedora):
 

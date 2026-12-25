@@ -1,16 +1,33 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
-
 import {
+  expect,
+  test,
+  type Page,
   bridgeCall,
   ensurePool,
   POOL_MOUNT,
   signIn,
   signOutIfSignedIn,
+  PASSWD_NNP_DENIAL,
   vmDistro,
   vmSsh,
 } from "./vm";
+
+// Ubuntu's wsdd profile refuses the /dev/null systemd hands the service. On
+// Fedora smbd is kept out of the folder until the button is pressed, which
+// is what the test is about, and each Samba password set logs passwd's.
+test.use({
+  allowedJournal: new RegExp(
+    [
+      /apparmor="DENIED".* profile="\/usr\/bin\/wsdd" /,
+      /avc:\s+denied .* scontext=\S+:smbd_t:/,
+      PASSWD_NNP_DENIAL,
+    ]
+      .map((line) => line.source)
+      .join("|"),
+  ),
+});
 
 // docs/shared-folders.md: a shared folder is a subvolume with an access
 // table, written as the lists of its smb.conf section and as the folder's
@@ -30,8 +47,11 @@ const SHARE = "SfMedia";
 const FOLDER = `${POOL_MOUNT}/${SHARE}`;
 const SNAPSHOTS = `${POOL_MOUNT}/linuxio-snapshots/${SHARE}`;
 const fedora = vmDistro === "fedora";
-// The WS-Discovery service: wsdd-server on Debian and Ubuntu, wsdd on Fedora.
+// The WS-Discovery service: wsdd-server on Ubuntu, wsdd on Fedora. Debian 13
+// has neither package (only wsdd2, which LinuxIO does not drive), so there
+// the Windows half of the settings is checked as absent.
 const WSDD = fedora ? "wsdd.service" : "wsdd-server.service";
+const hasWsdd = vmDistro !== "debian";
 
 /** Runs a mutation of the signed-in bridge and expects it to succeed. */
 async function mutate(page: Page, route: string, request: unknown) {
@@ -87,7 +107,9 @@ test.beforeAll(async () => {
     );
   } else {
     await vmSsh(
-      "command -v smbd >/dev/null && command -v smbclient >/dev/null && command -v avahi-browse >/dev/null && systemctl cat wsdd-server.service >/dev/null 2>&1 || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 samba smbclient avahi-daemon avahi-utils wsdd-server >/dev/null",
+      hasWsdd
+        ? "command -v smbd >/dev/null && command -v smbclient >/dev/null && command -v avahi-browse >/dev/null && systemctl cat wsdd-server.service >/dev/null 2>&1 || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 samba smbclient avahi-daemon avahi-utils wsdd-server >/dev/null"
+        : "command -v smbd >/dev/null && command -v smbclient >/dev/null && command -v avahi-browse >/dev/null || sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=600 samba smbclient avahi-daemon avahi-utils >/dev/null",
     );
   }
   await removeLeftovers();
@@ -382,9 +404,20 @@ test("a shared folder lets in over the network who its access table lets in", as
     minProtocol: "SMB2",
     encryption: "default",
     macDiscovery: true,
-    windowsDiscovery: true,
+    windowsDiscovery: hasWsdd,
   };
   expect(await settings()).toEqual(defaults);
+  if (!hasWsdd) {
+    // With no WS-Discovery service a save that asks for it is refused.
+    expect(
+      await bridgeCall(
+        page,
+        "shares.set_smb_settings",
+        { ...defaults, windowsDiscovery: true },
+        randomUUID(),
+      ),
+    ).toMatchObject({ status: "error", code: 409 });
+  }
   // An older protocol is refused from the next connection on, by a reload.
   await mutate(page, "shares.set_smb_settings", {
     ...defaults,
@@ -415,11 +448,13 @@ test("a shared folder lets in over the network who its access table lets in", as
       timeout: 40_000,
     })
     .toBe(0);
-  expect(
-    await vmSsh(
-      `systemctl is-active ${WSDD}; systemctl is-enabled ${WSDD}; true`,
-    ),
-  ).toBe("inactive\ndisabled\n");
+  if (hasWsdd) {
+    expect(
+      await vmSsh(
+        `systemctl is-active ${WSDD}; systemctl is-enabled ${WSDD}; true`,
+      ),
+    ).toBe("inactive\ndisabled\n");
+  }
   expect(await settings()).toEqual({
     ...defaults,
     macDiscovery: false,
@@ -434,7 +469,9 @@ test("a shared folder lets in over the network who its access table lets in", as
       timeout: 40_000,
     })
     .toBeGreaterThan(0);
-  expect(await vmSsh(`systemctl is-active ${WSDD}`)).toBe("active\n");
+  if (hasWsdd) {
+    expect(await vmSsh(`systemctl is-active ${WSDD}`)).toBe("active\n");
+  }
 
   // A system password newer than the one Samba holds: changed outside
   // LinuxIO. chage sets the day the password was last changed.

@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	osuser "os/user"
 	"strings"
+	"time"
 
 	"github.com/mordilloSan/LinuxIO/backend/bridge/apischema"
 	"github.com/mordilloSan/LinuxIO/backend/bridge/internal/bridgeipc"
+	"github.com/mordilloSan/LinuxIO/backend/common/systemd"
 )
 
 // lookupUser is a seam for tests.
@@ -21,6 +23,46 @@ var lookupUser = osuser.Lookup
 // in for them.
 var runAccountTool = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+// Seams for tests: the user's login sessions, and the states and the stop of
+// systemd units.
+var (
+	userSessions = getActiveSessions
+	unitStates   = systemd.GetUnitStates
+	stopUnit     = systemd.StopUnitAndWait
+)
+
+// stopIdleUserServices stops what still runs as a user who has no login
+// session left: LinuxIO's job host for the user, which exits by itself only a
+// minute after their last session, and systemd's user manager, which logind
+// stops ten seconds after. userdel refuses while a process of the user runs,
+// so without this a delete right after the user's last session ended fails.
+// A user with a session is left alone, for userdel to refuse, and a failure
+// here is logged and left to userdel too. An account of root's ID under
+// another name is left alone as well: its units are root's own, the job host
+// this runs in among them.
+func stopIdleUserServices(ctx context.Context, username string) {
+	account, err := lookupUser(username)
+	if err != nil || account.Uid == "0" || len(userSessions(ctx, username)) > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	units := []string{"linuxio-jobs@" + account.Uid + ".service", "user@" + account.Uid + ".service"}
+	states, err := unitStates(ctx, units)
+	if err != nil {
+		slog.Warn("failed to read the units of a user to delete", "user", username, "error", err)
+		return
+	}
+	for _, unit := range units {
+		if state := states[unit].ActiveState; state == "" || state == "inactive" || state == "failed" {
+			continue
+		}
+		if err := stopUnit(ctx, unit); err != nil {
+			slog.Warn("failed to stop a unit of a user to delete", "user", username, "unit", unit, "error", err)
+		}
+	}
 }
 
 // requireUser fails unless the account exists in the passwd database, including
@@ -108,6 +150,8 @@ func DeleteUser(ctx context.Context, username string) error {
 	if err := requireUser(username); err != nil {
 		return err
 	}
+
+	stopIdleUserServices(ctx, username)
 
 	// Samba's entry goes first, while the account is there for Samba to look
 	// up; a user who stays after a failed delete has lost only that sign-in.

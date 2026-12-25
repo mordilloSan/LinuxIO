@@ -52,10 +52,12 @@ type InstallSpec struct {
 	// consequence when OptionalPackageRHEL cannot be installed. Package-manager
 	// details remain in task output rather than this user-facing summary.
 	OptionalPackageRHELFailureWarning string
-	ServiceDebian                     string
-	ServiceRHEL                       string
-	EnableService                     bool
-	PostInstall                       *InstallCommand
+	// ServiceDebian and ServiceRHEL name the units to start, separated by
+	// spaces when there are several.
+	ServiceDebian string
+	ServiceRHEL   string
+	EnableService bool
+	PostInstall   *InstallCommand
 	// PackageHookDebian runs around the package step when PackageDebian is
 	// the package installed, for a package whose own scripts change the host
 	// as it installs in a way the capability must not leave behind.
@@ -320,9 +322,9 @@ var capabilityRegistry = []CapabilitySpec{
 	},
 	{
 		// Shows the server in Windows' Network (docs/shared-folders.md,
-		// "The SMB service"). Debian 13 and Ubuntu 25.04 on keep the
-		// service in wsdd-server, the releases before them and Fedora in
-		// wsdd; either is detected.
+		// "The SMB service"). Ubuntu 25.04 on keeps the service in
+		// wsdd-server, the releases before it and Fedora in wsdd; either
+		// is detected. Debian 13 has neither package (docs/TODO/backlog.md).
 		Name:    "wsdd",
 		LogName: "Windows discovery (WS-Discovery)",
 		Detect: func(ctx context.Context) (bool, string) {
@@ -357,6 +359,13 @@ var capabilityRegistry = []CapabilitySpec{
 		Install: &InstallSpec{
 			PackageDebian: "libvirt-daemon-system qemu-system-x86 qemu-utils ovmf xz-utils",
 			PackageRHEL:   "libvirt qemu-kvm qemu-img edk2-ovmf xz",
+			// The RHEL family's libvirt is one daemon for each driver, each
+			// behind a socket that the package enables for the next boot and
+			// does not start. Debian's package starts libvirtd itself; it is
+			// named because a family with no unit would be given the other's.
+			ServiceDebian: "libvirtd.service",
+			ServiceRHEL:   "virtqemud.socket virtnetworkd.socket virtstoraged.socket virtnodedevd.socket virtsecretd.socket virtinterfaced.socket virtnwfilterd.socket",
+			EnableService: true,
 		},
 	},
 	{

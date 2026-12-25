@@ -197,3 +197,18 @@ See [Watched conditions](../watched-conditions.md).
 - Raising the alerts from the bridge or from `linuxio-monitoring`: the bridge
   exists only while someone is signed in, and the daemon would become a
   writer of the alert store.
+
+## End-to-end tests (2026-12-07)
+
+- Cockpit's test framework (its Python `testlib`, its `bots` images and its
+  own browser driver) in place of the Playwright specs and the VM rig: the
+  rig already gives a clean VM per run, a browser and SSH, and what Cockpit
+  has beyond that was added to it (a journal check after every test, a count
+  of the routes a run completed;
+  [Development](../development/development.md#browser-specs)). A second
+  framework would mean every spec written twice.
+- A test VM for every distribution of the two families (Linux Mint, Pop!_OS,
+  RHEL, CentOS Stream, Rocky Linux, AlmaLinux), decided on 2026-11-17 and
+  dropped: Ubuntu, Debian and Fedora cover the two packages, both package
+  managers, AppArmor and SELinux, and each more VM is a full run to keep
+  passing.

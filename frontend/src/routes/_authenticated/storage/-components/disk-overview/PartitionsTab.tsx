@@ -300,7 +300,8 @@ const PartitionsTab = ({ driveName }: { driveName: string }) => {
           </div>
         );
       },
-      meta: { align: "right" },
+      // Three buttons: an even share of a drive card's width holds two.
+      meta: { align: "right", width: "140px" },
     },
   ];
 

@@ -57,8 +57,8 @@ test: setup dev-prep test-packaging-scripts check-docs check-make-vars check-act
 
 # Everything there is to run, on this machine and in the test VMs: make test,
 # the router browser specs, the real npm install of the assistant agents (needs
-# the network) and test-vm-all, one after another, so no two Make runs share
-# the tree. It is the owner's run, too long for an agent. A failure does not
+# the network) and test-vm-all, one after another, so no two Make runs build
+# in the tree (test-vm-all's lanes build nothing). It is the owner's run, too long for an agent. A failure does not
 # end it, since none of the four needs another; it ends with each one's result
 # and time, and fails when one failed. Ctrl-C ends it once the target running
 # stops, and the rest are shown as not run. The recap, with where each one's
@@ -126,6 +126,12 @@ test-packaging-scripts: ## Run host-independent fixture tests of the packaging f
 	@echo ""
 	@$(PRINTC) "$(COLOR_CYAN)🧪 Running signed repository fixture tests...$(COLOR_RESET)"
 	@bash "$(packaging_scripts_dir)/tests/repo-fixtures.sh"
+	@echo ""
+	@$(PRINTC) "$(COLOR_CYAN)🧪 Running VM test record fixture tests...$(COLOR_RESET)"
+	@bash "$(packaging_scripts_dir)/tests/vm-tested-fixtures.sh"
+	@echo ""
+	@$(PRINTC) "$(COLOR_CYAN)🧪 Running test-vm-all fixture tests...$(COLOR_RESET)"
+	@bash "$(packaging_scripts_dir)/tests/test-vm-all-fixtures.sh"
 
 test-indexer-systemd-integration: ## Run the opt-in disposable-host indexer smoke test
 	@"$(packaging_scripts_dir)/tests/systemd-indexer-smoke.sh"
@@ -201,6 +207,22 @@ test-filebrowser-root: ensure-go ## Run the root-only file browser ownership tes
 	    PATH="$$(dirname "$(GO_BIN)"):$${PATH}" \
 	    GOTOOLCHAIN="$(GO_TOOLCHAIN)" \
 	    "$(GO_BIN)" test ./bridge/handlers/filebrowser/... -run '$(FILEBROWSER_ROOT_RUN)' -count=1 -v
+
+# A self-test of a real drive, which the test VMs' disks cannot run: they have
+# no SMART. SMART_DEVICE is the drive's kernel name; the test only reads it.
+SMART_DEVICE ?=
+smart_device := $(patsubst /dev/%,%,$(strip $(SMART_DEVICE)))
+
+test-smart-integration: ensure-go ## Run a SMART self-test of a real drive through the job's code (needs sudo and SMART_DEVICE=sda)
+	@$(if $(smart_device),,echo "❌ name the drive: make test-smart-integration SMART_DEVICE=sda (lsblk -d lists them)" >&2; exit 1)
+	@[ -b "/dev/$(smart_device)" ] || { echo "❌ this host has no drive /dev/$(smart_device); its drives are:" >&2; lsblk -dno NAME,TRAN,SIZE,MODEL >&2; exit 1; }
+	@echo "🧪 Running a short SMART self-test of /dev/$(smart_device), then starting and aborting an extended one (needs sudo)..."
+	@cd "$(backend_dir)" && \
+	  sudo env \
+	    PATH="$$(dirname "$(GO_BIN)"):$${PATH}" \
+	    GOTOOLCHAIN="$(GO_TOOLCHAIN)" \
+	    LINUXIO_SMART_DEVICE="$(smart_device)" \
+	    "$(GO_BIN)" test ./bridge/handlers/storage -run '^TestSmartSelfTestIntegration$$' -count=1 -v -timeout 30m
 
 ##@ Quality checks|green
 deadcode: ensure-deadcode dev-prep ## Report unreachable Go functions (informational)

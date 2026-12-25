@@ -1505,7 +1505,9 @@ than one; selecting it opens a panel with its date, its subvolume, why it is
 kept, its size when quotas give one, and **Browse files** (the file browser
 at `/run/linuxio/btrfs/<uuid>/linuxio-snapshots/...`), **Roll back…** and
 **Delete…**. **Restore files** is a copy in the file browser; there is no
-separate restore operation.
+separate restore operation. The index leaves `linuxio-snapshots` out
+([Indexer](./indexer.md#fixed-policy-and-configuration)), so a snapshot's
+folders show no size there and a search inside one finds nothing.
 
 **Why it is kept** (`KeptBy` in `retention.go`, set by the list route with
 `ExplainKept`) mirrors the snapshot pass: taken by hand and never pruned; no
@@ -2445,6 +2447,16 @@ snapshots root's alone until its earlier versions open them, and that the
 recycle bin's emptying keeps a folder new to the bin and leaves a subvolume
 inside it alone (`TestBtrfsSharedFolderIntegration`); it needs sudo.
 
+In the test VM, `storage-pools.spec.ts` presses the pool page's own controls
+on a pool of its own and reads each result on the VM
+([Development](./development/development.md#browser-specs)): rename, quotas,
+compression, the scrub schedule, subvolumes and their limit, compression,
+read-only flag and default, a snapshot's rollback and delete, a snapshot
+rule's Run now, a disk added, grown and removed, a balance and a scrub of no
+job stopped through the kernel, the hot spare and the automatic rebuild
+switch, a replication job to another pool with a host key checked and
+trusted, and the pool unmounted, mounted again and destroyed.
+
 A storage feature starts from the ioctl or syscall, and each kernel
 struct is pinned by the request-number test in `ioctl_test.go`, because the
 request number encodes the struct size. A bug here can lose data, and the unit
@@ -2457,7 +2469,7 @@ verification.
 
 ### Losing and returning disks
 
-`jobs-phase3.spec.ts` cuts a resync in the test VM the way
+`jobs-phase3c.spec.ts` cuts a resync in the test VM the way
 [Missing disks](#missing-disks) describes: a disk drops out on the guest's PCI bus, the boot
 check mounts the pool degraded, the writes made meanwhile fill holes in
 every data chunk, and a power loss cuts the resync past half its scrub; the

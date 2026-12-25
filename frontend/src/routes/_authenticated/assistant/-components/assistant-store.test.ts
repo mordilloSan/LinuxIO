@@ -405,6 +405,79 @@ describe("assistantStore", () => {
     ]);
   });
 
+  describe("the replay of a chat being loaded", () => {
+    const replay = (text: string): acp.SessionNotification => ({
+      sessionId: "s-old",
+      update: {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text },
+      },
+    });
+    // Longer than the frame the store batches updates in.
+    const aFrame = () => new Promise((resolve) => setTimeout(resolve, 50));
+    const texts = () =>
+      assistantStore
+        .getState()
+        .blocks.map((block) => ("text" in block ? block.text : block.kind));
+
+    function heldLoads() {
+      const loads: { answer: () => void; fail: (error: Error) => void }[] = [];
+      const fake = fakeConnection({
+        loadSession: vi.fn(
+          (sessionId: string) =>
+            new Promise<SessionOpenResult>((resolve, reject) => {
+              loads.push({
+                answer: () =>
+                  resolve({ sessionId, modes: null, configOptions: [] }),
+                fail: reject,
+              });
+            }),
+        ),
+      });
+      assistantStore._setConnector(fake.connector);
+      return { ...fake, loads };
+    }
+
+    it("is drawn in one go when the load answers", async () => {
+      const { handlers, loads } = heldLoads();
+      const connected = assistantStore.connect("claude");
+      await vi.waitFor(() => expect(loads).toHaveLength(1));
+      handlers().onUpdate(replay("history"));
+      await aFrame();
+      expect(texts()).toEqual([]);
+      loads[0].answer();
+      await connected;
+      expect(assistantStore.getState().status).toBe("ready");
+      expect(texts()).toEqual(["history"]);
+    });
+
+    it("is drawn when the load fails", async () => {
+      const { handlers, loads } = heldLoads();
+      const connected = assistantStore.connect("claude");
+      await vi.waitFor(() => expect(loads).toHaveLength(1));
+      handlers().onUpdate(replay("history"));
+      loads[0].fail(new Error("gone"));
+      await connected;
+      expect(texts()).toEqual(["history"]);
+    });
+
+    it("stays held by the newest load when an older one answers", async () => {
+      const { handlers, loads } = heldLoads();
+      void assistantStore.connect("claude");
+      await vi.waitFor(() => expect(loads).toHaveLength(1));
+      assistantStore.disconnect();
+      const reconnected = assistantStore.connect("claude");
+      await vi.waitFor(() => expect(loads).toHaveLength(2));
+      handlers().onUpdate(replay("history"));
+      loads[0].answer();
+      await aFrame();
+      expect(texts()).toEqual([]);
+      loads[1].answer();
+      await reconnected;
+      expect(texts()).toEqual(["history"]);
+    });
+  });
+
   it("ignores onExit(null) from a closed connection when restarting", async () => {
     const connector = vi.fn(async (_agent, h: AssistantHandlers) => {
       const { conn } = fakeConnection({

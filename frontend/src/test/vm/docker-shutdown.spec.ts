@@ -1,6 +1,12 @@
-import { expect, type Page, test } from "@playwright/test";
-
-import { rig, signIn, signOutIfSignedIn, vmSsh } from "./vm";
+import {
+  expect,
+  type Page,
+  test,
+  rig,
+  signIn,
+  signOutIfSignedIn,
+  vmSsh,
+} from "./vm";
 
 // Stopping containers before shutdown at a real reboot (docs/docker-shutdown.md).
 // Live restore is on, so without the unit systemd ends the containers. Three
@@ -30,7 +36,8 @@ test.beforeAll(async () => {
   );
   await vmSsh(
     `sudo docker run -d --name ${CONTAINERS.unlessStopped} --restart unless-stopped ` +
-      `--stop-signal USR1 -v ${OUT}:/out busybox:1.37 ` +
+      // :z labels the folder for the container where SELinux is enforcing.
+      `--stop-signal USR1 -v ${OUT}:/out:z busybox:1.37 ` +
       `sh -c 'trap "" TERM; trap "echo usr1 > /out/signal; exit 0" USR1; while :; do sleep 1; done' >/dev/null && ` +
       `sudo docker run -d --name ${CONTAINERS.always} --restart always busybox:1.37 sleep infinity >/dev/null && ` +
       `sudo docker run -d --name ${CONTAINERS.none} busybox:1.37 sleep infinity >/dev/null`,

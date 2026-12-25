@@ -2,6 +2,7 @@ package shares
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -216,4 +217,42 @@ func TestCreateNFSShareDuplicateCheckUsesCleanedPath(t *testing.T) {
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	assert.Equal(t, "/srv/x/\t*(ro)\n", string(data))
+}
+
+func TestReviveMountDaemonStartsItOnlyBesideARunningServer(t *testing.T) {
+	origState, origStart := nfsUnitState, nfsStartUnit
+	t.Cleanup(func() { nfsUnitState, nfsStartUnit = origState, origStart })
+	noBus := errors.New("no bus")
+	for _, tc := range []struct {
+		name                 string
+		server, mountd       string
+		serverErr, mountdErr error
+		startErr             error
+		want                 []string
+	}{
+		{name: "the daemon ended beside a running server", server: "active", mountd: "inactive", want: []string{nfsMountdUnit}},
+		{name: "the daemon failed beside a running server", server: "active", mountd: "failed", want: []string{nfsMountdUnit}},
+		{name: "a start that fails is logged, not returned", server: "active", mountd: "inactive", startErr: errors.New("masked"), want: []string{nfsMountdUnit}},
+		{name: "the daemon runs", server: "active", mountd: "active"},
+		{name: "the daemon is starting", server: "active", mountd: "activating"},
+		{name: "the server does not run", server: "inactive", mountd: "inactive"},
+		{name: "the server's state cannot be read", serverErr: noBus, mountd: "inactive"},
+		{name: "the daemon's state cannot be read", server: "active", mountdErr: noBus},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var started []string
+			nfsUnitState = func(_ context.Context, unit string) (string, error) {
+				if unit == nfsServerUnit {
+					return tc.server, tc.serverErr
+				}
+				return tc.mountd, tc.mountdErr
+			}
+			nfsStartUnit = func(_ context.Context, unit string) error {
+				started = append(started, unit)
+				return tc.startErr
+			}
+			reviveMountDaemon(t.Context())
+			require.Equal(t, tc.want, started)
+		})
+	}
 }

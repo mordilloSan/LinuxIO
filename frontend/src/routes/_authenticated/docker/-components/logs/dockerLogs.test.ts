@@ -63,6 +63,22 @@ describe("parseDockerLogAnsi", () => {
       { bold: false, color: "red", text: "x" },
     ]);
   });
+
+  it("drops private, intermediate, string and two-byte escapes", () => {
+    const line =
+      "\u001b[!p\u001b]104\u0007\u001b[?7h[\u001b[32m OK \u001b[0m] up \u001b[>4;1mx\u001b]0;t\u001b\\\u001b(B\u001b";
+    expect(parseDockerLogAnsi(line)).toEqual([
+      { bold: false, color: "", text: "[" },
+      { bold: false, color: "green", text: " OK " },
+      { bold: false, color: "", text: "] up " },
+      { bold: false, color: "", text: "x" },
+    ]);
+    const [entry] = parseDockerLogFrame(
+      JSON.stringify({ id: "a", line, name: "web" }),
+      0,
+    );
+    expect(entry.text).toBe("[ OK ] up x");
+  });
 });
 
 describe("groupDockerLogRows", () => {
