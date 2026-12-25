@@ -101,10 +101,13 @@ export interface AssistantConnection {
   listSessions(): Promise<acp.SessionInfo[]>;
   loadSession(sessionId: string): Promise<SessionOpenResult>;
   newSession(): Promise<SessionOpenResult>;
+  // `usage`: an agent that does not send `token_usage` updates puts the
+  // turn's tokens in the response, as the protocol had them before
+  // (claude-agent-acp 0.119 does).
   prompt(
     sessionId: string,
     blocks: acp.ContentBlock[],
-  ): Promise<acp.PromptResponse>;
+  ): Promise<acp.PromptResponse & { usage?: acp.Usage | null }>;
   steer(sessionId: string, blocks: acp.ContentBlock[]): Promise<SteerOutcome>;
   setConfigOption(
     sessionId: string,
@@ -209,7 +212,13 @@ export async function connectAssistant(
         auth: { terminal: true },
         // promptSuggestions: the agent may predict the next prompt after a
         // turn; Claude Code's adapter then asks its model for one each turn.
-        session: { configOptions: { boolean: {} }, promptSuggestions: {} },
+        // tokenUsage: the agent reports each model call's tokens as a
+        // `token_usage` update, which the turn footer adds up.
+        session: {
+          configOptions: { boolean: {} },
+          promptSuggestions: {},
+          tokenUsage: {},
+        },
         subagents: {},
       },
     });

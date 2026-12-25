@@ -204,6 +204,26 @@ let flushHandle: number | ReturnType<typeof setTimeout> | null = null;
 // The newest load holds it, so a load a reconnect left behind, which ends
 // later or never, does not let it go.
 let replayHold: object | null = null;
+// The tokens of the running turn's model calls, from `token_usage` updates.
+let turnUsage: acp.Usage | null = null;
+
+const addCount = (a?: number | null, b?: number | null) =>
+  a == null && b == null ? null : (a ?? 0) + (b ?? 0);
+
+function addUsage(total: acp.Usage | null, call: acp.Usage): acp.Usage {
+  if (!total) return call;
+  return {
+    totalTokens: total.totalTokens + call.totalTokens,
+    inputTokens: addCount(total.inputTokens, call.inputTokens),
+    outputTokens: addCount(total.outputTokens, call.outputTokens),
+    thoughtTokens: addCount(total.thoughtTokens, call.thoughtTokens),
+    cachedReadTokens: addCount(total.cachedReadTokens, call.cachedReadTokens),
+    cachedWriteTokens: addCount(
+      total.cachedWriteTokens,
+      call.cachedWriteTokens,
+    ),
+  };
+}
 
 function flushUpdates() {
   if (flushHandle !== null) {
@@ -243,6 +263,12 @@ function flushUpdates() {
     }
     if (!own || update.sessionUpdate === "subagent_update") {
       subagents = applySubagentUpdate(subagents, sessionId, update, now);
+      continue;
+    }
+    if (update.sessionUpdate === "token_usage") {
+      // Counted for a running turn only; a subagent's calls come on its own
+      // session and are not part of this one's.
+      if (now !== undefined) turnUsage = addUsage(turnUsage, update.usage);
       continue;
     }
     patch = { ...patch, ...statePatch(update, { ...state, ...patch }) };
@@ -489,7 +515,11 @@ async function runTurn(
   const isCurrent = () => attempt === currentAttempt;
   // Callers set turnStartedAt before the turn; it is cleared when it ends.
   const startedAt = state.turnStartedAt ?? Date.now();
-  let response: acp.PromptResponse | null = null;
+  let response: Awaited<ReturnType<AssistantConnection["prompt"]>> | null =
+    null;
+  // What still waits came before this turn, and is not counted in it.
+  flushUpdates();
+  turnUsage = null;
   try {
     response = await conn.prompt(sessionId, blocks);
   } catch (error) {
@@ -513,7 +543,7 @@ async function runTurn(
           blocks: appendTurnEnd(
             state.blocks,
             endedAt - startedAt,
-            response.usage ?? null,
+            turnUsage ?? response.usage ?? null,
             endedAt,
           ),
         });

@@ -268,6 +268,40 @@ describe("assistantStore", () => {
     });
   });
 
+  it("ends a turn with the sum of its token_usage updates", async () => {
+    const { conn, connector, handlers } = fakeConnection();
+    // What the response says is the older form, used only without updates.
+    vi.mocked(conn.prompt).mockResolvedValueOnce({
+      stopReason: "end_turn",
+      usage: { totalTokens: 1 },
+    });
+    assistantStore._setConnector(connector);
+    await assistantStore.connect("claude");
+    const call = (sessionId: string, usage: acp.Usage) =>
+      handlers().onUpdate({
+        sessionId,
+        update: { sessionUpdate: "token_usage", usage },
+      });
+    // Before the turn: not this turn's.
+    call("s-old", { totalTokens: 500 });
+    const sending = send("hello");
+    call("s-old", { totalTokens: 43, inputTokens: 3, outputTokens: 40 });
+    call("s-old", { totalTokens: 10, outputTokens: 2, cachedReadTokens: 8 });
+    // Another session's calls are its own.
+    call("s-other", { totalTokens: 900, outputTokens: 900 });
+    await sending;
+    expect(assistantStore.getState().blocks.at(-1)).toMatchObject({
+      kind: "turn",
+      usage: {
+        totalTokens: 53,
+        inputTokens: 3,
+        outputTokens: 42,
+        cachedReadTokens: 8,
+        cachedWriteTokens: null,
+      },
+    });
+  });
+
   it("adds no turn end when the prompt fails", async () => {
     const { conn, connector } = fakeConnection();
     vi.mocked(conn.prompt).mockRejectedValueOnce(new Error("boom"));

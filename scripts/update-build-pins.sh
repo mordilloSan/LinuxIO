@@ -107,7 +107,8 @@ update_tool() {
 	newest="$(fetch "https://proxy.golang.org/${module}/@latest" | jq -er .Version)" ||
 		die "cannot read ${module} from the Go module proxy (proxy.golang.org)"
 	[[ $newest == "$current" ]] && return 0
-	needs="$(fetch "https://proxy.golang.org/${module}/@v/${newest}.mod" | awk '$1 == "go" { print $2; exit }')" ||
+	# awk reads to the end: leaving early closes the pipe on curl, which pipefail reports as a failed fetch.
+	needs="$(fetch "https://proxy.golang.org/${module}/@v/${newest}.mod" | awk '$1 == "go" { print $2 }')" ||
 		die "cannot read the go.mod of ${module}@${newest} from proxy.golang.org"
 	if [[ -n $needs && $(printf '%s\n%s\n' "$needs" "$go_version" | sort -V | tail -n1) != "$go_version" ]]; then
 		notes+=("${label} ${newest} needs Go ${needs}; kept at ${current} until backend/go.mod moves")

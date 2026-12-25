@@ -109,7 +109,11 @@ describe("connectAssistant", () => {
     expect(init?.params).toMatchObject({
       clientCapabilities: {
         auth: { terminal: true },
-        session: { configOptions: { boolean: {} }, promptSuggestions: {} },
+        session: {
+          configOptions: { boolean: {} },
+          promptSuggestions: {},
+          tokenUsage: {},
+        },
         // An agent that has subagents then sends each one as a session.
         subagents: {},
       },

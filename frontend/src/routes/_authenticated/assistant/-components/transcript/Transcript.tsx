@@ -446,14 +446,19 @@ const duration = (ms: number) => {
 
 /**
  * Under a finished answer: what the turn cost. The count shown is what the
- * model wrote; the tooltip has what it read, cached or not.
+ * model wrote, or the total when the agent reports only that; the tooltip
+ * has what it read, cached or not.
  */
 function TurnFooter({ turn }: { turn: TurnBlock }) {
   const usage = turn.usage;
   const breakdown = usage
     ? [
-        `Output ${usage.outputTokens.toLocaleString()}`,
-        `input ${usage.inputTokens.toLocaleString()}`,
+        usage.outputTokens != null
+          ? `Output ${usage.outputTokens.toLocaleString()}`
+          : `Total ${usage.totalTokens.toLocaleString()}`,
+        usage.inputTokens != null
+          ? `input ${usage.inputTokens.toLocaleString()}`
+          : null,
         usage.cachedReadTokens
           ? `cache read ${usage.cachedReadTokens.toLocaleString()}`
           : null,
@@ -468,7 +473,9 @@ function TurnFooter({ turn }: { turn: TurnBlock }) {
     <div className="assistant-turn">
       <span className="assistant-turn__stats" title={breakdown}>
         {duration(turn.durationMs)}
-        {usage ? ` · ${fmtTokens(usage.outputTokens)} tokens` : ""}
+        {usage
+          ? ` · ${fmtTokens(usage.outputTokens ?? usage.totalTokens)} tokens`
+          : ""}
       </span>
     </div>
   );
